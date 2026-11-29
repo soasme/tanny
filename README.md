@@ -7,7 +7,7 @@ meaning in TLA⁺, and model checks it with [Manyan](https://github.com/soasme/m
 in process. It is written in Rust.
 
 ```sh
-uv tool install tanny-python   # or: pip install tanny-python
+uv tool install tanny   # or: pip install tanny
 tanny check examples/
 ```
 
@@ -56,7 +56,7 @@ init, step, each fairness clause, invariants and properties.
 ## Development
 
 ```sh
-git clone --recursive https://github.com/soasme/tanny-python
+git clone --recursive https://github.com/soasme/tanny
 make check        # cargo test, clippy, fmt, and the conformance suite
 make conformance  # the verdicts temporal-typing's suite and examples state
 uv run tanny check tests/temporal-typing/examples

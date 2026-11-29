@@ -1,0 +1,170 @@
+# Pushing a tag vX.Y.Z checks tanny, builds wheels for Linux and macOS and
+# the source distribution, tests each wheel against the conformance suite,
+# and publishes them to PyPI and as a GitHub release.
+# Run by hand, it builds and tests without publishing.
+name: Release
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+      - "v[0-9]+.[0-9]+.[0-9]+-*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - id: v
+        run: |
+          version=$(uv version --short)
+          cargo=$(sed -n '/^\[workspace\.package\]/,/^\[/{s/^version = "\(.*\)"$/\1/p;}' Cargo.toml)
+          if [ "$cargo" != "$version" ]; then
+            echo "::error::Cargo.toml says $cargo, but pyproject.toml says $version"; exit 1
+          fi
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match version $version"; exit 1
+          fi
+          grep -qx "## $version" CHANGELOG.md || {
+            echo "::error::CHANGELOG.md has no section for $version"; exit 1
+          }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  check:
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - run: make check
+
+  linux:
+    needs: version
+    strategy:
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-24.04
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: PyO3/maturin-action@v1
+        with:
+          target: ${{ matrix.target }}
+          manylinux: 2_28
+          rust-toolchain: stable
+          args: --release --locked --out dist
+      - uses: astral-sh/setup-uv@v6
+      - run: |
+          uv venv .smoke
+          uv pip install --python .smoke/bin/python dist/*.whl
+          .smoke/bin/tanny --version
+          .smoke/bin/python -m tanny --version
+          python3 scripts/conformance.py .smoke/bin/tanny tests/temporal-typing/tests/checker tests/temporal-typing/examples
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-linux-${{ matrix.target }}
+          path: dist/*.whl
+
+  macos:
+    needs: version
+    runs-on: macos-latest
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: PyO3/maturin-action@v1
+        with:
+          target: aarch64-apple-darwin
+          args: --release --locked --out dist
+      - uses: PyO3/maturin-action@v1
+        with:
+          target: x86_64-apple-darwin
+          args: --release --locked --out dist
+      - uses: astral-sh/setup-uv@v6
+      - run: |
+          uv venv .smoke
+          uv pip install --python .smoke/bin/python dist/*arm64.whl
+          .smoke/bin/tanny --version
+          .smoke/bin/python -m tanny --version
+          python3 scripts/conformance.py .smoke/bin/tanny tests/temporal-typing/tests/checker tests/temporal-typing/examples
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-macos
+          path: dist/*.whl
+
+  sdist:
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: astral-sh/setup-uv@v6
+      - run: |
+          uv build --sdist --out-dir dist
+          uvx twine check --strict dist/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-sdist
+          path: dist/*.tar.gz
+
+  pypi:
+    if: github.ref_type == 'tag'
+    needs: [version, check, linux, macos, sdist]
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      - uses: astral-sh/setup-uv@v6
+      - run: uvx twine check --strict dist/*
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          skip-existing: true
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [version, check, linux, macos, sdist, pypi]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          (cd dist && sha256sum -- * > SHA256SUMS)
+          awk -v v="## $VERSION" '$0 == v {on = 1; next} /^## / {on = 0} on' CHANGELOG.md > notes.md
+          gh release create "$GITHUB_REF_NAME" dist/* --title "tanny $VERSION" --notes-file notes.md

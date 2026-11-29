@@ -7,7 +7,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.98"
 license = "MIT"
-repository = "https://github.com/soasme/tanny-python"
+repository = "https://github.com/soasme/tanny"
 authors = ["Ju Lin <soasme@gmail.com>"]
 
 [workspace.dependencies]

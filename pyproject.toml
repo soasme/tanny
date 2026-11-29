@@ -1,5 +1,5 @@
 [project]
-name = "tanny-python"
+name = "tanny"
 version = "0.1.0"
 description = "Check Python's temporal typing: a model checker for temporal-typing specifications, in Rust, on Manyan."
 readme = "README.md"
@@ -19,7 +19,7 @@ classifiers = [
 ]
 
 [project.urls]
-Repository = "https://github.com/soasme/tanny-python"
+Repository = "https://github.com/soasme/tanny"
 
 [build-system]
 requires = ["maturin>=1.9,<2.0"]
