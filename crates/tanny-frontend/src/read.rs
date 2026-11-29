@@ -795,6 +795,14 @@ impl Reader {
             self.diag("no-transition", loc, format!("{name} has neither a body nor a predicate"), unit);
             return;
         }
+        if let Some(body) = &body {
+            let mut raises = Vec::new();
+            raise_after_write(body, methods, false, &mut raises);
+            for at in raises {
+                let message = "raise after the state has changed: a failed call must leave the state as it was".into();
+                self.diag("unsupported", self.loc(file, at), message, unit.clone());
+            }
+        }
         // an override keeps its base's clauses
         let base = spec.actions.iter().position(|a| a.name == name);
         let base = base.map(|i| spec.actions.remove(i));
@@ -1336,6 +1344,36 @@ pub(crate) fn walk_expr(e: &Expr, f: &mut dyn FnMut(&Expr)) {
         }
     }
     V(f).visit_expr(e);
+}
+
+/// Each `raise` a body reaches after it may have changed the state, as
+/// temporal-typing's front-end finds them: a write before it on its path, or
+/// one anywhere in a loop around it. Gives whether the body may have written.
+fn raise_after_write(body: &[Stmt], methods: &[ast::StmtFunctionDef], mut wrote: bool, out: &mut Vec<TextSize>) -> bool {
+    let writes = |b: &[Stmt]| !self_writes(b, methods, &mut HashSet::new()).is_empty();
+    for s in body {
+        wrote = match s {
+            Stmt::Raise(r) => {
+                if wrote {
+                    out.push(r.range.start());
+                }
+                wrote
+            }
+            Stmt::If(i) => {
+                let a = raise_after_write(&i.body, methods, wrote, out);
+                let mut b = false;
+                for c in &i.elif_else_clauses {
+                    b |= raise_after_write(&c.body, methods, wrote, out); // every clause, for its raises
+                }
+                wrote || a || b
+            }
+            Stmt::For(ast::StmtFor { body, .. }) | Stmt::While(ast::StmtWhile { body, .. }) => {
+                raise_after_write(body, methods, wrote || writes(body), out) || wrote
+            }
+            s => wrote || writes(std::slice::from_ref(s)),
+        };
+    }
+    wrote
 }
 
 /// The variables a method body writes on `self`, through the methods it calls too.

@@ -46,6 +46,17 @@ pub(crate) fn locals(body: &[Stmt]) -> Vec<String> {
     out
 }
 
+/// Whether a body may raise.
+pub(crate) fn raises(body: &[Stmt]) -> bool {
+    body.iter().any(|s| match s {
+        Stmt::Raise(_) => true,
+        Stmt::If(i) => raises(&i.body) || i.elif_else_clauses.iter().any(|c| raises(&c.body)),
+        Stmt::For(f) => raises(&f.body),
+        Stmt::While(w) => raises(&w.body),
+        _ => false,
+    })
+}
+
 /// What a body's statement changes: a local, or a state variable.
 enum Place {
     Local(String),
@@ -250,6 +261,18 @@ impl<'p> T<'p> {
                     return Err(self.unsupported(cx, s, format!("{n} may share its value: change a copy")));
                 }
                 let (base, bt) = self.expr(cx, &a.value)?;
+                let takes = match a.attr.id.as_str() {
+                    "clear" => 0,
+                    "pop" if matches!(bt.bare(), Type::Seq { .. }) => 0,
+                    _ => 1,
+                };
+                if c.arguments.args.len() != takes {
+                    return Err(Error::User {
+                        code: "bad-arity",
+                        loc: self.program.locate(&cx.path, s.range().start().to_usize()),
+                        message: format!("{} takes {takes} argument{} here", a.attr.id, if takes == 1 { "" } else { "s" }),
+                    });
+                }
                 let arg = |i: usize| -> Result<(String, Type)> {
                     match c.arguments.args.get(i) {
                         Some(x) => self.expr(cx, x),
@@ -259,7 +282,7 @@ impl<'p> T<'p> {
                 let new = match (bt.bare(), a.attr.id.as_str()) {
                     (Type::Seq { .. }, "append") => format!("Append({base}, {})", arg(0)?.0),
                     (Type::Seq { .. }, "extend") => format!("({base} \\o {})", arg(0)?.0),
-                    (Type::Seq { .. }, "pop") if c.arguments.args.is_empty() => format!("PyPop({base})"),
+                    (Type::Seq { .. }, "pop") => format!("PyPop({base})"),
                     (Type::Seq { .. }, "clear") => "<<>>".into(),
                     (Type::Set(_), "add") => format!("({base} \\cup {{{}}})", arg(0)?.0),
                     (Type::Set(_), "discard") => format!("PyDiscard({base}, {})", arg(0)?.0),
@@ -315,10 +338,11 @@ impl<'p> T<'p> {
                 let mut again = cx.clone();
                 again.mode = Mode::Body("w".into());
                 let c = if c.is_empty() { self.truth(&again, &w.test)? } else { c };
-                let args = std::iter::once("w".to_string()).chain(params.iter().cloned()).collect::<Vec<_>>().join(", ");
+                // the record is passed by name: bound once, it is evaluated once
+                let args = std::iter::once("w_".to_string()).chain(params.iter().cloned()).collect::<Vec<_>>().join(", ");
                 let call = |r: &str| std::iter::once(r.to_string()).chain(params.iter().cloned()).collect::<Vec<_>>().join(", ");
                 self.helper(format!(
-                    "RECURSIVE {name}({})\n{name}({args}) ==\n  IF w.o # \"go\" \\/ ~{c} THEN w ELSE\n  LET r == {body} IN\n  IF r.o = \"brk\" THEN [r EXCEPT !.o = \"go\"]\n  ELSE IF r.o \\in {{\"go\", \"cnt\"}} THEN {name}({})\n  ELSE r",
+                    "RECURSIVE {name}({})\n{name}({args}) == LET w == w_ IN\n  IF w.o # \"go\" \\/ ~{c} THEN w ELSE\n  LET r == {body} IN\n  IF r.o = \"brk\" THEN [r EXCEPT !.o = \"go\"]\n  ELSE IF r.o \\in {{\"go\", \"cnt\"}} THEN {name}({})\n  ELSE r",
                     vec!["_"; params.len() + 1].join(", "),
                     call("[r EXCEPT !.o = \"go\"]"),
                 ));
@@ -341,9 +365,9 @@ impl<'p> T<'p> {
                     [r.to_string(), "q".into(), i.to_string()].into_iter().chain(params.iter().cloned()).collect::<Vec<_>>().join(", ")
                 };
                 self.helper(format!(
-                    "RECURSIVE {name}({})\n{name}({}) ==\n  IF w.o # \"go\" \\/ i > Len(q) THEN w ELSE\n  LET w0 == {start}\n      r == {body} IN\n  IF r.o = \"brk\" THEN [r EXCEPT !.o = \"go\"]\n  ELSE IF r.o \\in {{\"go\", \"cnt\"}} THEN {name}({})\n  ELSE r",
+                    "RECURSIVE {name}({})\n{name}({}) == LET w == w_ IN\n  IF w.o # \"go\" \\/ i > Len(q) THEN w ELSE\n  LET w0 == {start}\n      r == {body} IN\n  IF r.o = \"brk\" THEN [r EXCEPT !.o = \"go\"]\n  ELSE IF r.o \\in {{\"go\", \"cnt\"}} THEN {name}({})\n  ELSE r",
                     vec!["_"; params.len() + 3].join(", "),
-                    call("w", "i"),
+                    call("w_", "i"),
                     call("[r EXCEPT !.o = \"go\"]", "i + 1"),
                 ));
                 Ok((format!("{name}({})", call(cur, "1").replacen(", q,", &format!(", {seq},"), 1)), true))

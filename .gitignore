@@ -1,5 +1,6 @@
 /target
 /.venv
+/.obj
 __pycache__/
 *.pyc
 /dist

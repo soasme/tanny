@@ -170,6 +170,13 @@ fn tanny_message(output: &str) -> Option<Vec<String>> {
 
 fn judge(v: &mut Verdict, model: &Model, t: &Translation, o: &manyan::Outcome) {
     v.trace = trace(t, o);
+    // a failure tanny's translation tags is the user's, however Manyan met it:
+    // in a step, an invariant or an action property
+    if o.status != Status::Ok
+        && let Some(m) = tanny_message(&o.output)
+    {
+        return tagged(v, &m);
+    }
     let obligation = |name: &str| t.obligations.iter().find(|(n, _)| n == name).map(|(_, ob)| ob.clone());
     let fail = |v: &mut Verdict, kind: &str, name: String, detail: String| {
         v.verdict = "FAIL";
@@ -210,30 +217,39 @@ fn judge(v: &mut Verdict, model: &Model, t: &Translation, o: &manyan::Outcome) {
                 Some(Obligation::Assume(n)) => fail(v, "assumption", n, String::new()),
                 Some(Obligation::Refinement { target, part }) => fail(v, "refinement", part, format!("of {target}")),
                 Some(Obligation::Contract(n)) => fail(v, "contract", n, String::new()),
+                Some(Obligation::Assertion(n)) => {
+                    let line = match o.states.last().and_then(|s| s.field("stop")) {
+                        Some(Tla::Tuple(xs)) => xs.get(1).map(|l| python_any(t, l)).unwrap_or_default(),
+                        _ => String::new(),
+                    };
+                    fail(v, "assertion", n, format!("assert at line {line}"))
+                }
                 None if o.status == Status::Assumption => fail(v, "assumption", String::new(), first_error(&o.output)),
                 None => internal(v, o),
             }
         }
         Status::Deadlock => fail(v, "deadlock", String::new(), "no action is enabled".into()),
-        Status::Assert | Status::Eval | Status::SafetyEval | Status::LivenessEval => match tanny_message(&o.output) {
-            Some(m) if m.first().map(String::as_str) == Some("runtime") => {
-                let action = v
-                    .trace
-                    .last()
-                    .and_then(|s| s.split(':').next())
-                    .map(|s| s.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == ' ').to_string());
-                let action = action.map(|a| a.split('(').next().unwrap_or("").to_string()).unwrap_or_default();
-                fail(v, "runtime", action, m.get(1).cloned().unwrap_or_default());
-            }
-            Some(m) => {
-                let detail = m.get(2).cloned().unwrap_or_default();
-                let detail = if m[0] == "assertion" { format!("assert at line {detail}") } else { detail };
-                fail(v, &m[0], m.get(1).cloned().unwrap_or_default(), detail)
-            }
-            None => internal(v, o),
-        },
         _ => internal(v, o),
     }
+}
+
+/// The FAIL of an `Assert` tanny's translation tagged `tanny|kind|...`.
+fn tagged(v: &mut Verdict, m: &[String]) {
+    v.verdict = "FAIL";
+    v.kind = Some(m[0].clone());
+    if m[0] == "runtime" {
+        let action = v
+            .trace
+            .last()
+            .and_then(|s| s.split(':').next())
+            .map(|s| s.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == ' ').to_string());
+        v.name = Some(action.map(|a| a.split('(').next().unwrap_or("").to_string()).unwrap_or_default());
+        v.detail = m.get(1).cloned().unwrap_or_default();
+        return;
+    }
+    let detail = m.get(2).cloned().unwrap_or_default();
+    v.name = Some(m.get(1).cloned().unwrap_or_default());
+    v.detail = if m[0] == "assertion" { format!("assert at line {detail}") } else { detail };
 }
 
 fn internal(v: &mut Verdict, o: &manyan::Outcome) {

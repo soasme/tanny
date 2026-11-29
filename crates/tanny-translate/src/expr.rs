@@ -199,7 +199,7 @@ impl<'p> T<'p> {
                 let Expr::Name(v) = &g.target else { return Err(self.unsupported(cx, e, "a dict comprehension binds one name")) };
                 let (src, st) = self.expr(cx, &g.iter)?;
                 let et = elem(&st).unwrap_or(ANY);
-                let var = format!("b_{}", v.id);
+                let var = self.fresh(&format!("b_{}_", v.id));
                 let inner = cx.bind(&v.id, var.clone(), et.clone());
                 if !matches!(d.key.as_deref(), Some(Expr::Name(k)) if k.id == v.id) {
                     return Err(self.unsupported(cx, e, "a dict comprehension keyed by its own variable only"));
@@ -273,7 +273,7 @@ impl<'p> T<'p> {
         if let Mode::Body(st) = &cx.mode
             && let Some((_, ty)) = cx.locals.iter().find(|l| l.0 == n)
         {
-            return Ok((format!("{st}.l_{n}"), ty.clone()));
+            return Ok((format!("PyLocal({st}.l_{n})"), ty.clone()));
         }
         Err(crate::Error::User {
             code: "unknown-name",
@@ -307,6 +307,7 @@ impl<'p> T<'p> {
             });
         }
         if let Some(op) = spec.operators.iter().find(|o| o.name == name && o.property) {
+            self.callable(cx, e, name, &op.body)?;
             return Ok((format!("P_{name}({})", self.state_record(cx)), op.returns.clone()));
         }
         Err(crate::Error::User {
@@ -467,7 +468,7 @@ impl<'p> T<'p> {
         let Expr::Name(v) = &g.target else { return Err(self.unsupported(cx, e, "a comprehension binds one name")) };
         let (src, st) = self.expr(cx, &g.iter)?;
         let et = elem(&st).unwrap_or(ANY);
-        let var = format!("b_{}", v.id);
+        let var = self.fresh(&format!("b_{}_", v.id));
         let inner = cx.bind(&v.id, var.clone(), et);
         let (body, bt) = self.expr(&inner, elt)?;
         if kind == "set" || is_set(&st) {
@@ -484,8 +485,10 @@ impl<'p> T<'p> {
         for f in &g.ifs {
             seq = format!("SelectSeq({seq}, LAMBDA {var} : {})", self.truth(&inner, f)?);
         }
+        // TLA⁺ binds no name twice in one scope: each comprehension its own
+        let (q, k) = (self.fresh("q"), self.fresh("k"));
         Ok((
-            format!("LET q == {seq} IN [k \\in 1..Len(q) |-> LET {var} == q[k] IN {body}]"),
+            format!("LET {q} == {seq} IN [{k} \\in 1..Len({q}) |-> LET {var} == {q}[{k}] IN {body}]"),
             Type::Seq { elem: Box::new(bt), list: kind == "list" },
         ))
     }
@@ -499,9 +502,10 @@ impl<'p> T<'p> {
             other => {
                 let (t, ty) = self.expr(cx, other)?;
                 let set = self.as_set(cx, other, &t, &ty)?;
+                let x = self.fresh("x");
                 return Ok(match q {
-                    "\\A" => (format!("(\\A x \\in {set} : x)"), Type::Bool),
-                    "\\E" => (format!("(\\E x \\in {set} : x)"), Type::Bool),
+                    "\\A" => (format!("(\\A {x} \\in {set} : {x})"), Type::Bool),
+                    "\\E" => (format!("(\\E {x} \\in {set} : {x})"), Type::Bool),
                     _ if is_set(&ty) => (format!("PySumSet({t})"), Type::Int),
                     _ => (format!("PySum({})", self.as_seq(cx, other, &t, &ty)?), Type::Int),
                 });
@@ -516,7 +520,7 @@ impl<'p> T<'p> {
         for g in gens.iter() {
             let Expr::Name(v) = &g.target else { return Err(self.unsupported(cx, e, "a comprehension binds one name")) };
             let (src, st) = self.expr(&inner, &g.iter)?;
-            let var = format!("b_{}", v.id);
+            let var = self.fresh(&format!("b_{}_", v.id));
             let set = self.as_set(&inner, &g.iter, &src, &st)?;
             inner = inner.bind(&v.id, var.clone(), elem(&st).unwrap_or(ANY));
             text.push_str(&format!("({q} {var} \\in {set} : "));
@@ -556,6 +560,7 @@ impl<'p> T<'p> {
                             message: format!("{name} takes {} arguments", op.params.len()),
                         });
                     }
+                    self.callable(cx, e, name, &op.body)?;
                     let mut parts = vec![self.state_record(cx)];
                     for x in args {
                         parts.push(self.expr(cx, x)?.0);
@@ -789,6 +794,7 @@ impl<'p> T<'p> {
                             message: format!("{n} takes {} arguments", f.params.len()),
                         });
                     }
+                    self.callable(cx, e, n, &f.body)?;
                     let parts = args.iter().map(|a| self.expr(cx, a).map(|r| r.0)).collect::<Result<Vec<_>>>()?;
                     self.need_function(f);
                     return Ok((format!("{}({})", crate::fn_name(f), parts.join(", ")), f.returns.clone()));

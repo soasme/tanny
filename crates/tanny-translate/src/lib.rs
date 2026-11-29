@@ -38,6 +38,8 @@ pub enum Obligation {
         part: String,
     },
     Contract(String),
+    /// A contract's `assert`, which its body reached and which did not hold.
+    Assertion(String),
 }
 
 #[derive(Debug)]
@@ -91,8 +93,10 @@ pub(crate) fn model_value_name(sort: &str, name: &str) -> String {
     format!("{sort}_{clean}")
 }
 
+/// A TLA⁺ identifier for a function, from its qualified name: a module's
+/// file may be named as no TLA⁺ identifier is (`my-spec.py`).
 pub(crate) fn fn_name(f: &Function) -> String {
-    format!("F_{}", f.qualname.replace('.', "_"))
+    format!("F_{}", f.qualname.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect::<String>())
 }
 
 fn model_values_in(v: &Value, out: &mut BTreeSet<(String, String)>) {
@@ -167,11 +171,23 @@ impl<'p> T<'p> {
         match self.block(&mut cx, &f.body, "st0") {
             Ok(b) => {
                 let params: Vec<String> = f.params.iter().map(|p| format!("a_{}", p.name)).collect();
-                let head = if params.is_empty() { name } else { format!("{name}({})", params.join(", ")) };
-                self.helper(format!("{head} == (LET st0 == {start} IN {b}).ret"));
+                self.helper(routine(&name, &f.name, &params, &start, &b));
             }
             Err(e) => self.function_errors.borrow_mut().push(e),
         }
+    }
+
+    /// A call to an operator or function whose body is `body`: refused when
+    /// the body may raise, as nothing at the call stands for the exception.
+    pub(crate) fn callable(&self, cx: &Cx, at: &Expr, name: &str, body: &[ruff_python_ast::Stmt]) -> Result<()> {
+        if body::raises(body) {
+            return Err(Error::User {
+                code: "unsupported",
+                loc: self.program.locate(&cx.path, ruff_text_size::Ranged::range(at).start().to_usize()),
+                message: format!("{name} may raise, and a call to it is not supported where it may"),
+            });
+        }
+        Ok(())
     }
 
     fn cx(&self, spec: Option<&'p Spec>, path: &std::path::Path, mode: Mode) -> Cx<'p> {
@@ -240,7 +256,7 @@ impl<'p> T<'p> {
             let start = self.start(&cx, |v| format!("S.s_{v}"), &locals);
             let b = self.block(&mut cx, &op.body, "st0")?;
             let params: Vec<String> = std::iter::once("S".to_string()).chain(op.params.iter().map(|p| format!("a_{}", p.name))).collect();
-            defs.push(format!("P_{}({}) == (LET st0 == {start} IN {b}).ret", op.name, params.join(", ")));
+            defs.push(routine(&format!("P_{}", op.name), &op.name, &params, &start, &b));
         }
         let selected: Vec<&Action> = spec.actions.iter().filter(|a| !own || self.model.actions.contains(&a.name)).collect();
         let mut next = Vec::new();
@@ -291,11 +307,16 @@ impl<'p> T<'p> {
             let body = self.pred(Some(spec), &c.pred, &[], temporal, true)?;
             match c.kind {
                 ClauseKind::Assume => defs.push(format!("ASSUME Asm_{} == {body}", c.name)),
-                ClauseKind::ActionInvariant => defs.push(format!("ActInv_{} == [][{body}]_vars", c.name)),
+                // [A]_vars asks nothing of a step that changes nothing: A is
+                // not evaluated there, so it cannot fail there
+                ClauseKind::ActionInvariant => defs.push(format!("ActInv_{} == [][vars' = vars \\/ {body}]_vars", c.name)),
                 ClauseKind::Fairness => {
                     defs.push(format!("Fair_{} == {body}", c.name));
                     fair.push(format!("Fair_{}", c.name));
                 }
+                // a state predicate even where Python's reads no variable: TLC
+                // checks no constant-level invariant
+                ClauseKind::Invariant => defs.push(format!("{prefix}_{} == Strict(vars, {body})", c.name)),
                 _ => defs.push(format!("{prefix}_{} == {body}", c.name)),
             }
         }
@@ -401,7 +422,9 @@ impl<'p> T<'p> {
     fn header(&self, name: &str) -> Vec<String> {
         let mut out = vec![format!("---- MODULE {name} ----"), "EXTENDS Integers, Sequences, FiniteSets, TLC, Py".into()];
         let mvs: Vec<String> = self.model_values.borrow().iter().map(|(s, n)| model_value_name(s, n)).collect();
-        out.push(format!("CONSTANTS None, Undef{}", mvs.iter().map(|m| format!(", {m}")).collect::<String>()));
+        if !mvs.is_empty() {
+            out.push(format!("CONSTANTS {}", mvs.join(", ")));
+        }
         out
     }
 
@@ -517,11 +540,11 @@ impl<'p> T<'p> {
             }
         }
         if let Some(l) = &model.state_constraint {
-            text.push(format!("Constraint == {}", self.pred(Some(spec), l, &[], false, true)?));
+            text.push(format!("Constraint == Strict(vars, {})", self.pred(Some(spec), l, &[], false, true)?));
             cfg.push("CONSTRAINT Constraint".into());
         }
         if let Some(l) = &model.action_constraint {
-            text.push(format!("ActionConstraint == {}", self.pred(Some(spec), l, &[], false, true)?));
+            text.push(format!("ActionConstraint == Strict(vars, {})", self.pred(Some(spec), l, &[], false, true)?));
             cfg.push("ACTION_CONSTRAINT ActionConstraint".into());
         }
         if !model.symmetry.is_empty() {
@@ -591,6 +614,9 @@ impl<'p> T<'p> {
         let args: Vec<String> = f.params.iter().map(|p| format!("arg_{}", p.name)).collect();
         let mut vars = args.clone();
         vars.push("result".into());
+        // how the body ended, its `o` and `line`, so that the contract's
+        // invariant reads a variable and not the body again
+        vars.push("stop".into());
         text.push(format!("VARIABLES {}", vars.join(", ")));
         text.push(format!("vars == <<{}>>", vars.join(", ")));
         let names: Vec<(String, String, Type)> =
@@ -611,8 +637,11 @@ impl<'p> T<'p> {
             init.push(format!("arg_{0} \\in D_{0}", p.name));
         }
         defs.push(format!("Guard == {}", conj(&guard)));
-        let call = if args.is_empty() { fn_name(f) } else { format!("{}({})", fn_name(f), args.join(", ")) };
-        init.push(format!("result = IF Guard THEN {call} ELSE None"));
+        let record = format!("R_{}", fn_name(f));
+        let call = if args.is_empty() { record } else { format!("{record}({})", args.join(", ")) };
+        init.push(format!(
+            "\\E r \\in {{IF Guard THEN {call} ELSE [o |-> \"go\", ret |-> None, line |-> 0]}} : result = r.ret /\\ stop = <<r.o, r.line>>"
+        ));
         defs.push(format!("Init == {}", conj(&init)));
         defs.push("Next == UNCHANGED vars".into());
         defs.push("Spec == Init /\\ [][Next]_vars".into());
@@ -625,17 +654,23 @@ impl<'p> T<'p> {
         for w in f.returns.wheres() {
             ens.push(self.where_on(w, "result", &f.returns)?);
         }
+        // the body returns (semantics.md §7): every assert holds, and no raise
+        ens.insert(0, "stop[1] # \"raise\"".into());
+        defs.push("Asserts == stop[1] # \"assert\"".into());
         defs.push(format!("Contract == Guard => {}", conj(&ens)));
         text.extend(self.functions_text());
         text.extend(defs);
         text.push("====".into());
         let mut cfg = vec!["SPECIFICATION Spec".to_string()];
-        self.finish(&mut cfg, &["Contract".to_string()], &[]);
+        self.finish(&mut cfg, &["Asserts".to_string(), "Contract".to_string()], &[]);
         Ok(Translation {
             modules: vec![("Main".into(), text.join("\n"))],
             cfg: cfg.join("\n") + "\n",
             check_deadlock: false,
-            obligations: vec![("Contract".into(), Obligation::Contract(f.name.clone()))],
+            obligations: vec![
+                ("Asserts".into(), Obligation::Assertion(f.name.clone())),
+                ("Contract".into(), Obligation::Contract(f.name.clone())),
+            ],
             variables: f
                 .params
                 .iter()
@@ -647,6 +682,19 @@ impl<'p> T<'p> {
             domains: model.domains.clone(),
         })
     }
+}
+
+/// An operator a body or predicate calls, as two: `R_name`, the record its
+/// body ends in, and `name`, its value. The value evaluates every argument
+/// first, as Python does, and fails where the body's `assert` fails.
+fn routine(name: &str, label: &str, params: &[String], start: &str, body: &str) -> String {
+    let head = |n: &str| if params.is_empty() { n.to_string() } else { format!("{n}({})", params.join(", ")) };
+    let record = head(&format!("R_{name}"));
+    let value = format!(
+        "LET r == {record} IN IF r.o = \"assert\" THEN Assert(FALSE, \"tanny|assertion|{label}|\" \\o ToString(r.line)) ELSE r.ret"
+    );
+    let value = if params.is_empty() { value } else { format!("Strict(<<{}>>, {value})", params.join(", ")) };
+    format!("{record} == LET st0 == {start} IN {body}\n{} == {value}", head(name))
 }
 
 fn conj(parts: &[String]) -> String {

@@ -4,7 +4,18 @@
    message starts "tanny|runtime|". *)
 EXTENDS Integers, Sequences, FiniteSets, TLC
 
+\* Python's None, and the value of a local not yet assigned
+CONSTANTS None, Undef
+
 PyFail(msg) == Assert(FALSE, "tanny|runtime|" \o msg)
+
+\* Python evaluates every argument of a call; a TLA+ operator only those it
+\* reads. Strict(x, e) is e, once x is evaluated, failing as Python would.
+\* An argument is passed by name, evaluated where it is read: each is bound
+\* once, with LET, where it is read twice.
+Strict(x, e) == LET y == x IN IF y = y THEN e ELSE e
+
+PyLocal(v) == LET x == v IN IF x = Undef THEN PyFail("a local variable is read before it is assigned") ELSE x
 
 PyMin2(a, b) == IF b < a THEN b ELSE a
 PyMax2(a, b) == IF b > a THEN b ELSE a
@@ -25,8 +36,8 @@ PyClamp(i, n) == IF i < 0 THEN PyMax2(i + n, 0) ELSE PyMin2(i, n)
 PySlice(s, lo, hi) == LET a == PyClamp(lo, Len(s))
                           b == PyClamp(hi, Len(s)) IN
                       IF a >= b THEN <<>> ELSE SubSeq(s, a + 1, b)
-PyIn(x, s) == \E k \in 1..Len(s) : s[k] = x
-PyCount(s, x) == Cardinality({k \in 1..Len(s) : s[k] = x})
+PyIn(x, s) == Strict(x, \E k \in 1..Len(s) : s[k] = x)
+PyCount(s, x) == Strict(x, Cardinality({k \in 1..Len(s) : s[k] = x}))
 PyIndex(s, x) == IF PyIn(x, s) THEN (CHOOSE k \in 1..Len(s) : s[k] = x /\ \A j \in 1..k - 1 : s[j] /= x) - 1
                  ELSE PyFail("value is not in the sequence")
 PyRange(a, b) == [k \in 1..PyMax2(b - a, 0) |-> a + k - 1]
@@ -52,7 +63,7 @@ PySortSeq(s) == SortSeq(s, LAMBDA a, b : a < b)
 
 \* dicts: functions
 PyKey(d, k) == IF k \in DOMAIN d THEN d[k] ELSE PyFail("KeyError")
-PyGet(d, k, default) == IF k \in DOMAIN d THEN d[k] ELSE default
+PyGet(d, k, default) == Strict(default, IF k \in DOMAIN d THEN d[k] ELSE default)
 PyPut(d, k, v) == (k :> v) @@ d
 PyDel(d, k) == IF k \in DOMAIN d THEN [x \in DOMAIN d \ {k} |-> d[x]] ELSE PyFail("KeyError")
 PyValues(d) == {d[k] : k \in DOMAIN d}

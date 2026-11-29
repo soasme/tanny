@@ -1,0 +1,381 @@
+"""Random specifications in the Python checker.md §4 accepts.
+
+    python3 tests/generate.py SEED      # print one
+
+`spec(rng)` gives the source of a module with one specification and its
+model, or a contract and its model, named `model`. Every expression is
+typed, so what it generates is Python a checker must accept or refuse
+cleanly, and weighted to where Python and TLA⁺ part: floor division and
+modulo of negatives, slices and negative indices, iteration order, runtime
+errors, `raise` and `assert`. Every variable is bounded by the model's
+state constraint, so every model is finite.
+"""
+
+from __future__ import annotations
+
+import random
+import sys
+
+INT, BOOL, TUPLE, LIST, FSET, SET, DICT = "int", "bool", "tuple[int, ...]", "list[int]", "frozenset[int]", "set[int]", "dict[int, int]"
+SEQS = (TUPLE, LIST)
+SETS = (FSET, SET)
+TYPES = (INT, INT, BOOL, TUPLE, LIST, FSET, SET, DICT)
+BOUND = 3  # every int in a state lies in -BOUND..BOUND
+LENGTH = 2  # and every collection holds at most LENGTH items
+
+
+class Gen:
+    def __init__(self, rng: random.Random) -> None:
+        self.rng = rng
+        self.vars: dict[str, str] = {}
+        self.locals: dict[str, str] = {}  # in the body being generated
+        self.params: dict[str, str] = {}
+        self.state = "s"  # how expressions name the state: "s" or "self"
+        self.depth = 0
+        self.returns = "None"  # what a body's return gives
+
+    def pick(self, *xs):
+        return self.rng.choice(xs)
+
+    def chance(self, p: float) -> bool:
+        return self.rng.random() < p
+
+    def names(self, ty: str) -> list[str]:
+        out = [f"{self.state}.{v}" for v, t in self.vars.items() if t == ty]
+        out += [p for p, t in self.params.items() if t == ty]
+        out += [n for n, t in self.locals.items() if t == ty]
+        return out
+
+    def expr(self, ty: str) -> str:
+        self.depth += 1
+        try:
+            names = self.names(ty)
+            if self.depth > 3 or self.chance(0.3):
+                if names and self.chance(0.6):
+                    return self.pick(*names)
+                return self.leaf(ty)
+            return getattr(self, "e_" + {INT: "int", BOOL: "bool", TUPLE: "seq", LIST: "seq", FSET: "set", SET: "set", DICT: "dict"}[ty])(ty)
+        finally:
+            self.depth -= 1
+
+    def leaf(self, ty: str) -> str:
+        r = self.rng.randint
+        if ty == INT:
+            return str(r(-2, 3))
+        if ty == BOOL:
+            return self.pick("True", "False")
+        n = r(0, 2)
+        items = [str(r(-2, 3)) for _ in range(n)]
+        if ty == TUPLE:
+            return "()" if n == 0 else f"({', '.join(items)},)"
+        if ty == LIST:
+            return f"[{', '.join(items)}]"
+        if ty in SETS:
+            body = f"{{{', '.join(items)}}}" if items else ""
+            return f"{'frozenset' if ty == FSET else 'set'}({body})"
+        return "{" + ", ".join(f"{r(-1, 2)}: {x}" for x in items) + "}"
+
+    def any_coll(self) -> tuple[str, str]:
+        ty = self.pick(TUPLE, LIST, FSET, SET, DICT)
+        return self.expr(ty), ty
+
+    def e_int(self, _ty: str) -> str:
+        e = self.expr
+        k = self.rng.randint(0, 16)
+        if k == 0:
+            return f"({e(INT)} + {e(INT)})"
+        if k == 1:
+            return f"({e(INT)} - {e(INT)})"
+        if k == 2:
+            return f"({e(INT)} * {e(INT)})"
+        if k == 3:
+            return f"({e(INT)} // {e(INT)})"
+        if k == 4:
+            return f"({e(INT)} % {e(INT)})"
+        if k == 5:
+            return f"(-{e(INT)})"
+        if k == 6:
+            return f"len({self.any_coll()[0]})"
+        if k == 7:
+            return f"{self.pick('min', 'max')}({e(INT)}, {e(INT)})"
+        if k == 8:
+            return f"abs({e(INT)})"
+        if k == 9:
+            return f"sum({e(self.pick(TUPLE, FSET))})"
+        if k == 10:
+            return f"{e(self.pick(*SEQS))}[{e(INT)}]"
+        if k == 11:
+            return f"{e(DICT)}[{e(INT)}]"
+        if k == 12:
+            return f"{e(DICT)}.get({e(INT)}, {e(INT)})"
+        if k == 13:
+            return f"({e(INT)} if {e(BOOL)} else {e(INT)})"
+        if k == 14:
+            return f"{e(self.pick(*SEQS))}.count({e(INT)})"
+        if k == 15:
+            return f"{self.pick('min', 'max')}({e(self.pick(TUPLE, FSET))})"
+        return f"{e(TUPLE)}.index({e(INT)})"
+
+    def e_bool(self, _ty: str) -> str:
+        e = self.expr
+        k = self.rng.randint(0, 10)
+        if k <= 1:
+            op = self.pick("==", "!=", "<", "<=", ">", ">=")
+            return f"({e(INT)} {op} {e(INT)})"
+        if k == 2:
+            ty = self.pick(*TYPES)
+            return f"({e(ty)} {self.pick('==', '!=')} {e(ty)})"
+        if k == 3:
+            return f"({e(INT)} < {e(INT)} <= {e(INT)})"
+        if k == 4:
+            return f"({e(BOOL)} {self.pick('and', 'or')} {e(BOOL)})"
+        if k == 5:
+            return f"(not {e(BOOL)})"
+        if k == 6:
+            return f"({e(INT)} {self.pick('in', 'not in')} {self.any_coll()[0]})"
+        if k == 7:
+            return f"{self.pick('all', 'any')}(x > {e(INT)} for x in {e(self.pick(TUPLE, FSET))})"
+        if k == 8:
+            a, b = e(FSET), e(FSET)
+            return self.pick(f"({a} <= {b})", f"({a} < {b})", f"{a}.isdisjoint({b})", f"{a}.issubset({b})")
+        if k == 9:
+            return f"({e(BOOL)} if {e(BOOL)} else {e(BOOL)})"
+        return e(BOOL)
+
+    def e_seq(self, ty: str) -> str:
+        e = self.expr
+        k = self.rng.randint(0, 9)
+        wrap = (lambda x: f"tuple({x})") if ty == TUPLE else (lambda x: f"list({x})")
+        if k == 0:
+            return f"({e(ty)} + {e(ty)})"
+        if k == 1:
+            return f"{e(ty)}[{e(INT)}:{e(INT)}]"
+        if k == 2:
+            return f"{e(ty)}[{self.pick('', e(INT))}:{self.pick('', e(INT))}]"
+        if k == 3:
+            return wrap(f"sorted({e(self.pick(FSET, TUPLE))})")
+        if k == 4:
+            return wrap(f"reversed({e(ty)})")
+        if k == 5:
+            return wrap(f"x {self.pick('+', '-', '*', '//', '%')} {e(INT)} for x in {e(self.pick(TUPLE, LIST))}")
+        if k == 6:
+            return wrap(f"range({e(INT)}, {e(INT)})")
+        if k == 7:
+            return wrap(e(self.pick(FSET, DICT)))  # iteration order
+        if k == 8:
+            return wrap(f"x for x in {e(ty)} if x {self.pick('<', '>', '!=')} {e(INT)}")
+        return wrap(f"range({e(INT)}, {e(INT)}, {e(INT)})")
+
+    def e_set(self, ty: str) -> str:
+        e = self.expr
+        k = self.rng.randint(0, 6)
+        name = "frozenset" if ty == FSET else "set"
+        if k <= 2:
+            return f"({e(ty)} {self.pick('|', '&', '-', '^')} {e(ty)})"
+        if k == 3:
+            return f"{name}({e(self.pick(TUPLE, LIST))})"
+        if k == 4:
+            return f"{name}(x {self.pick('+', '%', '//')} {e(INT)} for x in {e(self.pick(TUPLE, FSET))})"
+        if k == 5:
+            return f"{e(ty)}.{self.pick('union', 'intersection', 'difference', 'symmetric_difference')}({e(ty)})"
+        return f"{name}({e(DICT)}.{self.pick('keys', 'values')}())"
+
+    def e_dict(self, _ty: str) -> str:
+        e = self.expr
+        k = self.rng.randint(0, 3)
+        if k == 0:
+            return f"{{x: {e(INT)} for x in {e(self.pick(TUPLE, FSET))}}}"
+        if k == 1:
+            return f"{{{e(INT)}: {e(INT)}}}"
+        if k == 2:
+            return f"dict({e(DICT)})"
+        return f"{{x: x {self.pick('+', '*', '%')} {e(INT)} for x in range({e(INT)}, {e(INT)})}}"
+
+    # -- statements -----------------------------------------------------------
+
+    def body(self, indent: str, n: int, loop: bool = False) -> list[str]:
+        out = []
+        for _ in range(n):
+            out += self.stmt(indent, loop)
+        return out or [indent + "pass"]
+
+    def stmt(self, ind: str, loop: bool) -> list[str]:
+        k = self.rng.randint(0, 13)
+        vars_ = list(self.vars)
+        if k <= 2 and vars_:
+            v = self.pick(*vars_)
+            return [f"{ind}self.{v} = {self.expr(self.vars[v])}"]
+        if k == 3:
+            ints = [v for v, t in self.vars.items() if t == INT]
+            if ints:
+                return [f"{ind}self.{self.pick(*ints)} {self.pick('+=', '-=', '*=', '//=', '%=')} {self.expr(INT)}"]
+        if k == 4:
+            ty = self.pick(INT, INT, BOOL, TUPLE, LIST, FSET, DICT)
+            name = self.pick("a", "b", "c")
+            if name in self.locals and self.locals[name] != ty:
+                name += "_" + str(len(self.locals))
+            line = f"{ind}{name} = {self.expr(ty)}"
+            self.locals[name] = ty
+            return [line]
+        if k == 5:
+            out = [f"{ind}if {self.expr(BOOL)}:"] + self.body(ind + "    ", self.rng.randint(1, 2), loop)
+            if self.chance(0.3):
+                out += [f"{ind}elif {self.expr(BOOL)}:"] + self.body(ind + "    ", 1, loop)
+            if self.chance(0.5):
+                out += [f"{ind}else:"] + self.body(ind + "    ", 1, loop)
+            return out
+        if k == 6 and self.depth == 0:
+            it = self.pick(f"range({self.expr(INT)}, {self.expr(INT)})", self.expr(self.pick(TUPLE, LIST, FSET, DICT)))
+            var = self.pick("i", "j")
+            had = self.locals.get(var)
+            self.locals[var] = INT
+            self.depth += 1
+            out = [f"{ind}for {var} in {it}:"] + self.body(ind + "    ", self.rng.randint(1, 2), True)
+            self.depth -= 1
+            if had is not None and had != INT:
+                self.locals[var] = had
+            return out
+        if k == 7 and self.depth == 0:
+            # a while bounded by a counter that only rises
+            name = f"w{len(self.locals)}"
+            self.locals[name] = INT
+            self.depth += 1
+            inner = self.body(ind + "    ", 1, True)
+            self.depth -= 1
+            return [f"{ind}{name} = 0", f"{ind}while {name} < {self.rng.randint(0, 3)}:", f"{ind}    {name} += 1"] + inner
+        if k == 8:
+            colls = [v for v, t in self.vars.items() if t in (LIST, SET, DICT)]
+            if colls:
+                v = self.pick(*colls)
+                t = self.vars[v]
+                if t == LIST:
+                    return [f"{ind}self.{v}.{self.pick('append', 'append', 'pop', 'extend', 'clear')}"
+                            f"({self.expr(INT) if self.chance(0.5) else ''})".replace(".extend()", ".extend([])")
+                            .replace(".append()", ".append(0)").replace(f".pop({self.expr(INT)})", ".pop()")]
+                if t == SET:
+                    return [f"{ind}self.{v}.{self.pick('add', 'discard', 'remove')}({self.expr(INT)})"]
+                return self.pick([f"{ind}self.{v}[{self.expr(INT)}] = {self.expr(INT)}"], [f"{ind}del self.{v}[{self.expr(INT)}]"],
+                                 [f"{ind}self.{v}.pop({self.expr(INT)})"])
+        if k == 9:
+            seqs = [v for v, t in self.vars.items() if t == LIST]
+            if seqs:
+                return [f"{ind}self.{self.pick(*seqs)}[{self.expr(INT)}] = {self.expr(INT)}"]
+        if k == 10 and self.chance(0.5):
+            return [f"{ind}assert {self.expr(BOOL)}"]
+        if k == 11 and self.chance(0.4):
+            return [f"{ind}if {self.expr(BOOL)}:", f"{ind}    raise ValueError('no')"]
+        if k == 12 and loop:
+            return [f"{ind}if {self.expr(BOOL)}:", f"{ind}    {self.pick('break', 'continue')}"]
+        if k == 13 and self.chance(0.3):
+            # well typed: an action returns None, a contract its int
+            value = f" {self.expr(INT)}" if self.returns == INT else ""
+            return [f"{ind}if {self.expr(BOOL)}:", f"{ind}    return{value}"]
+        return [f"{ind}pass"]
+
+
+def bounded(g: Gen, v: str, ty: str) -> str:
+    x = f"s.{v}"
+    if ty == INT:
+        return f"-{BOUND} <= {x} <= {BOUND}"
+    if ty == BOOL:
+        return "True"
+    if ty == DICT:
+        return f"len({x}) <= {LENGTH} and all(-{BOUND} <= k <= {BOUND} and -{BOUND} <= {x}[k] <= {BOUND} for k in {x})"
+    return f"len({x}) <= {LENGTH} and all(-{BOUND} <= k <= {BOUND} for k in {x})"
+
+
+def spec(rng: random.Random) -> str:
+    g = Gen(rng)
+    if rng.random() < 0.15:
+        return contract(g)
+    for i in range(rng.randint(1, 3)):
+        g.vars[f"v{i}"] = rng.choice(TYPES)
+    # a dataclass takes no mutable default, and no default before one without:
+    # mutable variables come first, and take their value from Init
+    g.vars = dict(sorted(g.vars.items(), key=lambda kv: kv[1] not in (LIST, SET, DICT)))
+    lines = []
+    clauses = []
+    g.state = "s"
+    mutable = [v for v, t in g.vars.items() if t in (LIST, SET, DICT)]
+    if mutable:
+        clauses.append(f"    init=Init(lambda s: {' and '.join(f's.{v} == {g.leaf(g.vars[v])}' for v in mutable)}),")
+    for i in range(rng.randint(0, 2)):
+        clauses.append(f"    inv{i}=Invariant(lambda s: {g.expr(BOOL)}),")
+    if rng.random() < 0.15:
+        v = rng.choice(list(g.vars))
+        clauses.append(f"    step=ActionInvariant(lambda s: prime(s.{v}) {rng.choice(['==', '!='])} {g.expr(g.vars[v])}),")
+    lines.append("@spec(" + ("\n" + "\n".join(clauses) + "\n" if clauses else "") + ")")
+    lines.append("@dataclass")
+    lines.append("class S:")
+    for v, ty in g.vars.items():
+        g.state = "s"
+        lines.append(f"    {v}: State[{ty}]" + ("" if v in mutable else f" = {g.leaf(ty)}"))
+    actions = []
+    for a in range(rng.randint(1, 3)):
+        name = f"act{a}"
+        actions.append(name)
+        g.params = {f"p{i}": INT for i in range(rng.randint(0, 2))}
+        g.locals = {}
+        params = "".join(f", {p}: int" for p in g.params)
+        pnames = "".join(f", {p}" for p in g.params)
+        g.state = "s"
+        clauses = []
+        if rng.random() < 0.3:
+            clauses.append(f"Requires(lambda s{pnames}: {g.expr(BOOL)})")
+        pred = None
+        if rng.random() < 0.3:
+            v = rng.choice(list(g.vars))
+            pred = f"prime(s.{v}) == {g.expr(g.vars[v])}" if rng.random() < 0.7 else g.expr(BOOL)
+        clauses.append(f"Action(lambda s{pnames}: {pred})" if pred else "Action()")
+        if rng.random() < 0.15:
+            clauses.append(f"Ensures(lambda s{pnames}, result: {g.expr(BOOL)})")
+        if rng.random() < 0.15:
+            frame = rng.sample(list(g.vars), rng.randint(1, len(g.vars)))
+            clauses.append(f"Modifies({', '.join(repr(f) for f in frame)})")
+        g.state = "self"
+        body = g.body("        ", rng.randint(1, 4))
+        lines.append("")
+        lines.append(f"    def {name}(self{params}) -> Annotated[None, {', '.join(clauses)}]:")
+        lines += body
+    g.state = "s"
+    g.params = {}
+    g.locals = {}
+    constraint = " and ".join(f"({bounded(g, v, t)})" for v, t in g.vars.items())
+    deadlock = rng.choice(["False", "True"])
+    lines.append("")
+    lines.append("")
+    lines.append(
+        f"model = Model(S, domains={{int: range({rng.randint(-2, 0)}, {rng.randint(1, 3)})}}, "
+        f"state_constraint=lambda s: {constraint}, check_deadlock={deadlock})"
+    )
+    return HEADER + "\n".join(lines) + "\n"
+
+
+def contract(g: Gen) -> str:
+    g.params = {f"p{i}": INT for i in range(g.rng.randint(1, 2))}
+    g.returns = INT
+    g.state = "self"
+    g.vars = {}
+    ens = g.expr(BOOL)  # before the body: its locals are no names here
+    body = g.body("    ", g.rng.randint(1, 3))
+    body.append(f"    return {g.expr(INT)}")
+    names = ", ".join(g.params)
+    return HEADER + "\n".join([
+        f"def f({', '.join(f'{p}: int' for p in g.params)}) -> Annotated[int, Ensures(lambda {names}, result: {ens} or result >= 0)]:",
+        *body,
+        "",
+        "",
+        f"model = Model(f, domains={{int: range({g.rng.randint(-3, 0)}, {g.rng.randint(1, 3)})}})",
+    ]) + "\n"
+
+
+HEADER = '''from dataclasses import dataclass
+from typing import Annotated
+
+from temporal_typing import Action, ActionInvariant, Ensures, Init, Invariant, Model, Modifies, Requires, State, prime, spec
+
+
+'''
+
+if __name__ == "__main__":
+    print(spec(random.Random(int(sys.argv[1]) if len(sys.argv) > 1 else 0)))
