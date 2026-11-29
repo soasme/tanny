@@ -14,11 +14,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-# Verdicts tanny gives that the suite does not state, with why.
-KNOWN = {
-    "bodies.py::guarded": "the suite states PASS, but Guarded.take raises at n == cap, so that state has no "
-    "next state, and check_deadlock is True: semantics.md §5 and §9 make it FAIL deadlock",
-}
+# each verdict the suite states that tanny does not give, with why
+KNOWN: dict[str, str] = {}
 
 VERDICT = re.compile(r"^(\w+): (PASS|FAIL [\w-]+ \w+|ERROR [\w-]+)(?: \(warns ([\w-]+(?:, [\w-]+)*)\))?$")
 

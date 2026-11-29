@@ -385,7 +385,7 @@ checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
 name = "manyan"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libc",
  "manyan-sys",
@@ -394,7 +394,7 @@ dependencies = [
 
 [[package]]
 name = "manyan-sys"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cc",
 ]
@@ -788,7 +788,7 @@ dependencies = [
 
 [[package]]
 name = "tanny"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "manyan",
@@ -802,14 +802,14 @@ dependencies = [
 
 [[package]]
 name = "tanny-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
 ]
 
 [[package]]
 name = "tanny-frontend"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ruff_python_ast",
  "ruff_python_parser",
@@ -819,7 +819,7 @@ dependencies = [
 
 [[package]]
 name = "tanny-translate"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ruff_python_ast",
  "ruff_text_size",

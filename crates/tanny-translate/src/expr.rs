@@ -501,7 +501,11 @@ impl<'p> T<'p> {
                 format!("({a} {o} {b})")
             }
             CmpOp::In | CmpOp::NotIn => {
+                // a state's field reads with no failure: then a set, which
+                // TLC enumerates, as Init's s.hr in range(1, 13) must be
+                let field = matches!(l, Expr::Attribute(x) if matches!(&*x.value, Expr::Name(_)));
                 let t = match bt.bare() {
+                    Type::Seq { .. } if field => format!("({a} \\in PyElems({b}))"),
                     Type::Seq { .. } => format!("PyIn({a}, {b})"),
                     Type::Dict(..) => format!("({a} \\in DOMAIN {b})"),
                     _ => format!("({a} \\in {b})"),

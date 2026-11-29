@@ -5,6 +5,7 @@
 use std::ffi::{c_char, c_double, c_int, c_long, c_longlong, c_void};
 
 pub const MANYAN_OK: c_int = 0;
+pub const MANYAN_ERROR_SYSTEM: c_int = 1;
 pub const MANYAN_VIOLATION_ASSUMPTION: c_int = 10;
 pub const MANYAN_VIOLATION_DEADLOCK: c_int = 11;
 pub const MANYAN_VIOLATION_SAFETY: c_int = 12;
@@ -84,6 +85,7 @@ pub struct ManyanOptions {
     pub checkpoint: c_double,
     pub recover: *const c_char,
     pub gzip: c_int,
+    pub messages_as_errors: *const c_char,
     pub result: *mut ManyanResult,
 }
 
