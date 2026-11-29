@@ -44,7 +44,8 @@ MUTANTS = [
     ("Py.tla", "dict.update keeps the old value", "PyPut(d, k, v) == (k :> v) @@ d", "PyPut(d, k, v) == d @@ (k :> v)"),
 ]
 
-COUNTS = re.compile(r"(\d+) distinct states found")
+# the last report, not a progress line ("1,371 distinct states found")
+COUNTS = re.compile(r"^\d+ states generated, (\d+) distinct states found", re.M)
 
 
 def stage(directory: Path, replace: tuple[str, str, str] | None = None) -> None:

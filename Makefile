@@ -15,7 +15,7 @@ TLA_SHA256 = df7cef5d37bcca879817424c001696e07fd094d68a72690449af3045fd972469
 JAVA ?= $(firstword $(wildcard /opt/homebrew/opt/openjdk/bin/java) java)
 TLC = $(JAVA) -Xss64m -XX:+UseParallelGC -cp $(abspath $(TLA_JAR)) tlc2.TLC
 
-.PHONY: check test lint conformance oracle tla tla-oracle fuzz release
+.PHONY: check test lint conformance oracle tla tla-oracle fuzz bench bench-check release
 
 check: lint test conformance oracle tla
 
@@ -49,6 +49,14 @@ tla: $(MANYAN)
 
 tla-oracle: $(MANYAN) $(TLA_JAR)
 	python3 tests/tla/check.py $(MANYAN) --tlc "$(TLC)"
+
+# tanny's times, each state count confirmed by TLC: writes docs/benchmark.md
+bench: release $(TLA_JAR)
+	python3 bench/run.py $(TANNY) --tlc "$(TLC)"
+
+# before a release, on the machine docs/benchmark.md was measured on
+bench-check: release
+	python3 bench/run.py $(TANNY) --check
 
 $(MANYAN): $(MANYAN_SRC)/manyan.c $(MANYAN_SRC)/manyan-std.c
 	mkdir -p $(OBJ)
