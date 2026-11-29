@@ -146,7 +146,7 @@ jobs:
       - run: uvx twine check --strict dist/*
       - uses: pypa/gh-action-pypi-publish@release/v1
         with:
-          skip-existing: true
+          skip_existing: true
 
   release:
     if: github.ref_type == 'tag'
