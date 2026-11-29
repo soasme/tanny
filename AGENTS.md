@@ -41,3 +41,21 @@ by the task and do not require repeated confirmation.
 * Manyan is a submodule of `crates/manyan-sys`, at a release tag.
 * A translation Manyan rejects is tanny's bug: an ERROR `internal`, never
   the user's FAIL.
+* Each layer of the harness is in `docs/testing.md`, with what to do when
+  it fails. A bug fixed gets a shrunk model in `tests/regress/` with its
+  `Expected:` verdict; `make oracle` checks Python agrees with it.
+* A new Py.tla operator gets cases in `tests/tla/py_cases.py`; a new rule
+  of the lowering, a line of `tests/tla/Lowering.tla`; each with a mutant
+  in `tests/tla/check.py` that the models must find.
+
+## Release
+
+1. `make check` passes.
+2. `make fuzz RUNS=3000 SEED=<new>`: 0 differ, no crash or internal error
+   that is not a timeout of a mutant built to be large.
+3. `make tla-oracle`: Manyan and TLC agree, every mutant is found.
+4. `make bench-check` on the machine of `docs/benchmark.md`: 0 worse. A
+   slower release, or new specs in `bench/`, is the maintainer's call; then
+   `make bench` and commit the report.
+5. CHANGELOG.md says what changed, and the numbers of 1 to 4.
+6. Tag and publish only with the maintainer's approval.
