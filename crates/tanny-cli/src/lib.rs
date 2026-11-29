@@ -1,0 +1,55 @@
+//! tanny's command line.
+
+use std::path::PathBuf;
+
+use clap::{Args, Parser, Subcommand};
+
+/// Check Python's temporal typing: the behaviour temporal-typing declares,
+/// by model checking with Manyan.
+#[derive(Debug, Parser)]
+#[command(name = "tanny", version, about)]
+pub struct Cli {
+    #[command(subcommand)]
+    pub command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Command {
+    /// Check every model in the files and directories given.
+    Check(CheckArgs),
+    /// Print the TLA+ a model is checked as.
+    Translate(TranslateArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct CheckArgs {
+    /// Python files and directories.
+    #[arg(required = true)]
+    pub paths: Vec<PathBuf>,
+    /// A directory searched for imports before each file's own.
+    #[arg(long)]
+    pub root: Vec<PathBuf>,
+    /// Give the verdicts as JSON.
+    #[arg(long)]
+    pub json: bool,
+    /// Print only what is not a PASS.
+    #[arg(short, long)]
+    pub quiet: bool,
+    /// Check only the models of these names.
+    #[arg(short, long)]
+    pub model: Vec<String>,
+    /// Processes expanding states in each check.
+    #[arg(long, default_value_t = 1)]
+    pub workers: u32,
+}
+
+#[derive(Debug, Args)]
+pub struct TranslateArgs {
+    /// The Python file that holds the model.
+    pub path: PathBuf,
+    /// The model's name.
+    pub model: String,
+    /// A directory searched for imports before the file's own.
+    #[arg(long)]
+    pub root: Vec<PathBuf>,
+}

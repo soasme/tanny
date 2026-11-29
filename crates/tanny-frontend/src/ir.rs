@@ -1,0 +1,300 @@
+//! What the front-end reads: specifications, contracts and models, with the
+//! Python they are written in kept as ruff's syntax tree.
+
+use std::path::PathBuf;
+
+pub use ruff_python_ast::{Expr, Stmt};
+
+/// A place in a file, from 1.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Loc {
+    pub path: PathBuf,
+    pub line: usize,
+    pub column: usize,
+}
+
+impl std::fmt::Display for Loc {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}:{}:{}", self.path.display(), self.line, self.column)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Severity {
+    Error,
+    Warning,
+}
+
+#[derive(Debug, Clone)]
+pub struct Diagnostic {
+    pub code: &'static str,
+    pub severity: Severity,
+    pub loc: Loc,
+    pub message: String,
+    /// The unit it refuses (a specification's or contract's qualified
+    /// name, or a model's), or `None` for one outside any unit, which
+    /// refuses every model of its file.
+    pub unit: Option<String>,
+}
+
+/// A type as an annotation writes it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Type {
+    Int,
+    Bool,
+    Str,
+    None,
+    /// `tuple[T, ...]` or `list[T]`.
+    Seq {
+        elem: Box<Type>,
+        list: bool,
+    },
+    /// `frozenset[T]` or `set[T]`.
+    Set(Box<Type>),
+    Dict(Box<Type>, Box<Type>),
+    Union(Vec<Type>),
+    Literal(Vec<Value>),
+    /// A `ModelValue` subclass, by name.
+    Model(String),
+    /// A `TypeVar`, by name.
+    Var(String),
+    /// A name for another type, with the `Where` predicates of
+    /// `Annotated[T, Where(p)]`.
+    Alias {
+        name: String,
+        base: Box<Type>,
+        wheres: Vec<Lambda>,
+    },
+}
+
+impl Type {
+    /// The type under its aliases.
+    pub fn bare(&self) -> &Type {
+        match self {
+            Type::Alias { base, .. } => base.bare(),
+            t => t,
+        }
+    }
+
+    /// The `Where` predicates of this type and the aliases under it.
+    pub fn wheres(&self) -> Vec<&Lambda> {
+        match self {
+            Type::Alias { base, wheres, .. } => wheres.iter().chain(base.wheres()).collect(),
+            _ => Vec::new(),
+        }
+    }
+}
+
+/// A value a model gives: a constant, or an element of a domain.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Value {
+    Bool(bool),
+    Int(i64),
+    Str(String),
+    None,
+    /// A model value: its `ModelValue` subclass and name.
+    Model {
+        sort: String,
+        name: String,
+    },
+    Tuple(Vec<Value>),
+    List(Vec<Value>),
+    Set(Vec<Value>),
+    Dict(Vec<(Value, Value)>),
+}
+
+impl std::fmt::Display for Value {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        fn items(f: &mut std::fmt::Formatter<'_>, xs: &[Value]) -> std::fmt::Result {
+            for (i, x) in xs.iter().enumerate() {
+                if i > 0 {
+                    f.write_str(", ")?;
+                }
+                write!(f, "{x}")?;
+            }
+            Ok(())
+        }
+        match self {
+            Value::Bool(b) => f.write_str(if *b { "True" } else { "False" }),
+            Value::Int(i) => write!(f, "{i}"),
+            Value::Str(s) => write!(f, "'{s}'"),
+            Value::None => f.write_str("None"),
+            Value::Model { sort, name } => write!(f, "{sort}('{name}')"),
+            Value::Tuple(xs) if xs.len() == 1 => write!(f, "({},)", xs[0]),
+            Value::Tuple(xs) => {
+                f.write_str("(")?;
+                items(f, xs)?;
+                f.write_str(")")
+            }
+            Value::List(xs) => {
+                f.write_str("[")?;
+                items(f, xs)?;
+                f.write_str("]")
+            }
+            Value::Set(xs) if xs.is_empty() => f.write_str("frozenset()"),
+            Value::Set(xs) => {
+                f.write_str("frozenset({")?;
+                items(f, xs)?;
+                f.write_str("})")
+            }
+            Value::Dict(kvs) => {
+                f.write_str("{")?;
+                for (i, (k, v)) in kvs.iter().enumerate() {
+                    if i > 0 {
+                        f.write_str(", ")?;
+                    }
+                    write!(f, "{k}: {v}")?;
+                }
+                f.write_str("}")
+            }
+        }
+    }
+}
+
+/// A predicate: a lambda, or a module-level function used as one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Lambda {
+    pub params: Vec<String>,
+    pub body: Expr,
+    pub loc: Loc,
+    /// The description a clause gives, as `Where(p, "positive")`.
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    Constant,
+    State,
+    Ghost,
+}
+
+#[derive(Debug, Clone)]
+pub struct Field {
+    pub name: String,
+    pub role: Role,
+    pub ty: Type,
+    pub default: Option<Expr>,
+    pub loc: Loc,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClauseKind {
+    Assume,
+    Init,
+    Invariant,
+    ActionInvariant,
+    Property,
+    Fairness,
+}
+
+#[derive(Debug, Clone)]
+pub struct Clause {
+    pub name: String,
+    pub kind: ClauseKind,
+    pub pred: Lambda,
+}
+
+#[derive(Debug, Clone)]
+pub struct Param {
+    pub name: String,
+    pub ty: Type,
+    /// The annotation as written, by which a model's domains are keyed.
+    pub written: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct Action {
+    pub name: String,
+    pub params: Vec<Param>,
+    pub requires: Vec<Lambda>,
+    pub pred: Option<Lambda>,
+    pub ensures: Vec<Lambda>,
+    pub modifies: Option<Vec<String>>,
+    pub body: Option<Vec<Stmt>>,
+    pub returns: Type,
+    /// The variables it may change (checker.md §3).
+    pub frame: Vec<String>,
+    /// The variables its body writes.
+    pub writes: Vec<String>,
+    pub loc: Loc,
+}
+
+/// A `Pure` method or property.
+#[derive(Debug, Clone)]
+pub struct Operator {
+    pub name: String,
+    pub params: Vec<Param>,
+    pub body: Vec<Stmt>,
+    pub returns: Type,
+    pub property: bool,
+    pub loc: Loc,
+}
+
+#[derive(Debug, Clone)]
+pub struct Refinement {
+    /// The qualified name of the specification refined.
+    pub target: String,
+    /// What each abstract variable or constant is, over this specification.
+    pub mapping: Vec<(String, Expr)>,
+    pub loc: Loc,
+}
+
+#[derive(Debug, Clone)]
+pub struct Spec {
+    pub name: String,
+    /// `module.Name`, unique in a program.
+    pub qualname: String,
+    pub constants: Vec<Field>,
+    pub variables: Vec<Field>,
+    pub clauses: Vec<Clause>,
+    pub actions: Vec<Action>,
+    pub operators: Vec<Operator>,
+    pub refinements: Vec<Refinement>,
+    pub loc: Loc,
+}
+
+impl Spec {
+    pub fn field(&self, name: &str) -> Option<&Field> {
+        self.constants.iter().chain(&self.variables).find(|f| f.name == name)
+    }
+}
+
+/// A module-level function with `Requires` or `Ensures`, or one a
+/// specification calls.
+#[derive(Debug, Clone)]
+pub struct Function {
+    pub name: String,
+    pub qualname: String,
+    pub params: Vec<Param>,
+    pub requires: Vec<Lambda>,
+    pub ensures: Vec<Lambda>,
+    pub body: Vec<Stmt>,
+    pub returns: Type,
+    pub loc: Loc,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unit {
+    Spec(String),
+    Contract(String),
+}
+
+#[derive(Debug, Clone)]
+pub struct Model {
+    pub name: String,
+    pub loc: Loc,
+    /// What it checks, by qualified name; `None` when it cannot be read.
+    pub unit: Option<Unit>,
+    pub actions: Vec<String>,
+    pub invariants: Vec<String>,
+    pub properties: Vec<String>,
+    pub constants: Vec<(String, Value)>,
+    /// The constants a `Symmetry` binds, when the model may use it.
+    pub symmetry: Vec<String>,
+    /// Each quantified parameter's values, by `Spec.action.param` (or
+    /// `function.param` for a contract).
+    pub domains: Vec<(String, Vec<Value>)>,
+    pub state_constraint: Option<Lambda>,
+    pub action_constraint: Option<Lambda>,
+    pub check_deadlock: bool,
+}

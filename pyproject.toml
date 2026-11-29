@@ -1,0 +1,37 @@
+[project]
+name = "tanny-python"
+version = "0.1.0"
+description = "Check Python's temporal typing: a model checker for temporal-typing specifications, in Rust, on Manyan."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Ju Lin", email = "soasme@gmail.com" }]
+requires-python = ">=3.10"
+dependencies = ["temporal-typing>=0.5.0"]
+keywords = ["tla+", "formal-methods", "model-checking", "verification", "typing"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Rust",
+    "Topic :: Software Development :: Quality Assurance",
+]
+
+[project.urls]
+Repository = "https://github.com/soasme/tanny-python"
+
+[build-system]
+requires = ["maturin>=1.9,<2.0"]
+build-backend = "maturin"
+
+[tool.maturin]
+bindings = "bin"
+manifest-path = "crates/tanny/Cargo.toml"
+module-name = "tanny"
+python-source = "python"
+strip = true
+include = [{ path = "LICENSE", format = "sdist" }]
+
+[dependency-groups]
+dev = ["temporal-typing==0.5.0"]

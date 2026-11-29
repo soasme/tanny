@@ -1,0 +1,94 @@
+//! The front-end of docs/checker.md §1: read the files, never running them,
+//! resolve their names and imports, and extract every specification,
+//! contract and model, with the diagnostics of §9.
+
+pub mod ir;
+mod read;
+
+use std::path::{Path, PathBuf};
+
+pub use ir::*;
+
+/// Everything read from the files given.
+#[derive(Debug, Default)]
+pub struct Program {
+    pub specs: Vec<Spec>,
+    pub functions: Vec<Function>,
+    pub models: Vec<Model>,
+    pub diagnostics: Vec<Diagnostic>,
+    /// Each file's module name and source.
+    pub modules: Vec<(PathBuf, String, String)>,
+    /// The `ModelValue` subclasses, by name.
+    pub sorts: Vec<String>,
+}
+
+impl Program {
+    /// The place of an offset into a file read.
+    pub fn locate(&self, path: &Path, offset: usize) -> Loc {
+        let source = self.modules.iter().find(|m| m.0 == path).map(|m| m.2.as_str()).unwrap_or("");
+        let before = &source[..offset.min(source.len())];
+        let line = before.matches('\n').count() + 1;
+        let column = before.rsplit('\n').next().map_or(0, |l| l.chars().count()) + 1;
+        Loc { path: path.to_path_buf(), line, column }
+    }
+
+    pub fn spec(&self, qualname: &str) -> Option<&Spec> {
+        self.specs.iter().find(|s| s.qualname == qualname)
+    }
+
+    pub fn function(&self, qualname: &str) -> Option<&Function> {
+        self.functions.iter().find(|f| f.qualname == qualname)
+    }
+
+    /// The units a model reads: its own, what it checks, and the
+    /// specifications refined, transitively.
+    fn units_of(&self, model: &Model) -> Vec<String> {
+        let mut units = vec![model.name.clone() + "@" + &model.loc.path.display().to_string()];
+        let mut todo: Vec<String> = match &model.unit {
+            Some(Unit::Spec(q)) | Some(Unit::Contract(q)) => vec![q.clone()],
+            None => vec![],
+        };
+        while let Some(q) = todo.pop() {
+            if units.contains(&q) {
+                continue;
+            }
+            if let Some(spec) = self.spec(&q) {
+                todo.extend(spec.refinements.iter().map(|r| r.target.clone()));
+            }
+            units.push(q);
+        }
+        units
+    }
+
+    /// The diagnostics of what the model reads (checker.md §1).
+    pub fn diagnostics_of(&self, model: &Model) -> Vec<&Diagnostic> {
+        let units = self.units_of(model);
+        let files: Vec<&Path> = units
+            .iter()
+            .filter_map(|u| self.spec(u).map(|s| s.loc.path.as_path()).or_else(|| self.function(u).map(|f| f.loc.path.as_path())))
+            .chain([model.loc.path.as_path()])
+            .collect();
+        self.diagnostics
+            .iter()
+            .filter(|d| match &d.unit {
+                Some(u) => units.contains(u),
+                None => files.contains(&d.loc.path.as_path()),
+            })
+            .collect()
+    }
+
+    pub fn errors_of(&self, model: &Model) -> Vec<&Diagnostic> {
+        self.diagnostics_of(model).into_iter().filter(|d| d.severity == Severity::Error).collect()
+    }
+}
+
+/// A model's unit key in diagnostics.
+pub fn model_unit(model_name: &str, path: &Path) -> String {
+    format!("{model_name}@{}", path.display())
+}
+
+/// Read the Python files and directories given, with `roots` searched for
+/// imports before each file's own directory.
+pub fn load(paths: &[PathBuf], roots: &[PathBuf]) -> Program {
+    read::Reader::new(roots).run(paths)
+}

@@ -1,0 +1,717 @@
+//! Give a model its meaning in TLA⁺ (docs/checker.md §5): a root module,
+//! the modules of the specifications it refines, and a configuration,
+//! with what each of their names means in Python, for the verdict.
+
+mod body;
+mod expr;
+
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeSet;
+
+use ruff_python_ast::{BoolOp, CmpOp, Expr};
+use tanny_frontend::{Action, ClauseKind, Function, Loc, Model, Program, Role, Spec, Type, Unit, Value};
+
+use expr::{Cx, Mode};
+
+/// The module every translation extends: Python's operators.
+pub const PRELUDE: &str = include_str!("Py.tla");
+
+#[derive(Debug)]
+pub enum Error {
+    /// The user's: a construct no checker can check, at a place.
+    User { code: &'static str, loc: Loc, message: String },
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+/// What a checked TLA⁺ name stands for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Obligation {
+    Assume(String),
+    Invariant(String),
+    /// The `Where` of a variable's type.
+    Where(String),
+    ActionInvariant(String),
+    Property(String),
+    Refinement {
+        target: String,
+        part: String,
+    },
+    Contract(String),
+}
+
+#[derive(Debug)]
+pub struct Translation {
+    /// Each module: its name and text. The first is the root.
+    pub modules: Vec<(String, String)>,
+    pub cfg: String,
+    pub check_deadlock: bool,
+    /// The invariants and properties checked, by TLA⁺ name.
+    pub obligations: Vec<(String, Obligation)>,
+    /// The variables, by name, as the trace shows them.
+    pub variables: Vec<(String, Type)>,
+    /// Each model value's TLA⁺ name and Python value.
+    pub model_values: Vec<(String, Value)>,
+    /// Each action's operator name and Python name.
+    pub actions: Vec<(String, String)>,
+    /// The action parameters' domains, as the verdict shows them.
+    pub domains: Vec<(String, Vec<Value>)>,
+}
+
+pub(crate) struct T<'p> {
+    pub program: &'p Program,
+    pub model: &'p Model,
+    counter: Cell<usize>,
+    helpers: RefCell<Vec<String>>,
+    functions: RefCell<Vec<String>>,
+    function_errors: RefCell<Vec<Error>>,
+    pub model_values: RefCell<BTreeSet<(String, String)>>,
+}
+
+/// A model value or Python value as TLA⁺.
+pub(crate) fn tla_value(v: &Value) -> String {
+    let all = |xs: &[Value]| xs.iter().map(tla_value).collect::<Vec<_>>().join(", ");
+    match v {
+        Value::Bool(b) => if *b { "TRUE" } else { "FALSE" }.into(),
+        Value::Int(i) => i.to_string(),
+        Value::Str(s) => format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"")),
+        Value::None => "None".into(),
+        Value::Model { sort, name } => model_value_name(sort, name),
+        Value::Tuple(xs) | Value::List(xs) => format!("<<{}>>", all(xs)),
+        Value::Set(xs) => format!("{{{}}}", all(xs)),
+        Value::Dict(kvs) if kvs.is_empty() => "PyEmpty".into(),
+        Value::Dict(kvs) => {
+            format!("({})", kvs.iter().map(|(k, v)| format!("{} :> {}", tla_value(k), tla_value(v))).collect::<Vec<_>>().join(" @@ "))
+        }
+    }
+}
+
+pub(crate) fn model_value_name(sort: &str, name: &str) -> String {
+    let clean: String = name.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+    format!("{sort}_{clean}")
+}
+
+pub(crate) fn fn_name(f: &Function) -> String {
+    format!("F_{}", f.qualname.replace('.', "_"))
+}
+
+fn model_values_in(v: &Value, out: &mut BTreeSet<(String, String)>) {
+    match v {
+        Value::Model { sort, name } => {
+            out.insert((sort.clone(), name.clone()));
+        }
+        Value::Tuple(xs) | Value::List(xs) | Value::Set(xs) => xs.iter().for_each(|x| model_values_in(x, out)),
+        Value::Dict(kvs) => kvs.iter().for_each(|(k, v)| {
+            model_values_in(k, out);
+            model_values_in(v, out)
+        }),
+        _ => {}
+    }
+}
+
+/// Translate a model that has no errors.
+pub fn translate(program: &Program, model: &Model) -> Result<Translation> {
+    let t = T {
+        program,
+        model,
+        counter: Cell::new(0),
+        helpers: RefCell::new(Vec::new()),
+        functions: RefCell::new(Vec::new()),
+        function_errors: RefCell::new(Vec::new()),
+        model_values: RefCell::new(BTreeSet::new()),
+    };
+    let mut mv = BTreeSet::new();
+    for (_, v) in &model.constants {
+        model_values_in(v, &mut mv);
+    }
+    for (_, vs) in &model.domains {
+        for v in vs {
+            model_values_in(v, &mut mv);
+        }
+    }
+    *t.model_values.borrow_mut() = mv;
+    match model.unit.as_ref().expect("a model without errors has a unit") {
+        Unit::Spec(q) => t.spec_model(program.spec(q).expect("read")),
+        Unit::Contract(q) => t.contract_model(program.function(q).expect("read")),
+    }
+}
+
+impl<'p> T<'p> {
+    pub(crate) fn fresh(&self, prefix: &str) -> String {
+        let n = self.counter.get() + 1;
+        self.counter.set(n);
+        format!("{prefix}{n}")
+    }
+
+    pub(crate) fn helper(&self, text: String) {
+        self.helpers.borrow_mut().push(text);
+    }
+
+    pub(crate) fn function_named(&self, cx: &Cx, name: &str) -> Option<&'p Function> {
+        let module = self.program.modules.iter().find(|m| m.0 == cx.path).map(|m| m.1.as_str())?;
+        self.program.function(&format!("{module}.{name}"))
+    }
+
+    /// Define a module-level function as an operator, once.
+    pub(crate) fn need_function(&self, f: &Function) {
+        let name = fn_name(f);
+        if self.functions.borrow().contains(&name) {
+            return;
+        }
+        self.functions.borrow_mut().push(name.clone());
+        let cx = self.cx(None, &f.loc.path, Mode::Body("st0".into()));
+        let mut cx = self.bind_params(cx, &f.params);
+        let locals = body::locals(&f.body);
+        cx.locals = locals.iter().map(|l| (l.clone(), expr::ANY)).collect();
+        let start = self.start(&cx, |_| String::new(), &locals);
+        match self.block(&mut cx, &f.body, "st0") {
+            Ok(b) => {
+                let params: Vec<String> = f.params.iter().map(|p| format!("a_{}", p.name)).collect();
+                let head = if params.is_empty() { name } else { format!("{name}({})", params.join(", ")) };
+                self.helper(format!("{head} == (LET st0 == {start} IN {b}).ret"));
+            }
+            Err(e) => self.function_errors.borrow_mut().push(e),
+        }
+    }
+
+    fn cx(&self, spec: Option<&'p Spec>, path: &std::path::Path, mode: Mode) -> Cx<'p> {
+        Cx { spec, state: None, mode, bound: Vec::new(), locals: Vec::new(), primed: false, temporal: false, path: path.to_path_buf() }
+    }
+
+    fn bind_params(&self, mut cx: Cx<'p>, params: &[tanny_frontend::Param]) -> Cx<'p> {
+        for p in params {
+            cx = cx.bind(&p.name, format!("a_{}", p.name), p.ty.clone());
+        }
+        cx
+    }
+
+    /// A predicate over the state `spec`'s, its first parameter, with the
+    /// rest bound by name as `names` gives them.
+    fn pred(
+        &self,
+        spec: Option<&'p Spec>,
+        l: &tanny_frontend::Lambda,
+        names: &[(String, String, Type)],
+        temporal: bool,
+        state_first: bool,
+    ) -> Result<String> {
+        let mut cx = self.cx(spec, &l.loc.path, Mode::Pred);
+        cx.temporal = temporal;
+        let rest = if state_first {
+            cx.state = l.params.first().cloned();
+            &l.params[1.min(l.params.len())..]
+        } else {
+            &l.params[..]
+        };
+        for p in rest {
+            if let Some((_, tla, ty)) = names.iter().find(|n| &n.0 == p) {
+                cx = cx.bind(p, tla.clone(), ty.clone());
+            }
+        }
+        if temporal { self.expr(&cx, &l.body).map(|r| r.0) } else { self.truth(&cx, &l.body) }
+    }
+
+    /// A `Where` predicate applied to a TLA⁺ value.
+    fn where_on(&self, l: &tanny_frontend::Lambda, tla: &str, ty: &Type) -> Result<String> {
+        let names: Vec<(String, String, Type)> = l.params.iter().map(|p| (p.clone(), tla.to_string(), ty.bare().clone())).collect();
+        self.pred(None, l, &names, false, false)
+    }
+
+    fn domain_set(&self, key: &str, ty: &Type) -> Result<String> {
+        let values = self.model.domains.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone()).unwrap_or_default();
+        let mut set = format!("{{{}}}", values.iter().map(tla_value).collect::<Vec<_>>().join(", "));
+        for w in ty.wheres() {
+            set = format!("{{x \\in {set} : {}}}", self.where_on(w, "x", ty)?);
+        }
+        Ok(set)
+    }
+
+    /// A specification's operators, actions, Init, Next and clauses: the
+    /// body of its module. `own` is whether the model's selections apply.
+    fn spec_body(&self, spec: &'p Spec, own: bool, out: &mut Vec<String>) -> Result<()> {
+        let vars: Vec<&str> = spec.variables.iter().map(|v| v.name.as_str()).collect();
+        out.push(format!("vars == <<{}>>", vars.join(", ")));
+        out.push(format!("Cur == [{}]", spec.variables.iter().map(|v| format!("s_{0} |-> {0}", v.name)).collect::<Vec<_>>().join(", ")));
+        let mut defs = Vec::new();
+        for op in &spec.operators {
+            let mut cx = self.bind_params(self.cx(Some(spec), &op.loc.path, Mode::Body("st0".into())), &op.params);
+            let locals = body::locals(&op.body);
+            cx.locals = locals.iter().map(|l| (l.clone(), expr::ANY)).collect();
+            let start = self.start(&cx, |v| format!("S.s_{v}"), &locals);
+            let b = self.block(&mut cx, &op.body, "st0")?;
+            let params: Vec<String> = std::iter::once("S".to_string()).chain(op.params.iter().map(|p| format!("a_{}", p.name))).collect();
+            defs.push(format!("P_{}({}) == (LET st0 == {start} IN {b}).ret", op.name, params.join(", ")));
+        }
+        let selected: Vec<&Action> = spec.actions.iter().filter(|a| !own || self.model.actions.contains(&a.name)).collect();
+        let mut next = Vec::new();
+        for a in &selected {
+            for p in &a.params {
+                let key = format!("{}.{}.{}", spec.name, a.name, p.name);
+                defs.push(format!("D_{}_{} == {}", a.name, p.name, self.domain_set(&key, &p.ty)?));
+            }
+            defs.push(self.action(spec, a)?);
+            let call = if a.params.is_empty() {
+                format!("A_{}", a.name)
+            } else {
+                format!("A_{}({})", a.name, a.params.iter().map(|p| format!("a_{}", p.name)).collect::<Vec<_>>().join(", "))
+            };
+            let quant: String = a.params.iter().map(|p| format!("\\E a_{} \\in D_{}_{} : ", p.name, a.name, p.name)).collect();
+            next.push(format!("{quant}{call}"));
+        }
+        // Init: the Init clauses, and each default where none mentions the variable
+        let mut init = Vec::new();
+        for v in &spec.variables {
+            let mentioned = spec
+                .clauses
+                .iter()
+                .any(|c| c.kind == ClauseKind::Init && mentions(&c.pred.body, c.pred.params.first().map_or("", |s| s), &v.name));
+            if !mentioned && let Some(d) = &v.default {
+                let cx = self.cx(Some(spec), &v.loc.path, Mode::Pred);
+                init.push(format!("{} = {}", v.name, self.expr(&cx, d)?.0));
+            }
+        }
+        for c in spec.clauses.iter().filter(|c| c.kind == ClauseKind::Init) {
+            init.push(self.pred(Some(spec), &c.pred, &[], false, true)?);
+        }
+        defs.push(format!("Init == {}", conj(&init)));
+        defs.push(format!(
+            "Next == {}",
+            if next.is_empty() { "FALSE".into() } else { next.iter().map(|n| format!("\\/ {n}")).collect::<Vec<_>>().join("\n        ") }
+        ));
+        let mut fair = Vec::new();
+        for c in &spec.clauses {
+            let (prefix, temporal) = match c.kind {
+                ClauseKind::Assume => ("Asm", false),
+                ClauseKind::Invariant => ("Inv", false),
+                ClauseKind::ActionInvariant => ("ActInv", false),
+                ClauseKind::Property => ("Prop", true),
+                ClauseKind::Fairness => ("Fair", true),
+                ClauseKind::Init => continue,
+            };
+            let body = self.pred(Some(spec), &c.pred, &[], temporal, true)?;
+            match c.kind {
+                ClauseKind::Assume => defs.push(format!("ASSUME Asm_{} == {body}", c.name)),
+                ClauseKind::ActionInvariant => defs.push(format!("ActInv_{} == [][{body}]_vars", c.name)),
+                ClauseKind::Fairness => {
+                    defs.push(format!("Fair_{} == {body}", c.name));
+                    fair.push(format!("Fair_{}", c.name));
+                }
+                _ => defs.push(format!("{prefix}_{} == {body}", c.name)),
+            }
+        }
+        for c in &spec.constants {
+            for (i, w) in c.ty.wheres().iter().enumerate() {
+                defs.push(format!("ASSUME AsmWhere_{}_{i} == {}", c.name, self.where_on(w, &c.name, &c.ty)?));
+            }
+        }
+        for v in &spec.variables {
+            let ws = v.ty.wheres();
+            if !ws.is_empty() {
+                let parts = ws.iter().map(|w| self.where_on(w, &v.name, &v.ty)).collect::<Result<Vec<_>>>()?;
+                defs.push(format!("Where_{} == {}", v.name, conj(&parts)));
+            }
+        }
+        defs.push(format!("Fair == {}", conj(&fair)));
+        defs.push("Spec == Init /\\ [][Next]_vars /\\ Fair".into());
+        // helpers first: what the definitions call
+        out.extend(self.helpers.borrow_mut().drain(..));
+        out.extend(defs);
+        Ok(())
+    }
+
+    /// An action's operator (semantics.md §5): its guard, its transition and
+    /// frame, and, with both a predicate and a body, the body's conformance
+    /// to the predicate.
+    fn action(&self, spec: &'p Spec, a: &'p Action) -> Result<String> {
+        let names: Vec<(String, String, Type)> = a.params.iter().map(|p| (p.name.clone(), format!("a_{}", p.name), p.ty.clone())).collect();
+        let head = if a.params.is_empty() {
+            format!("A_{}", a.name)
+        } else {
+            format!("A_{}({})", a.name, a.params.iter().map(|p| format!("a_{}", p.name)).collect::<Vec<_>>().join(", "))
+        };
+        let mut parts = Vec::new();
+        for r in &a.requires {
+            parts.push(self.pred(Some(spec), r, &names, false, true)?);
+        }
+        let unchanged = |frame: &[String]| -> Vec<String> {
+            spec.variables.iter().filter(|v| !frame.contains(&v.name)).map(|v| v.name.clone()).collect()
+        };
+        let Some(body) = &a.body else {
+            parts.push(self.pred(Some(spec), a.pred.as_ref().expect("a transition"), &names, false, true)?);
+            let u = unchanged(&a.frame);
+            if !u.is_empty() {
+                parts.push(format!("UNCHANGED <<{}>>", u.join(", ")));
+            }
+            return Ok(format!("{head} ==\n  {}", conj_lines(&parts)));
+        };
+        // the body, run
+        let mut cx = self.bind_params(self.cx(Some(spec), &a.loc.path, Mode::Body("st0".into())), &a.params);
+        let locals = body::locals(body);
+        cx.locals = locals.iter().map(|l| (l.clone(), expr::ANY)).collect();
+        let start = self.start(&cx, |v| v.to_string(), &locals);
+        let b = self.block(&mut cx, body, "st0")?;
+        let run = format!("Run_{}", a.name);
+        let params: Vec<String> = a.params.iter().map(|p| format!("a_{}", p.name)).collect();
+        let call = if params.is_empty() { run.clone() } else { format!("{run}({})", params.join(", ")) };
+        self.helper(format!("{call} == LET st0 == {start} IN {b}"));
+        let tag = |kind: &str, what: &str| format!("\"tanny|{kind}|{}|{what}\"", a.name);
+        let mut step =
+            vec![format!("Assert(r.o # \"assert\", \"tanny|assertion|{}|\" \\o ToString(r.line))", a.name), "r.o # \"raise\"".to_string()];
+        let ghosts = ghost_definitions(spec, a);
+        for v in &spec.variables {
+            let in_frame = a.frame.contains(&v.name);
+            let written = a.writes.contains(&v.name);
+            if in_frame && written {
+                step.push(format!("{0}' = r.s_{0}", v.name));
+            } else if in_frame {
+                match ghosts.iter().find(|(g, _)| g == &v.name) {
+                    Some((_, e)) => {
+                        let lam = a.pred.as_ref().expect("a ghost's predicate");
+                        let mut pcx = self.cx(Some(spec), &lam.loc.path, Mode::Pred);
+                        pcx.state = lam.params.first().cloned();
+                        for (n, t, ty) in &names {
+                            pcx = pcx.bind(n, t.clone(), ty.clone());
+                        }
+                        step.push(format!("{}' = {}", v.name, self.expr(&pcx, e)?.0));
+                    }
+                    None => step.push(format!("{0}' = {0}", v.name)),
+                }
+            } else {
+                step.push(format!("{0}' = {0}", v.name));
+                if written {
+                    step.push(format!("Assert(r.s_{0} = {0}, {1})", v.name, tag("conformance", &format!("frame {}", v.name))));
+                }
+            }
+        }
+        let mut with_result = names.clone();
+        with_result.push(("result".into(), "r.ret".into(), a.returns.clone()));
+        if let Some(p) = &a.pred {
+            step.push(format!("Assert({}, {})", self.pred(Some(spec), p, &names, false, true)?, tag("conformance", "predicate")));
+        }
+        for e in &a.ensures {
+            step.push(format!("Assert({}, {})", self.pred(Some(spec), e, &with_result, false, true)?, tag("conformance", "ensures")));
+        }
+        for w in a.returns.wheres() {
+            step.push(format!("Assert({}, {})", self.where_on(w, "r.ret", &a.returns)?, tag("conformance", "result")));
+        }
+        parts.push(format!("LET r == {call} IN\n     {}", conj_lines(&step).replace('\n', "\n   ")));
+        Ok(format!("{head} ==\n  {}", conj_lines(&parts)))
+    }
+
+    fn header(&self, name: &str) -> Vec<String> {
+        let mut out = vec![format!("---- MODULE {name} ----"), "EXTENDS Integers, Sequences, FiniteSets, TLC, Py".into()];
+        let mvs: Vec<String> = self.model_values.borrow().iter().map(|(s, n)| model_value_name(s, n)).collect();
+        out.push(format!("CONSTANTS None, Undef{}", mvs.iter().map(|m| format!(", {m}")).collect::<String>()));
+        out
+    }
+
+    fn spec_model(&self, spec: &'p Spec) -> Result<Translation> {
+        let model = self.model;
+        // the specifications it refines, each its own module
+        let mut modules = Vec::new();
+        let mut obligations = Vec::new();
+        let mut refinement_defs = Vec::new();
+        for (i, r) in spec.refinements.iter().enumerate() {
+            let abs = self.program.spec(&r.target).expect("read");
+            let mname = format!("Abs{}_{}", i + 1, abs.name);
+            let mut text = self.header(&mname);
+            if !abs.constants.is_empty() {
+                text.push(format!("CONSTANTS {}", abs.constants.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ")));
+            }
+            if !abs.variables.is_empty() {
+                text.push(format!("VARIABLES {}", abs.variables.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ")));
+            }
+            self.spec_body(abs, false, &mut text)?;
+            text.push("====".into());
+            // the mapping
+            let mut with = Vec::new();
+            let cx = {
+                let mut c = self.cx(Some(spec), &r.loc.path, Mode::Pred);
+                c.state = Some("self".into());
+                c
+            };
+            for f in abs.constants.iter().chain(&abs.variables) {
+                match r.mapping.iter().find(|(k, _)| k == &f.name) {
+                    Some((_, e)) => with.push(format!("{} <- {}", f.name, self.expr(&cx, e)?.0)),
+                    None if f.role == Role::Constant && spec.constants.iter().any(|c| c.name == f.name) => {}
+                    None => {
+                        return Err(Error::User {
+                            code: "missing-mapping",
+                            loc: r.loc.clone(),
+                            message: format!("the refinement of {} does not say what {} is", abs.name, f.name),
+                        });
+                    }
+                }
+            }
+            let inst = format!("R{}", i + 1);
+            refinement_defs.push(format!(
+                "{inst} == INSTANCE {mname}{}",
+                if with.is_empty() { String::new() } else { format!(" WITH {}", with.join(", ")) }
+            ));
+            let target = abs.name.clone();
+            let part = |p: &str| Obligation::Refinement { target: target.clone(), part: p.to_string() };
+            refinement_defs.push(format!("{inst}_init == {inst}!Init"));
+            obligations.push((format!("{inst}_init"), part("init")));
+            refinement_defs.push(format!("{inst}_step == [][{inst}!Next]_({inst}!vars)"));
+            obligations.push((format!("{inst}_step"), part("step")));
+            for c in &abs.clauses {
+                let (name, def) = match c.kind {
+                    ClauseKind::Fairness => (format!("{inst}_fair_{}", c.name), format!("{inst}!Fair_{}", c.name)),
+                    ClauseKind::Invariant => (format!("{inst}_inv_{}", c.name), format!("[]{inst}!Inv_{}", c.name)),
+                    ClauseKind::ActionInvariant => (format!("{inst}_act_{}", c.name), format!("{inst}!ActInv_{}", c.name)),
+                    ClauseKind::Property => (format!("{inst}_prop_{}", c.name), format!("{inst}!Prop_{}", c.name)),
+                    _ => continue,
+                };
+                refinement_defs.push(format!("{name} == {def}"));
+                obligations.push((name, part(&c.name)));
+            }
+            modules.push((mname, text.join("\n")));
+        }
+        // the root
+        let mut text = self.header("Main");
+        for c in &spec.constants {
+            let value = match model.constants.iter().find(|(k, _)| k == &c.name) {
+                Some((_, v)) => tla_value(v),
+                None => {
+                    let cx = self.cx(Some(spec), &c.loc.path, Mode::Pred);
+                    self.expr(&cx, c.default.as_ref().expect("bound"))?.0
+                }
+            };
+            text.push(format!("{} == {value}", c.name));
+        }
+        if !spec.variables.is_empty() {
+            text.push(format!("VARIABLES {}", spec.variables.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ")));
+        }
+        self.spec_body(spec, true, &mut text)?;
+        text.extend(self.functions_text());
+        let mut cfg = vec!["SPECIFICATION Spec".to_string()];
+        let mut invariants = Vec::new();
+        let mut properties = Vec::new();
+        for c in &spec.clauses {
+            match c.kind {
+                ClauseKind::Invariant if model.invariants.contains(&c.name) => {
+                    invariants.push(format!("Inv_{}", c.name));
+                    obligations.push((format!("Inv_{}", c.name), Obligation::Invariant(c.name.clone())));
+                }
+                ClauseKind::ActionInvariant if model.invariants.contains(&c.name) => {
+                    properties.push(format!("ActInv_{}", c.name));
+                    obligations.push((format!("ActInv_{}", c.name), Obligation::ActionInvariant(c.name.clone())));
+                }
+                ClauseKind::Property if model.properties.contains(&c.name) => {
+                    properties.push(format!("Prop_{}", c.name));
+                    obligations.push((format!("Prop_{}", c.name), Obligation::Property(c.name.clone())));
+                }
+                ClauseKind::Assume => obligations.push((format!("Asm_{}", c.name), Obligation::Assume(c.name.clone()))),
+                _ => {}
+            }
+        }
+        for v in &spec.variables {
+            if !v.ty.wheres().is_empty() {
+                invariants.push(format!("Where_{}", v.name));
+                obligations.push((format!("Where_{}", v.name), Obligation::Where(v.name.clone())));
+            }
+        }
+        for (name, ob) in &obligations {
+            if matches!(ob, Obligation::Refinement { .. }) {
+                properties.push(name.clone());
+            }
+        }
+        if let Some(l) = &model.state_constraint {
+            text.push(format!("Constraint == {}", self.pred(Some(spec), l, &[], false, true)?));
+            cfg.push("CONSTRAINT Constraint".into());
+        }
+        if let Some(l) = &model.action_constraint {
+            text.push(format!("ActionConstraint == {}", self.pred(Some(spec), l, &[], false, true)?));
+            cfg.push("ACTION_CONSTRAINT ActionConstraint".into());
+        }
+        if !model.symmetry.is_empty() {
+            let mut sets = Vec::new();
+            for name in &model.symmetry {
+                if let Some((_, Value::Set(xs))) = model.constants.iter().find(|(k, _)| k == name) {
+                    sets.push(format!("Permutations({{{}}})", xs.iter().map(tla_value).collect::<Vec<_>>().join(", ")));
+                }
+            }
+            text.push(format!("Symmetry == {}", sets.join(" \\cup ")));
+            cfg.push("SYMMETRY Symmetry".into());
+        }
+        text.extend(refinement_defs);
+        text.push("====".into());
+        self.finish(&mut cfg, &invariants, &properties);
+        let mut all = vec![("Main".to_string(), text.join("\n"))];
+        all.extend(modules);
+        let mut domains = Vec::new();
+        for a in spec.actions.iter().filter(|a| model.actions.contains(&a.name)) {
+            for p in &a.params {
+                let key = format!("{}.{}.{}", spec.name, a.name, p.name);
+                if let Some((_, v)) = model.domains.iter().find(|(k, _)| k == &key) {
+                    domains.push((format!("{}.{}", a.name, p.name), v.clone()));
+                }
+            }
+        }
+        Ok(Translation {
+            modules: all,
+            cfg: cfg.join("\n") + "\n",
+            check_deadlock: model.check_deadlock,
+            obligations,
+            variables: spec.variables.iter().map(|v| (v.name.clone(), v.ty.clone())).collect(),
+            model_values: self.model_values_list(),
+            actions: spec.actions.iter().map(|a| (format!("A_{}", a.name), a.name.clone())).collect(),
+            domains,
+        })
+    }
+
+    fn model_values_list(&self) -> Vec<(String, Value)> {
+        let mut out = vec![("None".to_string(), Value::None)];
+        for (s, n) in self.model_values.borrow().iter() {
+            out.push((model_value_name(s, n), Value::Model { sort: s.clone(), name: n.clone() }));
+        }
+        out
+    }
+
+    fn finish(&self, cfg: &mut Vec<String>, invariants: &[String], properties: &[String]) {
+        let mvs = self.model_values_list();
+        cfg.push(format!("CONSTANTS\n  Undef = Undef\n{}", mvs.iter().map(|(n, _)| format!("  {n} = {n}")).collect::<Vec<_>>().join("\n")));
+        if !invariants.is_empty() {
+            cfg.push(format!("INVARIANT {}", invariants.join(" ")));
+        }
+        if !properties.is_empty() {
+            cfg.push(format!("PROPERTY {}", properties.join(" ")));
+        }
+    }
+
+    fn functions_text(&self) -> Vec<String> {
+        self.helpers.borrow_mut().drain(..).collect()
+    }
+
+    /// A contract (semantics.md §7): over every argument in the domains,
+    /// where the guard holds, the body returns a result the `Ensures` hold of.
+    fn contract_model(&self, f: &'p Function) -> Result<Translation> {
+        let model = self.model;
+        let mut text = self.header("Main");
+        let args: Vec<String> = f.params.iter().map(|p| format!("arg_{}", p.name)).collect();
+        let mut vars = args.clone();
+        vars.push("result".into());
+        text.push(format!("VARIABLES {}", vars.join(", ")));
+        text.push(format!("vars == <<{}>>", vars.join(", ")));
+        let names: Vec<(String, String, Type)> =
+            f.params.iter().map(|p| (p.name.clone(), format!("arg_{}", p.name), p.ty.clone())).collect();
+        let mut guard = Vec::new();
+        for r in &f.requires {
+            guard.push(self.pred(None, r, &names, false, false)?);
+        }
+        self.need_function(f);
+        if let Some(e) = self.function_errors.borrow_mut().pop() {
+            return Err(e);
+        }
+        let mut defs = Vec::new();
+        let mut init = Vec::new();
+        for p in &f.params {
+            let key = format!("{}.{}", f.name, p.name);
+            defs.push(format!("D_{} == {}", p.name, self.domain_set(&key, &p.ty)?));
+            init.push(format!("arg_{0} \\in D_{0}", p.name));
+        }
+        defs.push(format!("Guard == {}", conj(&guard)));
+        let call = if args.is_empty() { fn_name(f) } else { format!("{}({})", fn_name(f), args.join(", ")) };
+        init.push(format!("result = IF Guard THEN {call} ELSE None"));
+        defs.push(format!("Init == {}", conj(&init)));
+        defs.push("Next == UNCHANGED vars".into());
+        defs.push("Spec == Init /\\ [][Next]_vars".into());
+        let mut with_result = names.clone();
+        with_result.push(("result".into(), "result".into(), f.returns.clone()));
+        let mut ens = Vec::new();
+        for e in &f.ensures {
+            ens.push(self.pred(None, e, &with_result, false, false)?);
+        }
+        for w in f.returns.wheres() {
+            ens.push(self.where_on(w, "result", &f.returns)?);
+        }
+        defs.push(format!("Contract == Guard => {}", conj(&ens)));
+        text.extend(self.functions_text());
+        text.extend(defs);
+        text.push("====".into());
+        let mut cfg = vec!["SPECIFICATION Spec".to_string()];
+        self.finish(&mut cfg, &["Contract".to_string()], &[]);
+        Ok(Translation {
+            modules: vec![("Main".into(), text.join("\n"))],
+            cfg: cfg.join("\n") + "\n",
+            check_deadlock: false,
+            obligations: vec![("Contract".into(), Obligation::Contract(f.name.clone()))],
+            variables: f
+                .params
+                .iter()
+                .map(|p| (format!("arg_{}", p.name), p.ty.clone()))
+                .chain([("result".to_string(), f.returns.clone())])
+                .collect(),
+            model_values: self.model_values_list(),
+            actions: Vec::new(),
+            domains: model.domains.clone(),
+        })
+    }
+}
+
+fn conj(parts: &[String]) -> String {
+    match parts {
+        [] => "TRUE".into(),
+        [one] => one.clone(),
+        many => format!("({})", many.join(" /\\ ")),
+    }
+}
+
+fn conj_lines(parts: &[String]) -> String {
+    match parts {
+        [] => "TRUE".into(),
+        many => many.iter().map(|p| format!("/\\ {p}")).collect::<Vec<_>>().join("\n  "),
+    }
+}
+
+/// Whether `s.name` occurs in an expression over the state `s`.
+fn mentions(e: &Expr, state: &str, name: &str) -> bool {
+    use ruff_python_ast::visitor::{Visitor, walk_expr};
+    struct V<'a> {
+        state: &'a str,
+        name: &'a str,
+        found: bool,
+    }
+    impl<'b> Visitor<'b> for V<'_> {
+        fn visit_expr(&mut self, e: &'b Expr) {
+            if let Expr::Attribute(a) = e
+                && a.attr.id.as_str() == self.name
+                && matches!(&*a.value, Expr::Name(n) if n.id.as_str() == self.state)
+            {
+                self.found = true;
+            }
+            walk_expr(self, e);
+        }
+    }
+    let mut v = V { state, name, found: false };
+    v.visit_expr(e);
+    v.found
+}
+
+/// The ghosts an action's body leaves to its predicate: each conjunct
+/// `prime(s.g) == e` of the predicate, for a ghost `g` the body does not write.
+fn ghost_definitions<'a>(spec: &Spec, a: &'a Action) -> Vec<(String, &'a Expr)> {
+    let Some(p) = &a.pred else { return Vec::new() };
+    let state = p.params.first().map_or("", |s| s.as_str());
+    let mut conjuncts = vec![&p.body];
+    let mut out = Vec::new();
+    while let Some(e) = conjuncts.pop() {
+        match e {
+            Expr::BoolOp(b) if b.op == BoolOp::And => conjuncts.extend(b.values.iter()),
+            Expr::Compare(c) if c.ops.len() == 1 && c.ops[0] == CmpOp::Eq => {
+                if let Expr::Call(call) = &c.operands[0]
+                    && matches!(&*call.func, Expr::Name(n) if n.id.as_str() == "prime")
+                    && let Some(Expr::Attribute(at)) = call.arguments.args.first()
+                {
+                    let g = at.attr.id.to_string();
+                    let is_ghost = spec.variables.iter().any(|v| v.name == g && v.role == Role::Ghost);
+                    if is_ghost && !a.writes.contains(&g) && matches!(&*at.value, Expr::Name(n) if n.id.as_str() == state) {
+                        out.push((g, &c.operands[1]));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}

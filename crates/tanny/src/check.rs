@@ -1,0 +1,341 @@
+//! `tanny check`: a verdict for each model (docs/checker.md §7, §8).
+
+use std::path::Path;
+use std::process::ExitCode;
+
+use manyan::{Options, Status, Value as Tla};
+use serde::Serialize;
+use tanny_cli::{CheckArgs, TranslateArgs};
+use tanny_frontend::{Diagnostic, Model, Program, Severity, Type, Value};
+use tanny_translate::{Obligation, PRELUDE, Translation};
+
+#[derive(Debug, Serialize)]
+pub struct Verdict {
+    pub file: String,
+    pub model: String,
+    /// PASS, FAIL or ERROR.
+    pub verdict: &'static str,
+    /// A FAIL's or ERROR's kind: `invariant`, `conformance`, `unsupported`, ...
+    pub kind: Option<String>,
+    /// What failed: the clause, action or function.
+    pub name: Option<String>,
+    pub detail: String,
+    pub warnings: Vec<String>,
+    pub trace: Vec<String>,
+}
+
+impl Verdict {
+    fn line(&self) -> String {
+        let what = [self.kind.as_deref(), self.name.as_deref()].into_iter().flatten().collect::<Vec<_>>().join(" ");
+        let mut out = format!("{} {}::{}  ", self.verdict, self.file, self.model);
+        if !what.is_empty() {
+            out.push_str(&what);
+            if !self.detail.is_empty() {
+                out.push_str(": ");
+            }
+        }
+        out.push_str(&self.detail);
+        if !self.warnings.is_empty() {
+            out.push_str(&format!(" (warns {})", self.warnings.join(", ")));
+        }
+        for t in &self.trace {
+            out.push_str("\n    ");
+            out.push_str(t);
+        }
+        out
+    }
+}
+
+fn diagnostic(d: &Diagnostic) -> String {
+    format!("{}: {} {}", d.loc, d.code, d.message)
+}
+
+pub fn check(args: &CheckArgs) -> ExitCode {
+    let program = tanny_frontend::load(&args.paths, &args.root);
+    let mut verdicts = Vec::new();
+    for model in &program.models {
+        if !args.model.is_empty() && !args.model.contains(&model.name) {
+            continue;
+        }
+        let v = verdict(&program, model, args.workers);
+        if !args.json && !(args.quiet && v.verdict == "PASS") {
+            println!("{}", v.line());
+        }
+        verdicts.push(v);
+    }
+    if args.json {
+        let diagnostics: Vec<String> = program.diagnostics.iter().map(diagnostic).collect();
+        let out = serde_json::json!({ "verdicts": verdicts, "diagnostics": diagnostics });
+        println!("{}", serde_json::to_string_pretty(&out).expect("json"));
+    }
+    if verdicts.iter().any(|v| v.verdict == "ERROR") {
+        ExitCode::from(2)
+    } else if verdicts.iter().any(|v| v.verdict == "FAIL") {
+        ExitCode::from(1)
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+pub fn translate(args: &TranslateArgs) -> ExitCode {
+    let program = tanny_frontend::load(std::slice::from_ref(&args.path), &args.root);
+    let Some(model) = program.models.iter().find(|m| m.name == args.model) else {
+        eprintln!("no model {} in {}", args.model, args.path.display());
+        return ExitCode::from(2);
+    };
+    let errors = program.errors_of(model);
+    if !errors.is_empty() {
+        for d in errors {
+            eprintln!("{}", diagnostic(d));
+        }
+        return ExitCode::from(2);
+    }
+    match tanny_translate::translate(&program, model) {
+        Ok(t) => {
+            for (name, text) in &t.modules {
+                println!("\\* {name}.tla\n{text}\n");
+            }
+            println!("\\* Main.cfg\n{}", t.cfg);
+            ExitCode::SUCCESS
+        }
+        Err(tanny_translate::Error::User { code, loc, message }) => {
+            eprintln!("{loc}: {code} {message}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn relative(path: &Path) -> String {
+    let cwd = std::env::current_dir().ok();
+    cwd.and_then(|c| path.strip_prefix(&c).ok().map(|p| p.display().to_string())).unwrap_or_else(|| path.display().to_string())
+}
+
+fn verdict(program: &Program, model: &Model, workers: u32) -> Verdict {
+    let mut v = Verdict {
+        file: relative(&model.loc.path),
+        model: model.name.clone(),
+        verdict: "ERROR",
+        kind: None,
+        name: None,
+        detail: String::new(),
+        warnings: Vec::new(),
+        trace: Vec::new(),
+    };
+    let diagnostics = program.diagnostics_of(model);
+    v.warnings = diagnostics.iter().filter(|d| d.severity == Severity::Warning).map(|d| d.code.to_string()).collect();
+    v.warnings.dedup();
+    if let Some(d) = diagnostics.iter().find(|d| d.severity == Severity::Error) {
+        v.kind = Some(d.code.into());
+        v.detail = format!("{}:{}: {}", relative(&d.loc.path), d.loc.line, d.message);
+        return v;
+    }
+    let t = match tanny_translate::translate(program, model) {
+        Ok(t) => t,
+        Err(tanny_translate::Error::User { code, loc, message }) => {
+            v.kind = Some(code.into());
+            v.detail = format!("{}:{}: {message}", relative(&loc.path), loc.line);
+            return v;
+        }
+    };
+    match run(&t, workers) {
+        Ok(outcome) => judge(&mut v, model, &t, &outcome),
+        Err(e) => {
+            v.kind = Some("internal".into());
+            v.detail = e;
+        }
+    }
+    v
+}
+
+fn run(t: &Translation, workers: u32) -> Result<manyan::Outcome, String> {
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let write = |name: &str, text: &str| std::fs::write(dir.path().join(name), text).map_err(|e| e.to_string());
+    write("Py.tla", PRELUDE)?;
+    for (name, text) in &t.modules {
+        write(&format!("{name}.tla"), text)?;
+    }
+    write("Main.cfg", &t.cfg)?;
+    let options = Options { check_deadlock: t.check_deadlock, workers, ..Options::default() };
+    manyan::check(&dir.path().join("Main"), &options).map_err(|e| e.to_string())
+}
+
+/// The message of the first `Assert` tanny's translation failed:
+/// `tanny|kind|name|detail`.
+fn tanny_message(output: &str) -> Option<Vec<String>> {
+    let at = output.find("\"tanny|")?;
+    let rest = &output[at + 1..];
+    let end = rest.find('"')?;
+    Some(rest[..end].split('|').skip(1).map(str::to_string).collect())
+}
+
+fn judge(v: &mut Verdict, model: &Model, t: &Translation, o: &manyan::Outcome) {
+    v.trace = trace(t, o);
+    let obligation = |name: &str| t.obligations.iter().find(|(n, _)| n == name).map(|(_, ob)| ob.clone());
+    let fail = |v: &mut Verdict, kind: &str, name: String, detail: String| {
+        v.verdict = "FAIL";
+        v.kind = Some(kind.into());
+        v.name = Some(name);
+        v.detail = detail;
+    };
+    match o.status {
+        Status::Ok => {
+            if o.distinct == Some(0) {
+                v.kind = Some("vacuous".into());
+                v.detail = "no initial state".into();
+                v.trace.clear();
+                return;
+            }
+            v.verdict = "PASS";
+            v.trace.clear();
+            let mut parts = vec![format!("{} states", o.distinct.unwrap_or(0))];
+            if !t.domains.is_empty() {
+                let shown: Vec<String> = t.domains.iter().map(|(k, vs)| format!("{k} ∈ {}", domain(vs))).collect();
+                parts.push(shown.join(", "));
+            }
+            if model.state_constraint.is_some() {
+                parts.push("bounded by state_constraint".into());
+            }
+            if !model.symmetry.is_empty() {
+                parts.push(format!("symmetry of {}", model.symmetry.join(", ")));
+            }
+            v.detail = parts.join("; ");
+        }
+        Status::Safety | Status::Liveness | Status::Assumption => {
+            let ob = o.violated.iter().find_map(|n| obligation(n));
+            match ob {
+                Some(Obligation::Invariant(n)) => fail(v, "invariant", n, String::new()),
+                Some(Obligation::Where(n)) => fail(v, "invariant", n.clone(), format!("the Where of {n}'s type")),
+                Some(Obligation::ActionInvariant(n)) => fail(v, "action-invariant", n, String::new()),
+                Some(Obligation::Property(n)) => fail(v, "property", n, String::new()),
+                Some(Obligation::Assume(n)) => fail(v, "assumption", n, String::new()),
+                Some(Obligation::Refinement { target, part }) => fail(v, "refinement", part, format!("of {target}")),
+                Some(Obligation::Contract(n)) => fail(v, "contract", n, String::new()),
+                None if o.status == Status::Assumption => fail(v, "assumption", String::new(), first_error(&o.output)),
+                None => internal(v, o),
+            }
+        }
+        Status::Deadlock => fail(v, "deadlock", String::new(), "no action is enabled".into()),
+        Status::Assert | Status::Eval | Status::SafetyEval | Status::LivenessEval => match tanny_message(&o.output) {
+            Some(m) if m.first().map(String::as_str) == Some("runtime") => {
+                let action = v
+                    .trace
+                    .last()
+                    .and_then(|s| s.split(':').next())
+                    .map(|s| s.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == ' ').to_string());
+                let action = action.map(|a| a.split('(').next().unwrap_or("").to_string()).unwrap_or_default();
+                fail(v, "runtime", action, m.get(1).cloned().unwrap_or_default());
+            }
+            Some(m) => {
+                let detail = m.get(2).cloned().unwrap_or_default();
+                let detail = if m[0] == "assertion" { format!("assert at line {detail}") } else { detail };
+                fail(v, &m[0], m.get(1).cloned().unwrap_or_default(), detail)
+            }
+            None => internal(v, o),
+        },
+        _ => internal(v, o),
+    }
+}
+
+fn internal(v: &mut Verdict, o: &manyan::Outcome) {
+    v.verdict = "ERROR";
+    v.kind = Some("internal".into());
+    v.detail = format!("Manyan rejected tanny's translation ({:?}): {}; this is tanny's bug", o.status, first_error(&o.output));
+}
+
+fn first_error(output: &str) -> String {
+    output
+        .lines()
+        .filter(|l| !l.trim().is_empty() && !l.starts_with("Manyan") && !l.starts_with("Running"))
+        .take(4)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn domain(vs: &[Value]) -> String {
+    let ints: Option<Vec<i64>> = vs.iter().map(|v| if let Value::Int(i) = v { Some(*i) } else { None }).collect();
+    if let Some(is) = ints
+        && is.len() > 2
+        && is.windows(2).all(|w| w[1] == w[0] + 1)
+    {
+        return format!("{}..{}", is[0], is[is.len() - 1]);
+    }
+    format!("{{{}}}", vs.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(", "))
+}
+
+/// The counterexample, in Python terms.
+fn trace(t: &Translation, o: &manyan::Outcome) -> Vec<String> {
+    let mut out = Vec::new();
+    for (i, state) in o.states.iter().enumerate() {
+        let step = o.actions.get(i).map(|a| action(t, a)).unwrap_or_default();
+        let step = if i == 0 { "init".to_string() } else { step };
+        let vars: Vec<String> = t
+            .variables
+            .iter()
+            .filter_map(|(n, ty)| state.field(n).map(|v| format!("{}={}", n.trim_start_matches("arg_"), python(t, v, ty))))
+            .collect();
+        out.push(format!("{}. {step}: {}", i + 1, vars.join(", ")));
+    }
+    if let Some(l) = o.loop_to {
+        out.push(format!("back to state {l}"));
+    }
+    out
+}
+
+fn action(t: &Translation, a: &Tla) -> String {
+    let name = match a.field("name") {
+        Some(Tla::Str(s)) => s.clone(),
+        _ => return String::new(),
+    };
+    let python = t.actions.iter().find(|(tla, _)| tla == &name).map(|(_, p)| p.clone()).unwrap_or(name);
+    let args: Vec<String> = match a.field("context") {
+        Some(Tla::Function(kvs)) => kvs
+            .iter()
+            .filter_map(|(k, v)| match k {
+                Tla::Str(k) if k.starts_with("a_") => Some(format!("{}={}", &k[2..], python_any(t, v))),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    format!("{python}({})", args.join(", "))
+}
+
+fn python_any(t: &Translation, v: &Tla) -> String {
+    python(t, v, &Type::Union(Vec::new()))
+}
+
+/// A TLA⁺ value as Python prints the value it stands for.
+fn python(t: &Translation, v: &Tla, ty: &Type) -> String {
+    let elem = |ty: &Type| match ty.bare() {
+        Type::Seq { elem, .. } | Type::Set(elem) => (**elem).clone(),
+        _ => Type::Union(Vec::new()),
+    };
+    let items = |xs: &[Tla], ty: &Type| xs.iter().map(|x| python(t, x, ty)).collect::<Vec<_>>().join(", ");
+    match v {
+        Tla::Bool(b) => if *b { "True" } else { "False" }.into(),
+        Tla::Int(i) => i.to_string(),
+        Tla::Str(s) => format!("'{s}'"),
+        Tla::Model(m) => t.model_values.iter().find(|(n, _)| n == m).map(|(_, v)| v.to_string()).unwrap_or_else(|| m.clone()),
+        Tla::Tuple(xs) => match ty.bare() {
+            Type::Seq { list: true, .. } => format!("[{}]", items(xs, &elem(ty))),
+            _ if xs.len() == 1 => format!("({},)", items(xs, &elem(ty))),
+            _ => format!("({})", items(xs, &elem(ty))),
+        },
+        Tla::Set(xs) if xs.is_empty() => "frozenset()".into(),
+        Tla::Set(xs) => format!("frozenset({{{}}})", items(xs, &elem(ty))),
+        Tla::Function(kvs) => {
+            let (kt, vt) = match ty.bare() {
+                Type::Dict(k, v) => ((**k).clone(), (**v).clone()),
+                _ => (Type::Union(Vec::new()), Type::Union(Vec::new())),
+            };
+            if kvs.is_empty() && matches!(ty.bare(), Type::Seq { .. }) {
+                return "()".into();
+            }
+            format!(
+                "{{{}}}",
+                kvs.iter().map(|(k, v)| format!("{}: {}", python(t, k, &kt), python(t, v, &vt))).collect::<Vec<_>>().join(", ")
+            )
+        }
+        Tla::Other(s) => s.clone(),
+    }
+}

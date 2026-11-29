@@ -1,0 +1,925 @@
+//! Python expressions as TLA⁺ expressions, with Python's meaning
+//! (checker.md §4.1, §4.2).
+
+use ruff_python_ast::{self as ast, BoolOp, CmpOp, Expr, Number, Operator, UnaryOp};
+use ruff_text_size::Ranged;
+use tanny_frontend::{Spec, Type};
+
+use crate::{Result, T, tla_value};
+
+/// Where an expression is read.
+#[derive(Clone)]
+pub(crate) enum Mode {
+    /// A predicate: its state parameter is the module's variables, and
+    /// `prime` the next state's.
+    Pred,
+    /// A body: the state is the record named, its variables `s_x` and its
+    /// locals `l_x`.
+    Body(String),
+}
+
+#[derive(Clone)]
+pub(crate) struct Cx<'a> {
+    pub spec: Option<&'a Spec>,
+    /// The specification's TLA⁺ prefix for its operators: "" or "Abs!".
+    pub state: Option<String>,
+    pub mode: Mode,
+    /// Names bound by parameters and comprehensions: Python name, TLA⁺
+    /// expression, type.
+    pub bound: Vec<(String, String, Type)>,
+    /// A body's locals: name and type.
+    pub locals: Vec<(String, Type)>,
+    pub primed: bool,
+    /// Where `always`, `eventually`, fairness and `leads_to` may stand.
+    pub temporal: bool,
+    pub path: std::path::PathBuf,
+}
+
+impl<'a> Cx<'a> {
+    pub fn bind(&self, name: &str, tla: String, ty: Type) -> Self {
+        let mut c = self.clone();
+        c.bound.retain(|b| b.0 != name);
+        c.bound.push((name.to_string(), tla, ty));
+        c
+    }
+}
+
+fn is(e: &Expr, name: &str) -> bool {
+    matches!(e, Expr::Name(n) if n.id.as_str() == name)
+}
+
+pub(crate) fn elem(t: &Type) -> Option<Type> {
+    match t.bare() {
+        Type::Seq { elem, .. } | Type::Set(elem) => Some((**elem).clone()),
+        Type::Dict(k, _) => Some((**k).clone()),
+        _ => None,
+    }
+}
+
+fn is_seq(t: &Type) -> bool {
+    matches!(t.bare(), Type::Seq { .. })
+}
+fn is_set(t: &Type) -> bool {
+    matches!(t.bare(), Type::Set(_))
+}
+fn is_dict(t: &Type) -> bool {
+    matches!(t.bare(), Type::Dict(..))
+}
+fn is_bool(t: &Type) -> bool {
+    matches!(t.bare(), Type::Bool)
+}
+fn is_int(t: &Type) -> bool {
+    matches!(t.bare(), Type::Int)
+}
+
+/// A type checked loosely: `Any` reads as whatever is asked of it.
+pub(crate) const ANY: Type = Type::Union(Vec::new());
+
+fn any(t: &Type) -> bool {
+    matches!(t.bare(), Type::Union(ps) if ps.is_empty())
+}
+
+/// What `==` between values of two types can be: `None` when they may be equal.
+fn never_equal(a: &Type, b: &Type) -> bool {
+    use Type::*;
+    let kind = |t: &Type| -> Option<u8> {
+        match t.bare() {
+            Int | Bool => Some(0),
+            Str => Some(1),
+            Seq { .. } => Some(2),
+            Set(_) => Some(3),
+            Dict(..) => Some(4),
+            Literal(vs) if vs.iter().all(|v| matches!(v, tanny_frontend::Value::Str(_))) => Some(1),
+            _ => Option::None,
+        }
+    };
+    matches!((kind(a), kind(b)), (Some(x), Some(y)) if x != y)
+}
+
+impl<'p> T<'p> {
+    pub(crate) fn unsupported(&self, cx: &Cx, at: &impl Ranged, what: impl Into<String>) -> crate::Error {
+        crate::Error::User { code: "unsupported", loc: self.program.locate(&cx.path, at.range().start().to_usize()), message: what.into() }
+    }
+
+    /// An expression's truth, as Python tests it.
+    pub(crate) fn truth(&self, cx: &Cx, e: &Expr) -> Result<String> {
+        let (t, ty) = self.expr(cx, e)?;
+        Ok(truthy(&t, &ty))
+    }
+
+    pub(crate) fn int(&self, cx: &Cx, e: &Expr) -> Result<String> {
+        let (t, ty) = self.expr(cx, e)?;
+        if is_bool(&ty) {
+            return Ok(format!("(IF {t} THEN 1 ELSE 0)"));
+        }
+        let has_int = matches!(ty.bare(), Type::Union(ps) if ps.iter().any(is_int));
+        if !(is_int(&ty) || any(&ty) || has_int) {
+            return Err(self.unsupported(cx, e, "an integer is expected here"));
+        }
+        Ok(t)
+    }
+
+    pub(crate) fn expr(&self, cx: &Cx, e: &Expr) -> Result<(String, Type)> {
+        match e {
+            Expr::NumberLiteral(n) => match &n.value {
+                Number::Int(i) => match i.as_i64() {
+                    Some(v) => Ok((v.to_string(), Type::Int)),
+                    None => Err(self.unsupported(cx, e, "an integer this large is not supported")),
+                },
+                Number::Float(_) | Number::Complex { .. } => Err(self.unsupported(cx, e, "floats are not supported")),
+            },
+            Expr::BooleanLiteral(b) => Ok((if b.value { "TRUE" } else { "FALSE" }.into(), Type::Bool)),
+            Expr::NoneLiteral(_) => Ok(("None".into(), Type::None)),
+            Expr::StringLiteral(s) => Ok((tla_value(&tanny_frontend::Value::Str(s.value.to_str().to_string())), Type::Str)),
+            Expr::Name(n) => self.name(cx, e, n.id.as_str()),
+            Expr::Attribute(a) => self.attribute(cx, e, a),
+            Expr::UnaryOp(u) => match u.op {
+                UnaryOp::Not => Ok((format!("~({})", self.truth(cx, &u.operand)?), Type::Bool)),
+                UnaryOp::USub => Ok((format!("(-{})", self.int(cx, &u.operand)?), Type::Int)),
+                UnaryOp::UAdd => Ok((self.int(cx, &u.operand)?, Type::Int)),
+                UnaryOp::Invert => Err(self.unsupported(cx, e, "~ is not supported")),
+            },
+            Expr::BinOp(b) => self.binop(cx, e, b),
+            Expr::BoolOp(b) => self.boolop(cx, b),
+            Expr::Compare(c) => self.compare(cx, c),
+            Expr::If(i) => {
+                let c = self.truth(cx, &i.test)?;
+                let (a, ta) = self.expr(cx, &i.body)?;
+                let (b, tb) = self.expr(cx, &i.orelse)?;
+                Ok((format!("(IF {c} THEN {a} ELSE {b})"), join(ta, tb)))
+            }
+            Expr::Tuple(t) => self.display(cx, &t.elts, false),
+            Expr::List(l) => self.display(cx, &l.elts, true),
+            Expr::Set(s) => {
+                let mut parts = Vec::new();
+                let mut ty = ANY;
+                for x in &s.elts {
+                    let (t, xt) = self.expr(cx, x)?;
+                    ty = join(ty, xt);
+                    parts.push(t);
+                }
+                Ok((format!("{{{}}}", parts.join(", ")), Type::Set(Box::new(ty))))
+            }
+            Expr::Dict(d) => {
+                // later keys win, as @@ gives its left operand's
+                let mut parts = Vec::new();
+                let (mut kt, mut vt) = (ANY, ANY);
+                for item in &d.items {
+                    match &item.key {
+                        Some(k) => {
+                            let (k, t1) = self.expr(cx, k)?;
+                            let (v, t2) = self.expr(cx, &item.value)?;
+                            kt = join(kt, t1);
+                            vt = join(vt, t2);
+                            parts.push(format!("({k} :> {v})"));
+                        }
+                        None => {
+                            let (d, t) = self.expr(cx, &item.value)?;
+                            if let Type::Dict(k, v) = t.bare() {
+                                kt = join(kt, (**k).clone());
+                                vt = join(vt, (**v).clone());
+                            }
+                            parts.push(d);
+                        }
+                    }
+                }
+                parts.reverse();
+                let text = if parts.is_empty() { "PyEmpty".to_string() } else { format!("({})", parts.join(" @@ ")) };
+                Ok((text, Type::Dict(Box::new(kt), Box::new(vt))))
+            }
+            Expr::Subscript(s) => self.subscript(cx, e, s),
+            Expr::Call(c) => self.call(cx, e, c),
+            Expr::Generator(g) => self.comprehension(cx, e, &g.elt, &g.generators, "tuple"),
+            Expr::ListComp(g) => self.comprehension(cx, e, &g.elt, &g.generators, "list"),
+            Expr::SetComp(g) => self.comprehension(cx, e, &g.elt, &g.generators, "set"),
+            Expr::DictComp(d) => {
+                let [g] = &d.generators[..] else {
+                    return Err(self.unsupported(cx, e, "a dict comprehension takes one for"));
+                };
+                let Expr::Name(v) = &g.target else { return Err(self.unsupported(cx, e, "a dict comprehension binds one name")) };
+                let (src, st) = self.expr(cx, &g.iter)?;
+                let et = elem(&st).unwrap_or(ANY);
+                let var = format!("b_{}", v.id);
+                let inner = cx.bind(&v.id, var.clone(), et.clone());
+                if !matches!(d.key.as_deref(), Some(Expr::Name(k)) if k.id == v.id) {
+                    return Err(self.unsupported(cx, e, "a dict comprehension keyed by its own variable only"));
+                }
+                let mut set = self.as_set(cx, &g.iter, &src, &st)?;
+                for f in &g.ifs {
+                    set = format!("{{{var} \\in {set} : {}}}", self.truth(&inner, f)?);
+                }
+                let (val, vt) = self.expr(&inner, &d.value)?;
+                Ok((format!("[{var} \\in {set} |-> {val}]"), Type::Dict(Box::new(et), Box::new(vt))))
+            }
+            Expr::Slice(_) => Err(self.unsupported(cx, e, "a slice outside a subscript is not supported")),
+            Expr::Lambda(_) => Err(self.unsupported(cx, e, "lambdas are not supported here")),
+            Expr::Named(_) => Err(self.unsupported(cx, e, ":= is not supported")),
+            Expr::FString(_) | Expr::TString(_) => Err(self.unsupported(cx, e, "f-strings are not supported")),
+            Expr::Starred(_) => Err(self.unsupported(cx, e, "* is supported inside a display only")),
+            _ => Err(self.unsupported(cx, e, "this expression is not supported")),
+        }
+    }
+
+    fn display(&self, cx: &Cx, elts: &[Expr], list: bool) -> Result<(String, Type)> {
+        let mut chunks: Vec<String> = Vec::new();
+        let mut run: Vec<String> = Vec::new();
+        let mut ty = ANY;
+        for x in elts {
+            if let Expr::Starred(s) = x {
+                let (t, st) = self.expr(cx, &s.value)?;
+                if !run.is_empty() {
+                    chunks.push(format!("<<{}>>", run.join(", ")));
+                    run.clear();
+                }
+                ty = join(ty, elem(&st).unwrap_or(ANY));
+                chunks.push(self.as_seq(cx, &s.value, &t, &st)?);
+            } else {
+                let (t, xt) = self.expr(cx, x)?;
+                ty = join(ty, xt);
+                run.push(t);
+            }
+        }
+        if !run.is_empty() || chunks.is_empty() {
+            chunks.push(format!("<<{}>>", run.join(", ")));
+        }
+        let text = if chunks.len() == 1 { chunks.pop().unwrap() } else { format!("({})", chunks.join(" \\o ")) };
+        Ok((text, Type::Seq { elem: Box::new(ty), list }))
+    }
+
+    pub(crate) fn as_seq(&self, cx: &Cx, at: &Expr, t: &str, ty: &Type) -> Result<String> {
+        match ty.bare() {
+            Type::Seq { .. } => Ok(t.to_string()),
+            Type::Set(_) => Ok(format!("PySorted({t})")),
+            Type::Dict(..) => Ok(format!("PySorted(DOMAIN {t})")),
+            _ if any(ty) => Ok(t.to_string()),
+            _ => Err(self.unsupported(cx, at, "a sequence is expected here")),
+        }
+    }
+
+    pub(crate) fn as_set(&self, cx: &Cx, at: &Expr, t: &str, ty: &Type) -> Result<String> {
+        match ty.bare() {
+            Type::Seq { .. } => Ok(format!("PyElems({t})")),
+            Type::Set(_) => Ok(t.to_string()),
+            Type::Dict(..) => Ok(format!("DOMAIN {t}")),
+            _ if any(ty) => Ok(t.to_string()),
+            _ => Err(self.unsupported(cx, at, "a collection is expected here")),
+        }
+    }
+
+    fn name(&self, cx: &Cx, e: &Expr, n: &str) -> Result<(String, Type)> {
+        if let Some((_, t, ty)) = cx.bound.iter().rev().find(|b| b.0 == n) {
+            return Ok((t.clone(), ty.clone()));
+        }
+        if let Mode::Body(st) = &cx.mode
+            && let Some((_, ty)) = cx.locals.iter().find(|l| l.0 == n)
+        {
+            return Ok((format!("{st}.l_{n}"), ty.clone()));
+        }
+        Err(crate::Error::User {
+            code: "unknown-name",
+            loc: self.program.locate(&cx.path, e.range().start().to_usize()),
+            message: format!("name {n} is not defined"),
+        })
+    }
+
+    fn is_state(&self, cx: &Cx, e: &Expr) -> bool {
+        match (&cx.state, &cx.mode) {
+            (Some(s), Mode::Pred) => is(e, s),
+            (_, Mode::Body(_)) => is(e, "self"),
+            _ => false,
+        }
+    }
+
+    fn attribute(&self, cx: &Cx, e: &Expr, a: &ast::ExprAttribute) -> Result<(String, Type)> {
+        if !self.is_state(cx, &a.value) {
+            return Err(self.unsupported(cx, e, format!("attribute {} is not supported here", a.attr.id)));
+        }
+        let spec = cx.spec.expect("a state has a specification");
+        let name = a.attr.id.as_str();
+        if let Some(f) = spec.constants.iter().find(|f| f.name == name) {
+            return Ok((name.to_string(), f.ty.clone()));
+        }
+        if let Some(f) = spec.variables.iter().find(|f| f.name == name) {
+            return Ok(match &cx.mode {
+                Mode::Pred if cx.primed => (format!("{name}'"), f.ty.clone()),
+                Mode::Pred => (name.to_string(), f.ty.clone()),
+                Mode::Body(st) => (format!("{st}.s_{name}"), f.ty.clone()),
+            });
+        }
+        if let Some(op) = spec.operators.iter().find(|o| o.name == name && o.property) {
+            return Ok((format!("P_{name}({})", self.state_record(cx)), op.returns.clone()));
+        }
+        Err(crate::Error::User {
+            code: "unknown-name",
+            loc: self.program.locate(&cx.path, e.range().start().to_usize()),
+            message: format!("{} has no member {name}", spec.name),
+        })
+    }
+
+    /// The state as a record `[s_x |-> ...]`, for an operator.
+    pub(crate) fn state_record(&self, cx: &Cx) -> String {
+        match &cx.mode {
+            Mode::Body(st) => st.clone(),
+            Mode::Pred if cx.primed => "Cur'".into(),
+            Mode::Pred => "Cur".into(),
+        }
+    }
+
+    fn binop(&self, cx: &Cx, e: &Expr, b: &ast::ExprBinOp) -> Result<(String, Type)> {
+        let (l, lt) = self.expr(cx, &b.left)?;
+        let (r, rt) = self.expr(cx, &b.right)?;
+        let ints = |this: &Self| -> Result<(String, String)> { Ok((this.int(cx, &b.left)?, this.int(cx, &b.right)?)) };
+        match b.op {
+            Operator::Add if is_seq(&lt) || is_seq(&rt) => Ok((format!("({l} \\o {r})"), join(lt, rt))),
+            Operator::Add => {
+                let (l, r) = ints(self)?;
+                Ok((format!("({l} + {r})"), Type::Int))
+            }
+            Operator::Sub if is_set(&lt) => Ok((format!("({l} \\ {r})"), lt)),
+            Operator::Sub => {
+                let (l, r) = ints(self)?;
+                Ok((format!("({l} - {r})"), Type::Int))
+            }
+            Operator::Mult if is_seq(&lt) => Ok((format!("PyTimes({l}, {})", self.int(cx, &b.right)?), lt)),
+            Operator::Mult if is_seq(&rt) => Ok((format!("PyTimes({r}, {})", self.int(cx, &b.left)?), rt)),
+            Operator::Mult => {
+                let (l, r) = ints(self)?;
+                Ok((format!("({l} * {r})"), Type::Int))
+            }
+            Operator::FloorDiv => {
+                let (l, r) = ints(self)?;
+                Ok((format!("PyDiv({l}, {r})"), Type::Int))
+            }
+            Operator::Mod => {
+                let (l, r) = ints(self)?;
+                Ok((format!("PyMod({l}, {r})"), Type::Int))
+            }
+            Operator::Pow => {
+                let (l, r) = ints(self)?;
+                Ok((format!("({l} ^ {r})"), Type::Int))
+            }
+            Operator::BitOr if is_set(&lt) => Ok((format!("({l} \\cup {r})"), join(lt, rt))),
+            Operator::BitOr if is_dict(&lt) => Ok((format!("({r} @@ {l})"), join(lt, rt))),
+            Operator::BitAnd if is_set(&lt) => Ok((format!("({l} \\cap {r})"), lt)),
+            Operator::BitXor if is_set(&lt) => Ok((format!("(({l} \\ {r}) \\cup ({r} \\ {l}))"), join(lt, rt))),
+            Operator::Div => Err(self.unsupported(cx, e, "/ gives a float: use //")),
+            _ => Err(self.unsupported(cx, e, format!("{} is not supported here", b.op.as_str()))),
+        }
+    }
+
+    fn boolop(&self, cx: &Cx, b: &ast::ExprBoolOp) -> Result<(String, Type)> {
+        let parts: Vec<(String, Type)> = b.values.iter().map(|v| self.expr(cx, v)).collect::<Result<_>>()?;
+        if parts.iter().all(|(_, t)| is_bool(t) || any(t)) || cx.temporal {
+            let op = if b.op == BoolOp::And { " /\\ " } else { " \\/ " };
+            return Ok((format!("({})", parts.iter().map(|p| p.0.as_str()).collect::<Vec<_>>().join(op)), Type::Bool));
+        }
+        // an operand, as Python gives one
+        let mut it = parts.into_iter().rev();
+        let (mut acc, mut ty) = it.next().unwrap();
+        for (t, tt) in it {
+            let test = truthy(&t, &tt);
+            acc = if b.op == BoolOp::And { format!("(IF {test} THEN {acc} ELSE {t})") } else { format!("(IF {test} THEN {t} ELSE {acc})") };
+            ty = join(ty, tt);
+        }
+        Ok((acc, ty))
+    }
+
+    fn compare(&self, cx: &Cx, c: &ast::ExprCompare) -> Result<(String, Type)> {
+        let mut parts = Vec::new();
+        let mut left = &c.operands[0];
+        for (op, right) in c.ops.iter().zip(c.comparators().iter()) {
+            parts.push(self.compare1(cx, left, *op, right)?);
+            left = right;
+        }
+        Ok((if parts.len() == 1 { parts.pop().unwrap() } else { format!("({})", parts.join(" /\\ ")) }, Type::Bool))
+    }
+
+    fn compare1(&self, cx: &Cx, l: &Expr, op: CmpOp, r: &Expr) -> Result<String> {
+        let (a, at) = self.expr(cx, l)?;
+        let (b, bt) = self.expr(cx, r)?;
+        let (a, b) =
+            if (is_bool(&at) && is_int(&bt)) || (is_int(&at) && is_bool(&bt)) { (self.int(cx, l)?, self.int(cx, r)?) } else { (a, b) };
+        Ok(match op {
+            CmpOp::Eq | CmpOp::Is if never_equal(&at, &bt) => "FALSE".into(),
+            CmpOp::NotEq | CmpOp::IsNot if never_equal(&at, &bt) => "TRUE".into(),
+            CmpOp::Eq | CmpOp::Is => format!("({a} = {b})"),
+            CmpOp::NotEq | CmpOp::IsNot => format!("({a} # {b})"),
+            CmpOp::Lt | CmpOp::LtE | CmpOp::Gt | CmpOp::GtE if is_set(&at) => {
+                let (x, y) = if matches!(op, CmpOp::Lt | CmpOp::LtE) { (&a, &b) } else { (&b, &a) };
+                if matches!(op, CmpOp::LtE | CmpOp::GtE) {
+                    format!("({x} \\subseteq {y})")
+                } else {
+                    format!("({x} \\subseteq {y} /\\ {x} # {y})")
+                }
+            }
+            CmpOp::Lt | CmpOp::LtE | CmpOp::Gt | CmpOp::GtE => {
+                if !(is_int(&at) || is_bool(&at) || any(&at)) {
+                    return Err(self.unsupported(cx, l, "only integers and sets are ordered here"));
+                }
+                let o = match op {
+                    CmpOp::Lt => "<",
+                    CmpOp::LtE => "<=",
+                    CmpOp::Gt => ">",
+                    _ => ">=",
+                };
+                format!("({a} {o} {b})")
+            }
+            CmpOp::In | CmpOp::NotIn => {
+                let t = match bt.bare() {
+                    Type::Seq { .. } => format!("PyIn({a}, {b})"),
+                    Type::Dict(..) => format!("({a} \\in DOMAIN {b})"),
+                    _ => format!("({a} \\in {b})"),
+                };
+                if op == CmpOp::In { t } else { format!("~{t}") }
+            }
+        })
+    }
+
+    fn subscript(&self, cx: &Cx, e: &Expr, s: &ast::ExprSubscript) -> Result<(String, Type)> {
+        let (v, vt) = self.expr(cx, &s.value)?;
+        if let Expr::Slice(sl) = &*s.slice {
+            if sl.step.is_some() {
+                return Err(self.unsupported(cx, e, "a slice with a step is not supported"));
+            }
+            let lo = match &sl.lower {
+                Some(x) => self.int(cx, x)?,
+                None => "0".into(),
+            };
+            let hi = match &sl.upper {
+                Some(x) => self.int(cx, x)?,
+                None => format!("Len({v})"),
+            };
+            return Ok((format!("PySlice({v}, {lo}, {hi})"), vt));
+        }
+        match vt.bare() {
+            Type::Seq { elem, .. } => Ok((format!("PyIx({v}, {})", self.int(cx, &s.slice)?), (**elem).clone())),
+            Type::Dict(_, val) => {
+                let (k, _) = self.expr(cx, &s.slice)?;
+                Ok((format!("PyKey({v}, {k})"), (**val).clone()))
+            }
+            _ if any(&vt) => Ok((format!("PyIx({v}, {})", self.int(cx, &s.slice)?), ANY)),
+            _ => Err(self.unsupported(cx, e, "only sequences and dicts are subscripted")),
+        }
+    }
+
+    fn comprehension(&self, cx: &Cx, e: &Expr, elt: &Expr, gens: &[ast::Comprehension], kind: &str) -> Result<(String, Type)> {
+        let [g] = gens else { return Err(self.unsupported(cx, e, "a comprehension takes one for")) };
+        let Expr::Name(v) = &g.target else { return Err(self.unsupported(cx, e, "a comprehension binds one name")) };
+        let (src, st) = self.expr(cx, &g.iter)?;
+        let et = elem(&st).unwrap_or(ANY);
+        let var = format!("b_{}", v.id);
+        let inner = cx.bind(&v.id, var.clone(), et);
+        let (body, bt) = self.expr(&inner, elt)?;
+        if kind == "set" || is_set(&st) {
+            let mut set = self.as_set(cx, &g.iter, &src, &st)?;
+            for f in &g.ifs {
+                set = format!("{{{var} \\in {set} : {}}}", self.truth(&inner, f)?);
+            }
+            if kind != "set" {
+                return Err(self.unsupported(cx, e, "a sequence built from a set has no order: build a set"));
+            }
+            return Ok((format!("{{{body} : {var} \\in {set}}}"), Type::Set(Box::new(bt))));
+        }
+        let mut seq = self.as_seq(cx, &g.iter, &src, &st)?;
+        for f in &g.ifs {
+            seq = format!("SelectSeq({seq}, LAMBDA {var} : {})", self.truth(&inner, f)?);
+        }
+        Ok((
+            format!("LET q == {seq} IN [k \\in 1..Len(q) |-> LET {var} == q[k] IN {body}]"),
+            Type::Seq { elem: Box::new(bt), list: kind == "list" },
+        ))
+    }
+
+    /// `all(...)`, `any(...)` and `sum(...)` over a generator: a quantifier
+    /// or a sum, never a sequence.
+    fn quantify(&self, cx: &Cx, e: &Expr, arg: &Expr, q: &str) -> Result<(String, Type)> {
+        let (elt, gens) = match arg {
+            Expr::Generator(g) => (&*g.elt, &g.generators),
+            Expr::ListComp(g) => (&*g.elt, &g.generators),
+            other => {
+                let (t, ty) = self.expr(cx, other)?;
+                let set = self.as_set(cx, other, &t, &ty)?;
+                return Ok(match q {
+                    "\\A" => (format!("(\\A x \\in {set} : x)"), Type::Bool),
+                    "\\E" => (format!("(\\E x \\in {set} : x)"), Type::Bool),
+                    _ if is_set(&ty) => (format!("PySumSet({t})"), Type::Int),
+                    _ => (format!("PySum({})", self.as_seq(cx, other, &t, &ty)?), Type::Int),
+                });
+            }
+        };
+        if q == "sum" {
+            return self.comprehension(cx, e, elt, gens, "tuple").map(|(t, _)| (format!("PySum({t})"), Type::Int));
+        }
+        let mut text = String::new();
+        let mut inner = cx.clone();
+        let mut closes = 0;
+        for g in gens.iter() {
+            let Expr::Name(v) = &g.target else { return Err(self.unsupported(cx, e, "a comprehension binds one name")) };
+            let (src, st) = self.expr(&inner, &g.iter)?;
+            let var = format!("b_{}", v.id);
+            let set = self.as_set(&inner, &g.iter, &src, &st)?;
+            inner = inner.bind(&v.id, var.clone(), elem(&st).unwrap_or(ANY));
+            text.push_str(&format!("({q} {var} \\in {set} : "));
+            closes += 1;
+            for f in &g.ifs {
+                let c = self.truth(&inner, f)?;
+                text.push_str(&if q == "\\A" { format!("({c}) => ") } else { format!("({c}) /\\ ") });
+            }
+        }
+        let body = if cx.temporal { self.expr(&inner, elt)?.0 } else { self.truth(&inner, elt)? };
+        text.push_str(&body);
+        text.push_str(&")".repeat(closes));
+        Ok((text, Type::Bool))
+    }
+
+    fn call(&self, cx: &Cx, e: &Expr, c: &ast::ExprCall) -> Result<(String, Type)> {
+        let args = &c.arguments.args;
+        if !c.arguments.keywords.is_empty() {
+            return Err(self.unsupported(cx, e, "keyword arguments are not supported here"));
+        }
+        match &*c.func {
+            Expr::Name(n) => {
+                let n = n.id.as_str();
+                if cx.bound.iter().any(|b| b.0 == n) {
+                    return Err(self.unsupported(cx, e, format!("{n} is not callable")));
+                }
+                self.builtin(cx, e, n, args)
+            }
+            Expr::Attribute(a) if self.is_state(cx, &a.value) => {
+                let spec = cx.spec.expect("a state has a specification");
+                let name = a.attr.id.as_str();
+                if let Some(op) = spec.operators.iter().find(|o| o.name == name && !o.property) {
+                    if op.params.len() != args.len() {
+                        return Err(crate::Error::User {
+                            code: "bad-arity",
+                            loc: self.program.locate(&cx.path, e.range().start().to_usize()),
+                            message: format!("{name} takes {} arguments", op.params.len()),
+                        });
+                    }
+                    let mut parts = vec![self.state_record(cx)];
+                    for x in args {
+                        parts.push(self.expr(cx, x)?.0);
+                    }
+                    return Ok((format!("P_{name}({})", parts.join(", ")), op.returns.clone()));
+                }
+                if spec.actions.iter().any(|x| x.name == name) {
+                    return Err(crate::Error::User {
+                        code: "misplaced-clause",
+                        loc: self.program.locate(&cx.path, e.range().start().to_usize()),
+                        message: format!("{name} is an action: call it inside enabled, weak_fairness or strong_fairness"),
+                    });
+                }
+                Err(self.unsupported(cx, e, format!("{name} is no operator of {}", spec.name)))
+            }
+            Expr::Attribute(a) => self.method(cx, e, a, args),
+            _ => Err(self.unsupported(cx, e, "this call is not supported")),
+        }
+    }
+
+    /// An action called inside `enabled` or a fairness: its operator applied.
+    fn action_call(&self, cx: &Cx, e: &Expr) -> Result<String> {
+        let Expr::Call(c) = e else { return Err(self.unsupported(cx, e, "an action call is expected here")) };
+        let Expr::Attribute(a) = &*c.func else { return Err(self.unsupported(cx, e, "an action call is expected here")) };
+        let spec = cx.spec.expect("a state has a specification");
+        let Some(action) = spec.actions.iter().find(|x| x.name == a.attr.id.as_str()) else {
+            return Err(self.unsupported(cx, e, format!("{} is no action of {}", a.attr.id, spec.name)));
+        };
+        if action.params.len() != c.arguments.args.len() {
+            return Err(crate::Error::User {
+                code: "bad-arity",
+                loc: self.program.locate(&cx.path, e.range().start().to_usize()),
+                message: format!("{} takes {} arguments", action.name, action.params.len()),
+            });
+        }
+        let args = c.arguments.args.iter().map(|x| self.expr(cx, x).map(|r| r.0)).collect::<Result<Vec<_>>>()?;
+        Ok(if args.is_empty() { format!("A_{}", action.name) } else { format!("A_{}({})", action.name, args.join(", ")) })
+    }
+
+    fn builtin(&self, cx: &Cx, e: &Expr, n: &str, args: &[Expr]) -> Result<(String, Type)> {
+        let arity = |k: usize| -> Result<()> {
+            if args.len() == k {
+                Ok(())
+            } else {
+                Err(crate::Error::User {
+                    code: "bad-arity",
+                    loc: self.program.locate(&cx.path, e.range().start().to_usize()),
+                    message: format!("{n} takes {k} argument{}", if k == 1 { "" } else { "s" }),
+                })
+            }
+        };
+        let temporal = |this: &Self| -> Result<String> {
+            if !cx.temporal {
+                return Err(crate::Error::User {
+                    code: "level-error",
+                    loc: this.program.locate(&cx.path, e.range().start().to_usize()),
+                    message: format!("{n} belongs in a Property or Fairness clause"),
+                });
+            }
+            Ok(String::new())
+        };
+        match n {
+            "prime" => {
+                arity(1)?;
+                if !matches!(cx.mode, Mode::Pred) {
+                    return Err(self.unsupported(cx, e, "prime belongs in a predicate"));
+                }
+                let mut p = cx.clone();
+                p.primed = true;
+                self.expr(&p, &args[0])
+            }
+            "unchanged" => {
+                let vs = args.iter().map(|a| self.expr(cx, a).map(|r| r.0)).collect::<Result<Vec<_>>>()?;
+                Ok((format!("UNCHANGED <<{}>>", vs.join(", ")), Type::Bool))
+            }
+            "enabled" => {
+                arity(1)?;
+                Ok((format!("(ENABLED {})", self.action_call(cx, &args[0])?), Type::Bool))
+            }
+            "implies" => {
+                arity(2)?;
+                let (a, b) = if cx.temporal {
+                    (self.expr(cx, &args[0])?.0, self.expr(cx, &args[1])?.0)
+                } else {
+                    (self.truth(cx, &args[0])?, self.truth(cx, &args[1])?)
+                };
+                Ok((format!("({a} => {b})"), Type::Bool))
+            }
+            "always" | "eventually" => {
+                arity(1)?;
+                temporal(self)?;
+                let op = if n == "always" { "[]" } else { "<>" };
+                Ok((format!("{op}({})", self.expr(cx, &args[0])?.0), Type::Bool))
+            }
+            "leads_to" => {
+                arity(2)?;
+                temporal(self)?;
+                Ok((format!("(({}) ~> ({}))", self.expr(cx, &args[0])?.0, self.expr(cx, &args[1])?.0), Type::Bool))
+            }
+            "weak_fairness" | "strong_fairness" => {
+                arity(1)?;
+                temporal(self)?;
+                let op = if n == "weak_fairness" { "WF" } else { "SF" };
+                Ok((format!("{op}_vars({})", self.action_call(cx, &args[0])?), Type::Bool))
+            }
+            "len" => {
+                arity(1)?;
+                let (t, ty) = self.expr(cx, &args[0])?;
+                Ok((
+                    match ty.bare() {
+                        Type::Set(_) => format!("Cardinality({t})"),
+                        Type::Dict(..) => format!("Cardinality(DOMAIN {t})"),
+                        _ => format!("Len({t})"),
+                    },
+                    Type::Int,
+                ))
+            }
+            "abs" => {
+                arity(1)?;
+                Ok((format!("PyAbs({})", self.int(cx, &args[0])?), Type::Int))
+            }
+            "min" | "max" => match args {
+                [x] => {
+                    let (t, ty) = self.expr(cx, x)?;
+                    let set = self.as_set(cx, x, &t, &ty)?;
+                    Ok((format!("Py{}Set({set})", if n == "min" { "Min" } else { "Max" }), elem(&ty).unwrap_or(Type::Int)))
+                }
+                [_, ..] => {
+                    let mut it = args.iter();
+                    let mut acc = self.int(cx, it.next().unwrap())?;
+                    for x in it {
+                        acc = format!("Py{}2({acc}, {})", if n == "min" { "Min" } else { "Max" }, self.int(cx, x)?);
+                    }
+                    Ok((acc, Type::Int))
+                }
+                [] => {
+                    arity(1)?;
+                    unreachable!()
+                }
+            },
+            "sum" => {
+                arity(1)?;
+                self.quantify(cx, e, &args[0], "sum")
+            }
+            "all" => {
+                arity(1)?;
+                self.quantify(cx, e, &args[0], "\\A")
+            }
+            "any" => {
+                arity(1)?;
+                self.quantify(cx, e, &args[0], "\\E")
+            }
+            "range" => {
+                let ints = args.iter().map(|a| self.int(cx, a)).collect::<Result<Vec<_>>>()?;
+                let seq = Type::Seq { elem: Box::new(Type::Int), list: false };
+                match ints.as_slice() {
+                    [b] => Ok((format!("PyRange(0, {b})"), seq)),
+                    [a, b] => Ok((format!("PyRange({a}, {b})"), seq)),
+                    [a, b, c] => Ok((format!("PyRange3({a}, {b}, {c})"), seq)),
+                    _ => Err(self.unsupported(cx, e, "range takes 1 to 3 arguments")),
+                }
+            }
+            "tuple" | "list" => match args {
+                [] => Ok(("<<>>".into(), Type::Seq { elem: Box::new(ANY), list: n == "list" })),
+                [Expr::Generator(g)] => self.comprehension(cx, e, &g.elt, &g.generators, n),
+                [x] => {
+                    let (t, ty) = self.expr(cx, x)?;
+                    if is_set(&ty) {
+                        return Err(self.unsupported(cx, e, format!("{n} of a set has no order: use sorted")));
+                    }
+                    Ok((self.as_seq(cx, x, &t, &ty)?, Type::Seq { elem: Box::new(elem(&ty).unwrap_or(ANY)), list: n == "list" }))
+                }
+                _ => {
+                    arity(1)?;
+                    unreachable!()
+                }
+            },
+            "set" | "frozenset" => match args {
+                [] => Ok(("{}".into(), Type::Set(Box::new(ANY)))),
+                [Expr::Generator(g)] => self.comprehension(cx, e, &g.elt, &g.generators, "set"),
+                [x] => {
+                    let (t, ty) = self.expr(cx, x)?;
+                    Ok((self.as_set(cx, x, &t, &ty)?, Type::Set(Box::new(elem(&ty).unwrap_or(ANY)))))
+                }
+                _ => {
+                    arity(1)?;
+                    unreachable!()
+                }
+            },
+            "dict" => match args {
+                [] => Ok(("PyEmpty".into(), Type::Dict(Box::new(ANY), Box::new(ANY)))),
+                [x] => {
+                    let (t, ty) = self.expr(cx, x)?;
+                    if !is_dict(&ty) {
+                        return Err(self.unsupported(cx, e, "dict of a dict only"));
+                    }
+                    Ok((t, ty))
+                }
+                _ => {
+                    arity(1)?;
+                    unreachable!()
+                }
+            },
+            "sorted" => {
+                arity(1)?;
+                let (t, ty) = self.expr(cx, &args[0])?;
+                let text = match ty.bare() {
+                    Type::Seq { .. } => format!("PySortSeq({t})"),
+                    _ => format!("PySorted({})", self.as_set(cx, &args[0], &t, &ty)?),
+                };
+                Ok((text, Type::Seq { elem: Box::new(elem(&ty).unwrap_or(ANY)), list: true }))
+            }
+            "reversed" => {
+                arity(1)?;
+                let (t, ty) = self.expr(cx, &args[0])?;
+                Ok((format!("PyReversed({})", self.as_seq(cx, &args[0], &t, &ty)?), ty))
+            }
+            "bool" => {
+                arity(1)?;
+                Ok((self.truth(cx, &args[0])?, Type::Bool))
+            }
+            _ => {
+                if let Some((text, ty)) = self.model_value_call(cx, n, args)? {
+                    return Ok((text, ty));
+                }
+                if let Some(f) = self.function_named(cx, n) {
+                    if f.params.len() != args.len() {
+                        return Err(crate::Error::User {
+                            code: "bad-arity",
+                            loc: self.program.locate(&cx.path, e.range().start().to_usize()),
+                            message: format!("{n} takes {} arguments", f.params.len()),
+                        });
+                    }
+                    let parts = args.iter().map(|a| self.expr(cx, a).map(|r| r.0)).collect::<Result<Vec<_>>>()?;
+                    self.need_function(f);
+                    return Ok((format!("{}({})", crate::fn_name(f), parts.join(", ")), f.returns.clone()));
+                }
+                Err(self.unsupported(cx, e, format!("a call to {n} is not supported")))
+            }
+        }
+    }
+
+    fn model_value_call(&self, _cx: &Cx, n: &str, args: &[Expr]) -> Result<Option<(String, Type)>> {
+        if let [Expr::StringLiteral(s)] = args
+            && self.program.sorts.iter().any(|s| s == n)
+        {
+            let v = tanny_frontend::Value::Model { sort: n.to_string(), name: s.value.to_str().to_string() };
+            self.model_values.borrow_mut().insert((n.to_string(), s.value.to_str().to_string()));
+            return Ok(Some((tla_value(&v), Type::Model(n.to_string()))));
+        }
+        Ok(None)
+    }
+
+    fn method(&self, cx: &Cx, e: &Expr, a: &ast::ExprAttribute, args: &[Expr]) -> Result<(String, Type)> {
+        let (v, vt) = self.expr(cx, &a.value)?;
+        let arg = |i: usize| -> Result<(String, Type)> {
+            match args.get(i) {
+                Some(x) => self.expr(cx, x),
+                None => Err(crate::Error::User {
+                    code: "bad-arity",
+                    loc: self.program.locate(&cx.path, e.range().start().to_usize()),
+                    message: format!("{} takes more arguments", a.attr.id),
+                }),
+            }
+        };
+        let set_of = |this: &Self, i: usize| -> Result<String> {
+            let (t, ty) = arg(i)?;
+            this.as_set(cx, &args[i], &t, &ty)
+        };
+        Ok(match (vt.bare(), a.attr.id.as_str()) {
+            (Type::Set(_), "union") => (format!("({v} \\cup {})", set_of(self, 0)?), vt),
+            (Type::Set(_), "intersection") => (format!("({v} \\cap {})", set_of(self, 0)?), vt),
+            (Type::Set(_), "difference") => (format!("({v} \\ {})", set_of(self, 0)?), vt),
+            (Type::Set(_), "symmetric_difference") => {
+                let o = set_of(self, 0)?;
+                (format!("(({v} \\ {o}) \\cup ({o} \\ {v}))"), vt)
+            }
+            (Type::Set(_), "issubset") => (format!("({v} \\subseteq {})", set_of(self, 0)?), Type::Bool),
+            (Type::Set(_), "issuperset") => (format!("({} \\subseteq {v})", set_of(self, 0)?), Type::Bool),
+            (Type::Set(_), "isdisjoint") => (format!("({v} \\cap {} = {{}})", set_of(self, 0)?), Type::Bool),
+            (Type::Set(_) | Type::Seq { .. } | Type::Dict(..), "copy") => (v, vt),
+            (Type::Dict(k, _), "keys") => (format!("DOMAIN {v}"), Type::Set(k.clone())),
+            (Type::Dict(_, val), "values") => (format!("PyValues({v})"), Type::Set(val.clone())),
+            (Type::Dict(k, val), "items") => (
+                format!("PyItems({v})"),
+                Type::Set(Box::new(Type::Seq { elem: Box::new(join((**k).clone(), (**val).clone())), list: false })),
+            ),
+            (Type::Dict(_, val), "get") => {
+                let k = arg(0)?.0;
+                let d = if args.len() > 1 { arg(1)?.0 } else { "None".into() };
+                (format!("PyGet({v}, {k}, {d})"), (**val).clone())
+            }
+            (Type::Seq { .. }, "index") => (format!("PyIndex({v}, {})", arg(0)?.0), Type::Int),
+            (Type::Seq { .. }, "count") => (format!("PyCount({v}, {})", arg(0)?.0), Type::Int),
+            (_, m) => return Err(self.unsupported(cx, e, format!("method {m} is not supported here"))),
+        })
+    }
+}
+
+/// Python's truth of a value of a type.
+pub(crate) fn truthy(t: &str, ty: &Type) -> String {
+    match ty.bare() {
+        Type::Bool => t.to_string(),
+        Type::Int => format!("({t} # 0)"),
+        Type::Seq { .. } => format!("({t} # <<>>)"),
+        Type::Set(_) => format!("({t} # {{}})"),
+        Type::Dict(..) => format!("(DOMAIN {t} # {{}})"),
+        Type::None => "FALSE".into(),
+        Type::Str => format!("({t} # \"\")"),
+        Type::Union(ps)
+            if ps.iter().any(|p| matches!(p.bare(), Type::None))
+                && ps.iter().all(|p| matches!(p.bare(), Type::None | Type::Model(_) | Type::Var(_))) =>
+        {
+            format!("({t} # None)")
+        }
+        _ => t.to_string(),
+    }
+}
+
+/// The type of a value either of two types gives.
+pub(crate) fn join(a: Type, b: Type) -> Type {
+    if any(&a) {
+        return b;
+    }
+    if any(&b) || a == b {
+        return a;
+    }
+    match (a.bare().clone(), b.bare().clone()) {
+        (Type::Seq { elem: x, list }, Type::Seq { elem: y, .. }) => Type::Seq { elem: Box::new(join(*x, *y)), list },
+        (Type::Set(x), Type::Set(y)) => Type::Set(Box::new(join(*x, *y))),
+        (Type::Dict(k1, v1), Type::Dict(k2, v2)) => Type::Dict(Box::new(join(*k1, *k2)), Box::new(join(*v1, *v2))),
+        (x, y) if x == y => x,
+        (x, y) => Type::Union(vec![x, y]).flatten(),
+    }
+}
+
+trait Flatten {
+    fn flatten(self) -> Self;
+}
+
+impl Flatten for Type {
+    fn flatten(self) -> Type {
+        match self {
+            Type::Union(ps) => {
+                let mut out: Vec<Type> = Vec::new();
+                for p in ps {
+                    match p.flatten() {
+                        Type::Union(qs) => {
+                            for q in qs {
+                                if !out.contains(&q) {
+                                    out.push(q)
+                                }
+                            }
+                        }
+                        q => {
+                            if !out.contains(&q) {
+                                out.push(q)
+                            }
+                        }
+                    }
+                }
+                Type::Union(out)
+            }
+            t => t,
+        }
+    }
+}
