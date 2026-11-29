@@ -267,12 +267,17 @@ impl<'p> T<'p> {
     /// A specification's operators, actions, Init, Next and clauses: the
     /// body of its module. `own` is whether the model's selections apply.
     fn spec_body(&self, spec: &'p Spec, own: bool, out: &mut Vec<String>) -> Result<()> {
-        let vars: Vec<String> = spec.variables.iter().map(|v| var(&v.name)).collect();
+        // TLA+ has no state without a variable, Python one: then `v_`, always 0
+        let none = spec.variables.is_empty();
+        let mut vars: Vec<String> = spec.variables.iter().map(|v| var(&v.name)).collect();
+        if none {
+            vars.push(var(""));
+        }
+        out.push(format!("VARIABLES {}", vars.join(", ")));
         out.push(format!("vars == <<{}>>", vars.join(", ")));
-        out.push(format!(
-            "Cur == [{}]",
-            spec.variables.iter().map(|v| format!("s_{} |-> {}", v.name, var(&v.name))).collect::<Vec<_>>().join(", ")
-        ));
+        // a record needs a field: with none, the empty function
+        let cur: Vec<String> = spec.variables.iter().map(|v| format!("s_{} |-> {}", v.name, var(&v.name))).collect();
+        out.push(if cur.is_empty() { "Cur == <<>>".into() } else { format!("Cur == [{}]", cur.join(", ")) });
         let mut defs = Vec::new();
         for op in &spec.operators {
             let mut cx = self.bind_params(self.cx(Some(spec), &op.loc.path, Mode::Body("st0".into())), &op.params);
@@ -298,11 +303,15 @@ impl<'p> T<'p> {
             };
             let quant: String = a.params.iter().map(|p| format!("\\E a_{} \\in D_{}_{} : ", p.name, a.name, p.name)).collect();
             // each action's steps, alone: what names the action a runtime failure is in
-            defs.push(format!("Step_{} == {quant}{call}", a.name));
+            let still = if none { " /\\ UNCHANGED v_" } else { "" };
+            defs.push(format!("Step_{} == {quant}{call}{still}", a.name));
             next.push(format!("Step_{}", a.name));
         }
         // Init: the Init clauses, and each default where none mentions the variable
         let mut init = Vec::new();
+        if none {
+            init.push("v_ = 0".to_string());
+        }
         for v in &spec.variables {
             let mentioned = spec
                 .clauses
@@ -310,7 +319,7 @@ impl<'p> T<'p> {
                 .any(|c| c.kind == ClauseKind::Init && mentions(&c.pred.body, c.pred.params.first().map_or("", |s| s), &v.name));
             if !mentioned && let Some(d) = &v.default {
                 let cx = self.cx(Some(spec), &v.loc.path, Mode::Pred);
-                init.push(format!("{} = {}", var(&v.name), self.expr(&cx, d)?.0));
+                init.push(format!("{} = {}", var(&v.name), self.default(&cx, d, &v.ty)?));
             }
         }
         for c in spec.clauses.iter().filter(|c| c.kind == ClauseKind::Init) {
@@ -468,9 +477,6 @@ impl<'p> T<'p> {
             if !abs.constants.is_empty() {
                 text.push(format!("CONSTANTS {}", abs.constants.iter().map(|c| var(&c.name)).collect::<Vec<_>>().join(", ")));
             }
-            if !abs.variables.is_empty() {
-                text.push(format!("VARIABLES {}", abs.variables.iter().map(|c| var(&c.name)).collect::<Vec<_>>().join(", ")));
-            }
             self.spec_body(abs, false, &mut text)?;
             text.push("====".into());
             // the mapping
@@ -492,6 +498,9 @@ impl<'p> T<'p> {
                         });
                     }
                 }
+            }
+            if abs.variables.is_empty() {
+                with.push(format!("{} <- 0", var("")));
             }
             let inst = format!("R{}", i + 1);
             refinement_defs.push(format!(
@@ -524,13 +533,10 @@ impl<'p> T<'p> {
                 Some((_, v)) => tla_value(v),
                 None => {
                     let cx = self.cx(Some(spec), &c.loc.path, Mode::Pred);
-                    self.expr(&cx, c.default.as_ref().expect("bound"))?.0
+                    self.default(&cx, c.default.as_ref().expect("bound"), &c.ty)?
                 }
             };
             text.push(format!("{} == {value}", var(&c.name)));
-        }
-        if !spec.variables.is_empty() {
-            text.push(format!("VARIABLES {}", spec.variables.iter().map(|c| var(&c.name)).collect::<Vec<_>>().join(", ")));
         }
         self.spec_body(spec, true, &mut text)?;
         text.extend(self.functions_text());

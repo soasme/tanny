@@ -178,8 +178,9 @@ fn run(t: &Translation, workers: u32) -> Result<manyan::Outcome, String> {
 /// was met in: Manyan stops at that state, the end of the step before.
 /// Each action is checked alone from `last`, with no invariant.
 fn failing_action(t: &Translation, last: &manyan::Value, kind: &str) -> Option<String> {
-    let state = t.variables.iter().map(|(_, n, _)| last.field(n).map(|v| format!("{n} = {v}"))).collect::<Option<Vec<_>>>()?;
-    let init = format!("Probe == TRUE /\\ {}\n====", state.join(" /\\ "));
+    let manyan::Value::Function(fields) = last else { return None };
+    let state: Vec<String> = fields.iter().map(|(n, v)| format!("{} = {v}", n.to_string().trim_matches('"'))).collect();
+    let init = format!("Probe == {}\n====", state.join(" /\\ "));
     let cfg: Vec<&str> = t.cfg.lines().filter(|l| !["SPECIFICATION", "INVARIANT", "PROPERTY"].iter().any(|k| l.starts_with(k))).collect();
     for (_, python) in &t.actions {
         let mut probe = t.clone();

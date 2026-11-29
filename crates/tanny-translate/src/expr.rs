@@ -117,6 +117,7 @@ fn never_equal(a: &Type, b: &Type) -> bool {
             Seq { list: true, .. } => Some(5),
             Set(_) => Some(3),
             Dict(..) => Some(4),
+            None => Some(6),
             Literal(vs) if vs.iter().all(|v| matches!(v, tanny_frontend::Value::Str(_))) => Some(1),
             _ => Option::None,
         }
@@ -158,6 +159,16 @@ impl<'p> T<'p> {
         let has_int = matches!(ty.bare(), Type::Union(ps) if ps.iter().any(is_int));
         if !(is_int(&ty) || any(&ty) || has_int) {
             return Err(self.unsupported(cx, e, "an integer is expected here"));
+        }
+        Ok(t)
+    }
+
+    /// A field's default, which must be of its declared type: Python fails
+    /// only where the value is used, Manyan wherever it is.
+    pub(crate) fn default(&self, cx: &Cx, e: &Expr, declared: &Type) -> Result<String> {
+        let (t, ty) = self.expr(cx, e)?;
+        if never_equal(declared, &ty) {
+            return Err(self.unsupported(cx, e, "a default not of the field's declared type"));
         }
         Ok(t)
     }
@@ -470,8 +481,10 @@ impl<'p> T<'p> {
                 }
             }
             CmpOp::Lt | CmpOp::LtE | CmpOp::Gt | CmpOp::GtE => {
-                if !(is_int(&at) || is_bool(&at) || any(&at)) {
-                    return Err(self.unsupported(cx, l, "only integers and sets are ordered here"));
+                for (e, t) in [(l, &at), (r, &bt)] {
+                    if !(is_int(t) || is_bool(t) || any(t)) {
+                        return Err(self.unsupported(cx, e, "only integers and sets are ordered here"));
+                    }
                 }
                 let o = match op {
                     CmpOp::Lt => "<",
