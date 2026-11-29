@@ -3,6 +3,7 @@
     python3 tests/fuzz.py diff TANNY [--runs N] [--seed S]
     python3 tests/fuzz.py frontend TANNY [--runs N] [--seed S]
     python3 tests/fuzz.py crash TANNY [--runs N] [--seed S]
+    python3 tests/fuzz.py replay TANNY FILE...
 
 `diff` checks random specifications (tests/generate.py) with tanny and with
 the reference checker (tests/reference.py), which runs the Python, and
@@ -21,7 +22,8 @@ fixtures, mutants of them, and random specifications.
 must exit 0, 1 or 2 within its time, never panic, and never give an
 internal error.
 
-Each case that fails is written to .obj/fuzz/, with what differed.
+Each case that fails is written to .obj/fuzz/, with what differed;
+`replay` judges such files again, as `diff` would.
 """
 
 from __future__ import annotations
@@ -80,11 +82,36 @@ def compare(ref: reference.Result, got: dict) -> str | None:
     length = len(got["trace"])
     name = got.get("name") or ""
     for k, n, depth in ref.first:
-        # a runtime error evaluating an initial state comes with no trace
-        lengths = (depth, 0) if k == "runtime" and depth == 1 else (depth,)
+        # a failure evaluating an initial state comes with no trace: a
+        # runtime error, or an assert in a function a contract calls
+        lengths = (depth, 0) if k in ("runtime", "assertion") and depth == 1 else (depth,)
         if k == kind and (n == name or k in ("runtime", "deadlock", "assumption")) and length in lengths:
             return None
     return f"reference FAIL {sorted(ref.first)}, tanny FAIL {kind} {name} at trace length {length}: {got.get('detail')}"
+
+
+def judge(exe: str, path: Path, tally: Counter[str], model: str = "model") -> str | None:
+    """What differs between tanny and the reference on ``path``, if anything."""
+    try:
+        ref = reference.check(path, model)
+    except reference.Skip as s:
+        tally[f"skipped: {s}"] += 1
+        return None
+    got = tanny(exe, path, model)
+    why = compare(ref, got)
+    if why is None:
+        if ref.verdict != "ERROR" and got["verdict"] == "ERROR":
+            tally[f"refused: {got['kind']}"] += 1
+        else:
+            tally[f"agree: {got['verdict']} {got.get('kind') or ''}".rstrip()] += 1
+    return why
+
+
+def report(tally: Counter[str], n: int, bad: int) -> int:
+    for k, c in sorted(tally.items(), key=lambda kv: -kv[1]):
+        print(f"{c:6d}  {k}")
+    print(f"{n} cases, {bad} differ")
+    return 1 if bad else 0
 
 
 def diff(args) -> int:
@@ -96,18 +123,8 @@ def diff(args) -> int:
             src = generate.spec(random.Random(rng.getrandbits(64)))
             path = Path(tmp) / f"case{i}.py"
             path.write_text(src)
-            try:
-                ref = reference.check(path, "model")
-            except reference.Skip as s:
-                tally[f"skipped: {s}"] += 1
-                continue
-            got = tanny(args.tanny, path)
-            why = compare(ref, got)
+            why = judge(args.tanny, path, tally)
             if why is None:
-                if ref.verdict != "ERROR" and got["verdict"] == "ERROR":
-                    tally[f"refused: {got['kind']}"] += 1
-                else:
-                    tally[f"agree: {got['verdict']} {got.get('kind') or ''}".rstrip()] += 1
                 continue
             bad += 1
             OUT.mkdir(parents=True, exist_ok=True)
@@ -115,10 +132,30 @@ def diff(args) -> int:
             saved.write_text(src + "\n# " + why.replace("\n", "\n# ") + "\n")
             if args.verbose:
                 print(f"DIFF {saved.relative_to(ROOT)}: {why[:300]}", flush=True)
-    for k, n in sorted(tally.items(), key=lambda kv: -kv[1]):
-        print(f"{n:6d}  {k}")
-    print(f"{args.runs} cases, {bad} differ")
-    return 1 if bad else 0
+    return report(tally, args.runs, bad)
+
+
+def models(path: Path) -> list[str]:
+    """The names a file binds to a ``Model(...)``."""
+    import ast
+
+    return [t.id for node in ast.parse(path.read_text()).body if isinstance(node, ast.Assign)
+            and isinstance(node.value, ast.Call) and getattr(node.value.func, "id", None) == "Model"
+            for t in node.targets if isinstance(t, ast.Name)]
+
+
+def replay(args) -> int:
+    tally: Counter[str] = Counter()
+    bad = n = 0
+    for f in args.files:
+        path = Path(f).resolve()
+        for m in models(path):
+            n += 1
+            why = judge(args.tanny, path, tally, m)
+            if why is not None:
+                bad += 1
+                print(f"DIFF {f}::{m}: {why[:300]}", flush=True)
+    return report(tally, n, bad)
 
 
 def corpus() -> list[Path]:
@@ -248,14 +285,15 @@ def crash(args) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=["diff", "frontend", "crash"])
+    parser.add_argument("mode", choices=["diff", "frontend", "crash", "replay"])
     parser.add_argument("tanny")
+    parser.add_argument("files", nargs="*")
     parser.add_argument("--runs", type=int, default=200)
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args()
     args.tanny = str(Path(args.tanny).resolve())
-    return {"diff": diff, "frontend": frontend, "crash": crash}[args.mode](args)
+    return {"diff": diff, "frontend": frontend, "crash": crash, "replay": replay}[args.mode](args)
 
 
 if __name__ == "__main__":

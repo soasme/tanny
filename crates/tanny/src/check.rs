@@ -138,7 +138,22 @@ fn verdict(program: &Program, model: &Model, workers: u32) -> Verdict {
         }
     };
     match run(&t, workers) {
-        Ok(outcome) => judge(&mut v, model, &t, &outcome),
+        Ok(outcome) => {
+            judge(&mut v, model, &t, &outcome);
+            // a failure in what is checked is named for it: the contract, or the
+            // action whose step fails, not an operator or function it calls
+            if let Some(kind @ ("runtime" | "assertion")) = v.kind.clone().as_deref() {
+                let contract =
+                    t.obligations.iter().find_map(|(_, o)| if let Obligation::Assertion(f) = o { Some(f.clone()) } else { None });
+                let owner = contract.or_else(|| outcome.states.last().and_then(|s| failing_action(&t, s, kind)));
+                if let Some(owner) = owner {
+                    if kind == "assertion" && v.name.as_deref() != Some(&owner) {
+                        v.detail = format!("{} in {}", v.detail, v.name.as_deref().unwrap_or(""));
+                    }
+                    v.name = Some(owner);
+                }
+            }
+        }
         Err(e) => {
             v.kind = Some("internal".into());
             v.detail = e;
@@ -157,6 +172,27 @@ fn run(t: &Translation, workers: u32) -> Result<manyan::Outcome, String> {
     write("Main.cfg", &t.cfg)?;
     let options = Options { check_deadlock: t.check_deadlock, workers, ..Options::default() };
     manyan::check(&dir.path().join("Main"), &options).map_err(|e| e.to_string())
+}
+
+/// The action whose step fails, as `kind`, at `last`, the state the failure
+/// was met in: Manyan stops at that state, the end of the step before.
+/// Each action is checked alone from `last`, with no invariant.
+fn failing_action(t: &Translation, last: &manyan::Value, kind: &str) -> Option<String> {
+    let state = t.variables.iter().map(|(_, n, _)| last.field(n).map(|v| format!("{n} = {v}"))).collect::<Option<Vec<_>>>()?;
+    let init = format!("Probe == TRUE /\\ {}\n====", state.join(" /\\ "));
+    let cfg: Vec<&str> = t.cfg.lines().filter(|l| !["SPECIFICATION", "INVARIANT", "PROPERTY"].iter().any(|k| l.starts_with(k))).collect();
+    for (_, python) in &t.actions {
+        let mut probe = t.clone();
+        let main = &mut probe.modules[0].1;
+        *main = format!("{}{init}", main.trim_end().strip_suffix("====")?);
+        probe.cfg = format!("INIT Probe\nNEXT Step_{python}\n{}\n", cfg.join("\n"));
+        probe.check_deadlock = false;
+        let o = run(&probe, 1).ok()?;
+        if o.status != Status::Ok && tanny_message(&o.output).is_some_and(|m| m[0] == kind) {
+            return Some(python.clone());
+        }
+    }
+    None
 }
 
 /// The message of the first `Assert` tanny's translation failed:
@@ -284,11 +320,8 @@ fn trace(t: &Translation, o: &manyan::Outcome) -> Vec<String> {
     for (i, state) in o.states.iter().enumerate() {
         let step = o.actions.get(i).map(|a| action(t, a)).unwrap_or_default();
         let step = if i == 0 { "init".to_string() } else { step };
-        let vars: Vec<String> = t
-            .variables
-            .iter()
-            .filter_map(|(n, ty)| state.field(n).map(|v| format!("{}={}", n.trim_start_matches("arg_"), python(t, v, ty))))
-            .collect();
+        let vars: Vec<String> =
+            t.variables.iter().filter_map(|(n, tla, ty)| state.field(tla).map(|v| format!("{n}={}", python(t, v, ty)))).collect();
         out.push(format!("{}. {step}: {}", i + 1, vars.join(", ")));
     }
     if let Some(l) = o.loop_to {

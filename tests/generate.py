@@ -20,6 +20,8 @@ INT, BOOL, TUPLE, LIST, FSET, SET, DICT = "int", "bool", "tuple[int, ...]", "lis
 SEQS = (TUPLE, LIST)
 SETS = (FSET, SET)
 TYPES = (INT, INT, BOOL, TUPLE, LIST, FSET, SET, DICT)
+# names Python allows and TLA⁺ or tanny's translation also use
+NAMES = ("Init", "Next", "vars", "Spec", "Cur", "TRUE", "IF", "LET", "Len", "None_", "q1", "k2", "x3", "w", "r", "st0", "o")
 BOUND = 3  # every int in a state lies in -BOUND..BOUND
 LENGTH = 2  # and every collection holds at most LENGTH items
 
@@ -114,6 +116,8 @@ class Gen:
             return f"{e(self.pick(*SEQS))}.count({e(INT)})"
         if k == 15:
             return f"{self.pick('min', 'max')}({e(self.pick(TUPLE, FSET))})"
+        if k == 16 and self.chance(0.5):
+            return self.pick(f"({e(INT)} ** {self.rng.randint(-1, 2)})", f"({e(BOOL)} + {e(INT)})", f"sum([{e(BOOL)}, {e(BOOL)}])")
         return f"{e(TUPLE)}.index({e(INT)})"
 
     def e_bool(self, _ty: str) -> str:
@@ -124,7 +128,8 @@ class Gen:
             return f"({e(INT)} {op} {e(INT)})"
         if k == 2:
             ty = self.pick(*TYPES)
-            return f"({e(ty)} {self.pick('==', '!=')} {e(ty)})"
+            other = ty if self.chance(0.8) else self.pick(*TYPES)  # Python: values of two types are unequal
+            return f"({e(ty)} {self.pick('==', '!=')} {e(other)})"
         if k == 3:
             return f"({e(INT)} < {e(INT)} <= {e(INT)})"
         if k == 4:
@@ -200,7 +205,7 @@ class Gen:
         return out or [indent + "pass"]
 
     def stmt(self, ind: str, loop: bool) -> list[str]:
-        k = self.rng.randint(0, 13)
+        k = self.rng.randint(0, 16)
         vars_ = list(self.vars)
         if k <= 2 and vars_:
             v = self.pick(*vars_)
@@ -266,6 +271,23 @@ class Gen:
             return [f"{ind}if {self.expr(BOOL)}:", f"{ind}    raise ValueError('no')"]
         if k == 12 and loop:
             return [f"{ind}if {self.expr(BOOL)}:", f"{ind}    {self.pick('break', 'continue')}"]
+        if k == 14:
+            colls = [v for v, t in self.vars.items() if t in (LIST, SET, DICT)]
+            if colls:
+                v = self.pick(*colls)
+                name = f"al{len(self.locals)}"
+                mutate = {LIST: f"{name}.append({self.expr(INT)})", SET: f"{name}.add({self.expr(INT)})",
+                          DICT: f"{name}[{self.expr(INT)}] = {self.expr(INT)}"}[self.vars[v]]
+                self.locals[name] = self.vars[v]
+                copy = self.pick(f"self.{v}", f"{ {LIST: 'list', SET: 'set', DICT: 'dict'}[self.vars[v]] }(self.{v})".replace(" ", ""))
+                return [f"{ind}{name} = {copy}", f"{ind}{mutate}"]
+        if k == 15:
+            a, b = f"u{len(self.locals)}", f"u{len(self.locals) + 1}"
+            value = self.expr(TUPLE)
+            self.locals[a] = self.locals[b] = INT
+            return [f"{ind}{a}, {b} = {value}"]
+        if k == 16 and self.chance(0.05) and self.depth == 0:
+            return [f"{ind}while True:", f"{ind}    pass"]
         if k == 13 and self.chance(0.3):
             # well typed: an action returns None, a contract its int
             value = f" {self.expr(INT)}" if self.returns == INT else ""
@@ -289,7 +311,10 @@ def spec(rng: random.Random) -> str:
     if rng.random() < 0.15:
         return contract(g)
     for i in range(rng.randint(1, 3)):
-        g.vars[f"v{i}"] = rng.choice(TYPES)
+        name = rng.choice(NAMES) if rng.random() < 0.1 else f"v{i}"
+        if name in g.vars:
+            name = f"v{i}"
+        g.vars[name] = rng.choice(TYPES)
     # a dataclass takes no mutable default, and no default before one without:
     # mutable variables come first, and take their value from Init
     g.vars = dict(sorted(g.vars.items(), key=lambda kv: kv[1] not in (LIST, SET, DICT)))

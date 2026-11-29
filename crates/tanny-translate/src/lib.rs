@@ -42,7 +42,7 @@ pub enum Obligation {
     Assertion(String),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Translation {
     /// Each module: its name and text. The first is the root.
     pub modules: Vec<(String, String)>,
@@ -50,11 +50,12 @@ pub struct Translation {
     pub check_deadlock: bool,
     /// The invariants and properties checked, by TLA⁺ name.
     pub obligations: Vec<(String, Obligation)>,
-    /// The variables, by name, as the trace shows them.
-    pub variables: Vec<(String, Type)>,
+    /// The variables, as the trace shows them: Python name, TLA⁺ name, type.
+    pub variables: Vec<(String, String, Type)>,
     /// Each model value's TLA⁺ name and Python value.
     pub model_values: Vec<(String, Value)>,
-    /// Each action's operator name and Python name.
+    /// Each action's operator name and Python name. `Step_name` is its
+    /// steps, quantified over its parameters' domains.
     pub actions: Vec<(String, String)>,
     /// The action parameters' domains, as the verdict shows them.
     pub domains: Vec<(String, Vec<Value>)>,
@@ -91,6 +92,13 @@ pub(crate) fn tla_value(v: &Value) -> String {
 pub(crate) fn model_value_name(sort: &str, name: &str) -> String {
     let clean: String = name.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
     format!("{sort}_{clean}")
+}
+
+/// A specification's variable or constant in TLA⁺. Prefixed, as a
+/// parameter (`a_`) and a local (`l_`) are, so that no Python name is a
+/// TLA⁺ word (`IF`), a standard operator (`Len`) or one of tanny's (`Init`).
+pub(crate) fn var(name: &str) -> String {
+    format!("v_{name}")
 }
 
 /// A TLA⁺ identifier for a function, from its qualified name: a module's
@@ -166,7 +174,6 @@ impl<'p> T<'p> {
         let cx = self.cx(None, &f.loc.path, Mode::Body("st0".into()));
         let mut cx = self.bind_params(cx, &f.params);
         let locals = body::locals(&f.body);
-        cx.locals = locals.iter().map(|l| (l.clone(), expr::ANY)).collect();
         let start = self.start(&cx, |_| String::new(), &locals);
         match self.block(&mut cx, &f.body, "st0") {
             Ok(b) => {
@@ -191,7 +198,17 @@ impl<'p> T<'p> {
     }
 
     fn cx(&self, spec: Option<&'p Spec>, path: &std::path::Path, mode: Mode) -> Cx<'p> {
-        Cx { spec, state: None, mode, bound: Vec::new(), locals: Vec::new(), primed: false, temporal: false, path: path.to_path_buf() }
+        Cx {
+            spec,
+            state: None,
+            mode,
+            bound: Vec::new(),
+            locals: Vec::new(),
+            fresh: Vec::new(),
+            primed: false,
+            temporal: false,
+            path: path.to_path_buf(),
+        }
     }
 
     fn bind_params(&self, mut cx: Cx<'p>, params: &[tanny_frontend::Param]) -> Cx<'p> {
@@ -245,14 +262,16 @@ impl<'p> T<'p> {
     /// A specification's operators, actions, Init, Next and clauses: the
     /// body of its module. `own` is whether the model's selections apply.
     fn spec_body(&self, spec: &'p Spec, own: bool, out: &mut Vec<String>) -> Result<()> {
-        let vars: Vec<&str> = spec.variables.iter().map(|v| v.name.as_str()).collect();
+        let vars: Vec<String> = spec.variables.iter().map(|v| var(&v.name)).collect();
         out.push(format!("vars == <<{}>>", vars.join(", ")));
-        out.push(format!("Cur == [{}]", spec.variables.iter().map(|v| format!("s_{0} |-> {0}", v.name)).collect::<Vec<_>>().join(", ")));
+        out.push(format!(
+            "Cur == [{}]",
+            spec.variables.iter().map(|v| format!("s_{} |-> {}", v.name, var(&v.name))).collect::<Vec<_>>().join(", ")
+        ));
         let mut defs = Vec::new();
         for op in &spec.operators {
             let mut cx = self.bind_params(self.cx(Some(spec), &op.loc.path, Mode::Body("st0".into())), &op.params);
             let locals = body::locals(&op.body);
-            cx.locals = locals.iter().map(|l| (l.clone(), expr::ANY)).collect();
             let start = self.start(&cx, |v| format!("S.s_{v}"), &locals);
             let b = self.block(&mut cx, &op.body, "st0")?;
             let params: Vec<String> = std::iter::once("S".to_string()).chain(op.params.iter().map(|p| format!("a_{}", p.name))).collect();
@@ -272,7 +291,9 @@ impl<'p> T<'p> {
                 format!("A_{}({})", a.name, a.params.iter().map(|p| format!("a_{}", p.name)).collect::<Vec<_>>().join(", "))
             };
             let quant: String = a.params.iter().map(|p| format!("\\E a_{} \\in D_{}_{} : ", p.name, a.name, p.name)).collect();
-            next.push(format!("{quant}{call}"));
+            // each action's steps, alone: what names the action a runtime failure is in
+            defs.push(format!("Step_{} == {quant}{call}", a.name));
+            next.push(format!("Step_{}", a.name));
         }
         // Init: the Init clauses, and each default where none mentions the variable
         let mut init = Vec::new();
@@ -283,7 +304,7 @@ impl<'p> T<'p> {
                 .any(|c| c.kind == ClauseKind::Init && mentions(&c.pred.body, c.pred.params.first().map_or("", |s| s), &v.name));
             if !mentioned && let Some(d) = &v.default {
                 let cx = self.cx(Some(spec), &v.loc.path, Mode::Pred);
-                init.push(format!("{} = {}", v.name, self.expr(&cx, d)?.0));
+                init.push(format!("{} = {}", var(&v.name), self.expr(&cx, d)?.0));
             }
         }
         for c in spec.clauses.iter().filter(|c| c.kind == ClauseKind::Init) {
@@ -322,13 +343,13 @@ impl<'p> T<'p> {
         }
         for c in &spec.constants {
             for (i, w) in c.ty.wheres().iter().enumerate() {
-                defs.push(format!("ASSUME AsmWhere_{}_{i} == {}", c.name, self.where_on(w, &c.name, &c.ty)?));
+                defs.push(format!("ASSUME AsmWhere_{}_{i} == {}", c.name, self.where_on(w, &var(&c.name), &c.ty)?));
             }
         }
         for v in &spec.variables {
             let ws = v.ty.wheres();
             if !ws.is_empty() {
-                let parts = ws.iter().map(|w| self.where_on(w, &v.name, &v.ty)).collect::<Result<Vec<_>>>()?;
+                let parts = ws.iter().map(|w| self.where_on(w, &var(&v.name), &v.ty)).collect::<Result<Vec<_>>>()?;
                 defs.push(format!("Where_{} == {}", v.name, conj(&parts)));
             }
         }
@@ -355,7 +376,7 @@ impl<'p> T<'p> {
             parts.push(self.pred(Some(spec), r, &names, false, true)?);
         }
         let unchanged = |frame: &[String]| -> Vec<String> {
-            spec.variables.iter().filter(|v| !frame.contains(&v.name)).map(|v| v.name.clone()).collect()
+            spec.variables.iter().filter(|v| !frame.contains(&v.name)).map(|v| var(&v.name)).collect()
         };
         let Some(body) = &a.body else {
             parts.push(self.pred(Some(spec), a.pred.as_ref().expect("a transition"), &names, false, true)?);
@@ -368,8 +389,7 @@ impl<'p> T<'p> {
         // the body, run
         let mut cx = self.bind_params(self.cx(Some(spec), &a.loc.path, Mode::Body("st0".into())), &a.params);
         let locals = body::locals(body);
-        cx.locals = locals.iter().map(|l| (l.clone(), expr::ANY)).collect();
-        let start = self.start(&cx, |v| v.to_string(), &locals);
+        let start = self.start(&cx, var, &locals);
         let b = self.block(&mut cx, body, "st0")?;
         let run = format!("Run_{}", a.name);
         let params: Vec<String> = a.params.iter().map(|p| format!("a_{}", p.name)).collect();
@@ -383,7 +403,7 @@ impl<'p> T<'p> {
             let in_frame = a.frame.contains(&v.name);
             let written = a.writes.contains(&v.name);
             if in_frame && written {
-                step.push(format!("{0}' = r.s_{0}", v.name));
+                step.push(format!("{}' = r.s_{}", var(&v.name), v.name));
             } else if in_frame {
                 match ghosts.iter().find(|(g, _)| g == &v.name) {
                     Some((_, e)) => {
@@ -393,14 +413,14 @@ impl<'p> T<'p> {
                         for (n, t, ty) in &names {
                             pcx = pcx.bind(n, t.clone(), ty.clone());
                         }
-                        step.push(format!("{}' = {}", v.name, self.expr(&pcx, e)?.0));
+                        step.push(format!("{}' = {}", var(&v.name), self.expr(&pcx, e)?.0));
                     }
-                    None => step.push(format!("{0}' = {0}", v.name)),
+                    None => step.push(format!("{0}' = {0}", var(&v.name))),
                 }
             } else {
-                step.push(format!("{0}' = {0}", v.name));
+                step.push(format!("{0}' = {0}", var(&v.name)));
                 if written {
-                    step.push(format!("Assert(r.s_{0} = {0}, {1})", v.name, tag("conformance", &format!("frame {}", v.name))));
+                    step.push(format!("Assert(r.s_{} = {}, {})", v.name, var(&v.name), tag("conformance", &format!("frame {}", v.name))));
                 }
             }
         }
@@ -439,10 +459,10 @@ impl<'p> T<'p> {
             let mname = format!("Abs{}_{}", i + 1, abs.name);
             let mut text = self.header(&mname);
             if !abs.constants.is_empty() {
-                text.push(format!("CONSTANTS {}", abs.constants.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ")));
+                text.push(format!("CONSTANTS {}", abs.constants.iter().map(|c| var(&c.name)).collect::<Vec<_>>().join(", ")));
             }
             if !abs.variables.is_empty() {
-                text.push(format!("VARIABLES {}", abs.variables.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ")));
+                text.push(format!("VARIABLES {}", abs.variables.iter().map(|c| var(&c.name)).collect::<Vec<_>>().join(", ")));
             }
             self.spec_body(abs, false, &mut text)?;
             text.push("====".into());
@@ -455,7 +475,7 @@ impl<'p> T<'p> {
             };
             for f in abs.constants.iter().chain(&abs.variables) {
                 match r.mapping.iter().find(|(k, _)| k == &f.name) {
-                    Some((_, e)) => with.push(format!("{} <- {}", f.name, self.expr(&cx, e)?.0)),
+                    Some((_, e)) => with.push(format!("{} <- {}", var(&f.name), self.expr(&cx, e)?.0)),
                     None if f.role == Role::Constant && spec.constants.iter().any(|c| c.name == f.name) => {}
                     None => {
                         return Err(Error::User {
@@ -500,10 +520,10 @@ impl<'p> T<'p> {
                     self.expr(&cx, c.default.as_ref().expect("bound"))?.0
                 }
             };
-            text.push(format!("{} == {value}", c.name));
+            text.push(format!("{} == {value}", var(&c.name)));
         }
         if !spec.variables.is_empty() {
-            text.push(format!("VARIABLES {}", spec.variables.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ")));
+            text.push(format!("VARIABLES {}", spec.variables.iter().map(|c| var(&c.name)).collect::<Vec<_>>().join(", ")));
         }
         self.spec_body(spec, true, &mut text)?;
         text.extend(self.functions_text());
@@ -576,7 +596,7 @@ impl<'p> T<'p> {
             cfg: cfg.join("\n") + "\n",
             check_deadlock: model.check_deadlock,
             obligations,
-            variables: spec.variables.iter().map(|v| (v.name.clone(), v.ty.clone())).collect(),
+            variables: spec.variables.iter().map(|v| (v.name.clone(), var(&v.name), v.ty.clone())).collect(),
             model_values: self.model_values_list(),
             actions: spec.actions.iter().map(|a| (format!("A_{}", a.name), a.name.clone())).collect(),
             domains,
@@ -674,8 +694,8 @@ impl<'p> T<'p> {
             variables: f
                 .params
                 .iter()
-                .map(|p| (format!("arg_{}", p.name), p.ty.clone()))
-                .chain([("result".to_string(), f.returns.clone())])
+                .map(|p| (p.name.clone(), format!("arg_{}", p.name), p.ty.clone()))
+                .chain([("result".to_string(), "result".to_string(), f.returns.clone())])
                 .collect(),
             model_values: self.model_values_list(),
             actions: Vec::new(),

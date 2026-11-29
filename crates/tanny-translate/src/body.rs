@@ -46,6 +46,84 @@ pub(crate) fn locals(body: &[Stmt]) -> Vec<String> {
     out
 }
 
+/// Whether `x = value` gives `x` a value nothing else holds, as
+/// temporal-typing's front-end decides it.
+fn is_fresh(value: &Expr) -> bool {
+    match value {
+        Expr::List(_)
+        | Expr::Set(_)
+        | Expr::Dict(_)
+        | Expr::Tuple(_)
+        | Expr::ListComp(_)
+        | Expr::SetComp(_)
+        | Expr::DictComp(_)
+        | Expr::NumberLiteral(_)
+        | Expr::StringLiteral(_)
+        | Expr::BooleanLiteral(_)
+        | Expr::NoneLiteral(_)
+        | Expr::BinOp(_)
+        | Expr::UnaryOp(_)
+        | Expr::Compare(_)
+        | Expr::BoolOp(_) => true,
+        Expr::Subscript(s) => matches!(&*s.slice, Expr::Slice(_)),
+        Expr::Call(c) => match &*c.func {
+            Expr::Name(n) => ["list", "tuple", "set", "frozenset", "dict", "sorted"].contains(&n.id.as_str()),
+            Expr::Attribute(a) => a.attr.id.as_str() == "copy",
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// The locals a body may leave holding a value that is shared: assigned one
+/// that is not fresh, unpacked, or a loop's target.
+fn made_shared(body: &[Stmt], out: &mut Vec<String>) {
+    fn names(e: &Expr, out: &mut Vec<String>) {
+        match e {
+            Expr::Name(n) => out.push(n.id.to_string()),
+            Expr::Tuple(t) => t.elts.iter().for_each(|x| names(x, out)),
+            _ => {}
+        }
+    }
+    for s in body {
+        match s {
+            Stmt::Assign(a) => match a.targets.as_slice() {
+                [Expr::Name(_)] if is_fresh(&a.value) => {}
+                ts => ts.iter().for_each(|t| names(t, out)),
+            },
+            Stmt::AnnAssign(a) if !a.value.as_deref().is_some_and(is_fresh) => names(&a.target, out),
+            Stmt::For(f) => {
+                names(&f.target, out);
+                made_shared(&f.body, out);
+            }
+            Stmt::While(w) => made_shared(&w.body, out),
+            Stmt::If(i) => {
+                made_shared(&i.body, out);
+                i.elif_else_clauses.iter().for_each(|c| made_shared(&c.body, out));
+            }
+            _ => {}
+        }
+    }
+}
+
+fn set_fresh(cx: &mut Cx, target: &Expr, fresh: bool) {
+    match target {
+        Expr::Name(n) => {
+            cx.fresh.retain(|f| f != n.id.as_str());
+            if fresh {
+                cx.fresh.push(n.id.to_string());
+            }
+        }
+        Expr::Tuple(t) => t.elts.iter().for_each(|x| set_fresh(cx, x, false)),
+        _ => {}
+    }
+}
+
+/// The locals fresh on both paths.
+fn meet(a: &[String], b: &[String]) -> Vec<String> {
+    a.iter().filter(|x| b.contains(x)).cloned().collect()
+}
+
 /// Whether a body may raise.
 pub(crate) fn raises(body: &[Stmt]) -> bool {
     body.iter().any(|s| match s {
@@ -73,6 +151,17 @@ impl Place {
 }
 
 impl<'p> T<'p> {
+    /// A change in place of `place`: refused when it is a local that may
+    /// share its value with the state or a caller.
+    fn changes(&self, cx: &Cx, place: &Place, at: &impl Ranged) -> Result<()> {
+        match place {
+            Place::Local(n) if !cx.fresh.contains(n) => {
+                Err(self.unsupported(cx, at, format!("{n} may be shared with the state or a caller; change a copy, as in {n} = list({n})")))
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// The record a body starts from: `state` gives each variable's value.
     pub(crate) fn start(&self, cx: &Cx, state: impl Fn(&str) -> String, locals: &[String]) -> String {
         let mut fields: Vec<String> = Vec::new();
@@ -98,6 +187,7 @@ impl<'p> T<'p> {
             here.mode = Mode::Body(cur.clone());
             let (e, stops) = self.stmt(&mut here, s, &cur)?;
             cx.locals = here.locals;
+            cx.fresh = here.fresh;
             if e == cur {
                 continue;
             }
@@ -110,9 +200,19 @@ impl<'p> T<'p> {
         Ok(if lets.is_empty() { cur } else { format!("LET {} IN {cur}", lets.join("\n      ")) })
     }
 
+    /// `n` is assigned a value of type `ty`: from here on it is a known name,
+    /// as temporal-typing reads a body, in order.
     fn set_local_type(cx: &mut Cx, n: &str, ty: Type) {
-        if let Some(l) = cx.locals.iter_mut().find(|l| l.0 == n) {
-            l.1 = join(std::mem::replace(&mut l.1, ANY), ty);
+        match cx.locals.iter_mut().find(|l| l.0 == n) {
+            Some(l) => l.1 = join(std::mem::replace(&mut l.1, ANY), ty),
+            None => cx.locals.push((n.to_string(), ty)),
+        }
+    }
+
+    /// After a branch: what either path assigned is known, of either type.
+    fn merge(cx: &mut Cx, path: &Cx) {
+        for (n, ty) in &path.locals {
+            Self::set_local_type(cx, n, ty.clone());
         }
     }
 
@@ -147,6 +247,7 @@ impl<'p> T<'p> {
         match target {
             Expr::Subscript(s) => {
                 let place = self.place(cx, &s.value)?;
+                self.changes(cx, &place, target)?;
                 let (base, bt) = self.expr(cx, &s.value)?;
                 let new = match bt.bare() {
                     Type::Dict(..) => format!("PyPut({base}, {}, {value})", self.expr(cx, &s.slice)?.0),
@@ -163,6 +264,7 @@ impl<'p> T<'p> {
                 Ok(format!("[{cur} EXCEPT !.{} = {new}]", place.field()))
             }
             Expr::Tuple(t) => {
+                let value = format!("PyUnpack({}, {})", self.as_seq(cx, target, &value, &ty)?, t.elts.len());
                 let tmp = self.fresh("t");
                 let mut fields = Vec::new();
                 for (i, x) in t.elts.iter().enumerate() {
@@ -210,15 +312,20 @@ impl<'p> T<'p> {
                         }
                     }
                     let ex: Vec<String> = fields.iter().map(|(p, v)| format!("!.{} = {v}", p.field())).collect();
+                    set_fresh(cx, target, false);
                     return Ok((format!("[{cur} EXCEPT {}]", ex.join(", ")), false));
                 }
                 let (value, ty) = self.expr(cx, &a.value)?;
-                Ok((self.assign(cx, target, value, ty, cur)?, false))
+                let out = self.assign(cx, target, value, ty, cur)?;
+                set_fresh(cx, target, is_fresh(&a.value));
+                Ok((out, false))
             }
             Stmt::AnnAssign(a) => match &a.value {
                 Some(v) => {
                     let (value, ty) = self.expr(cx, v)?;
-                    Ok((self.assign(cx, &a.target, value, ty, cur)?, false))
+                    let out = self.assign(cx, &a.target, value, ty, cur)?;
+                    set_fresh(cx, &a.target, is_fresh(v));
+                    Ok((out, false))
                 }
                 None => Ok((cur.to_string(), false)),
             },
@@ -231,13 +338,16 @@ impl<'p> T<'p> {
                     right: a.value.clone(),
                 });
                 let (value, ty) = self.expr(cx, &op)?;
-                Ok((self.assign(cx, &a.target, value, ty, cur)?, false))
+                let out = self.assign(cx, &a.target, value, ty, cur)?;
+                set_fresh(cx, &a.target, true);
+                Ok((out, false))
             }
             Stmt::Delete(d) => {
                 let mut out = cur.to_string();
                 for t in &d.targets {
                     let Expr::Subscript(sub) = t else { return Err(self.unsupported(cx, s, "del of a dict's key only")) };
                     let place = self.place(cx, &sub.value)?;
+                    self.changes(cx, &place, t)?;
                     let (base, _) = self.expr(cx, &sub.value)?;
                     let key = self.expr(cx, &sub.slice)?.0;
                     out = format!("[{out} EXCEPT !.{} = PyDel({base}, {key})]", place.field());
@@ -255,11 +365,7 @@ impl<'p> T<'p> {
                     return Err(self.unsupported(cx, s, format!("calling {} from a body is not supported yet", a.attr.id)));
                 }
                 let place = self.place(cx, &a.value)?;
-                if let Place::Local(n) = &place
-                    && !cx.locals.iter().any(|l| &l.0 == n)
-                {
-                    return Err(self.unsupported(cx, s, format!("{n} may share its value: change a copy")));
-                }
+                self.changes(cx, &place, s)?;
                 let (base, bt) = self.expr(cx, &a.value)?;
                 let takes = match a.attr.id.as_str() {
                     "clear" => 0,
@@ -281,7 +387,10 @@ impl<'p> T<'p> {
                 };
                 let new = match (bt.bare(), a.attr.id.as_str()) {
                     (Type::Seq { .. }, "append") => format!("Append({base}, {})", arg(0)?.0),
-                    (Type::Seq { .. }, "extend") => format!("({base} \\o {})", arg(0)?.0),
+                    (Type::Seq { .. }, "extend") => {
+                        let (t, ty) = arg(0)?;
+                        format!("({base} \\o {})", self.as_seq(cx, &c.arguments.args[0], &t, &ty)?)
+                    }
                     (Type::Seq { .. }, "pop") => format!("PyPop({base})"),
                     (Type::Seq { .. }, "clear") => "<<>>".into(),
                     (Type::Set(_), "add") => format!("({base} \\cup {{{}}})", arg(0)?.0),
@@ -316,11 +425,9 @@ impl<'p> T<'p> {
                 let a = self.block(&mut then, &i.body, cur)?;
                 let mut other = cx.clone();
                 let b = self.elif(&mut other, &i.elif_else_clauses, cur)?;
-                for l in cx.locals.iter_mut() {
-                    let t1 = then.locals.iter().find(|x| x.0 == l.0).map(|x| x.1.clone()).unwrap_or(ANY);
-                    let t2 = other.locals.iter().find(|x| x.0 == l.0).map(|x| x.1.clone()).unwrap_or(ANY);
-                    l.1 = join(join(std::mem::replace(&mut l.1, ANY), t1), t2);
-                }
+                Self::merge(cx, &then);
+                Self::merge(cx, &other);
+                cx.fresh = meet(&then.fresh, &other.fresh);
                 Ok((format!("(IF {c} THEN {a} ELSE {b})"), true))
             }
             Stmt::While(w) => {
@@ -329,24 +436,33 @@ impl<'p> T<'p> {
                 }
                 let name = self.fresh("While");
                 let params: Vec<String> = cx.bound.iter().map(|b| b.1.clone()).collect();
+                // fresh in the loop: what no turn of it can make shared
+                let mut shared = Vec::new();
+                made_shared(&w.body, &mut shared);
+                cx.fresh.retain(|f| !shared.contains(f));
                 let mut inner = cx.clone();
                 inner.mode = Mode::Body("w".into());
                 let c = self.truth(&inner, &w.test)?;
                 let body = self.block(&mut inner, &w.body, "w")?;
                 // the types the loop gives its locals hold on its first test too
                 cx.locals = inner.locals.clone();
+                cx.fresh = meet(&cx.fresh, &inner.fresh);
                 let mut again = cx.clone();
                 again.mode = Mode::Body("w".into());
                 let c = if c.is_empty() { self.truth(&again, &w.test)? } else { c };
                 // the record is passed by name: bound once, it is evaluated once
-                let args = std::iter::once("w_".to_string()).chain(params.iter().cloned()).collect::<Vec<_>>().join(", ");
-                let call = |r: &str| std::iter::once(r.to_string()).chain(params.iter().cloned()).collect::<Vec<_>>().join(", ");
+                // n: the turns taken, which Turns bounds
+                let call = |r: &str, n: &str| {
+                    [r.to_string(), n.to_string()].into_iter().chain(params.iter().cloned()).collect::<Vec<_>>().join(", ")
+                };
                 self.helper(format!(
-                    "RECURSIVE {name}({})\n{name}({args}) == LET w == w_ IN\n  IF w.o # \"go\" \\/ ~{c} THEN w ELSE\n  LET r == {body} IN\n  IF r.o = \"brk\" THEN [r EXCEPT !.o = \"go\"]\n  ELSE IF r.o \\in {{\"go\", \"cnt\"}} THEN {name}({})\n  ELSE r",
-                    vec!["_"; params.len() + 1].join(", "),
-                    call("[r EXCEPT !.o = \"go\"]"),
+                    "RECURSIVE {name}({})\n{name}({}) == LET w == w_ IN\n  IF w.o # \"go\" \\/ ~{c} THEN w ELSE\n  IF n = Turns THEN PyLoop({}) ELSE\n  LET r == {body} IN\n  IF r.o = \"brk\" THEN [r EXCEPT !.o = \"go\"]\n  ELSE IF r.o \\in {{\"go\", \"cnt\"}} THEN {name}({})\n  ELSE r",
+                    vec!["_"; params.len() + 2].join(", "),
+                    call("w_", "n"),
+                    line(),
+                    call("[r EXCEPT !.o = \"go\"]", "n + 1"),
                 ));
-                Ok((format!("{name}({})", call(cur)), true))
+                Ok((format!("{name}({})", call(cur, "0")), true))
             }
             Stmt::For(f) => {
                 if !f.orelse.is_empty() || f.is_async {
@@ -356,11 +472,15 @@ impl<'p> T<'p> {
                 let seq = self.as_seq(cx, &f.iter, &src, &st)?;
                 let name = self.fresh("For");
                 let params: Vec<String> = cx.bound.iter().map(|b| b.1.clone()).collect();
+                let mut shared = Vec::new();
+                made_shared(std::slice::from_ref(s), &mut shared);
+                cx.fresh.retain(|f| !shared.contains(f));
                 let mut inner = cx.clone();
                 let start = self.assign(&mut inner, &f.target, "q[i]".into(), elem(&st).unwrap_or(ANY), "w")?;
                 inner.mode = Mode::Body("w0".into());
                 let body = self.block(&mut inner, &f.body, "w0")?;
                 cx.locals = inner.locals.clone();
+                cx.fresh = meet(&cx.fresh, &inner.fresh);
                 let call = |r: &str, i: &str| {
                     [r.to_string(), "q".into(), i.to_string()].into_iter().chain(params.iter().cloned()).collect::<Vec<_>>().join(", ")
                 };
@@ -392,11 +512,8 @@ impl<'p> T<'p> {
                     let mut then = cx.clone();
                     let a = self.block(&mut then, &c.body, cur)?;
                     let b = self.elif(cx, rest, cur)?;
-                    for l in cx.locals.iter_mut() {
-                        if let Some(x) = then.locals.iter().find(|x| x.0 == l.0) {
-                            l.1 = join(std::mem::replace(&mut l.1, ANY), x.1.clone());
-                        }
-                    }
+                    cx.fresh = meet(&cx.fresh, &then.fresh);
+                    Self::merge(cx, &then);
                     Ok(format!("(IF {t} THEN {a} ELSE {b})"))
                 }
             },

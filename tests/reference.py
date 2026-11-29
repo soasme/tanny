@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import ast
 import copy
+import dataclasses
 import importlib.util
 import linecache
 import signal
@@ -238,13 +239,16 @@ def alarm(_signum: int, _frame: Any) -> None:
     raise Timeout()
 
 
+signal.signal(signal.SIGALRM, alarm)
+
+
 def run(f: Any, *args: Any) -> Any:
     """Run user code, sorting how it stops: a value, Raised or Failed."""
     signal.setitimer(signal.ITIMER_REAL, BODY_SECONDS)
     try:
         return f(*args)
     except Timeout:
-        raise Failed("nontermination", "") from None
+        raise Failed("runtime", "the code has not stopped") from None
     except (Skip, Raised, Failed):
         raise
     except Exception as e:
@@ -259,7 +263,7 @@ def run(f: Any, *args: Any) -> Any:
         if line.startswith("raise"):
             raise Raised() from None
         if isinstance(e, RecursionError):
-            raise Failed("nontermination", "") from None
+            raise Failed("runtime", "the code has not stopped") from None
         raise Failed("runtime", f"{type(e).__name__}: {e}") from None
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
@@ -289,7 +293,7 @@ class Checker:
         self.vars = list(spec.variables)
         self.constants = {}
         for name, f in spec.constants.items():
-            self.constants[name] = p.value(m.constants[name]) if name in m.constants else p.value(f.default)
+            self.constants[name] = p.value(m.constants[name]) if name in m.constants else self.default(name, f)
         self.actions = [spec.actions[a] for a in m.actions]
         for a in self.actions:
             if a.body is None:
@@ -300,6 +304,17 @@ class Checker:
         if id(pred) not in self.compiled:
             self.compiled[id(pred)] = self.p.predicate(pred)
         return self.compiled[id(pred)]
+
+    def default(self, name: str, f: Any) -> Any:
+        """A variable's default, as Python makes it: the front-end's value
+        holds a list as a tuple."""
+        if dataclasses.is_dataclass(self.cls):
+            for d in dataclasses.fields(self.cls):
+                if d.name == name and d.default is not dataclasses.MISSING:
+                    return d.default
+                if d.name == name and d.default_factory is not dataclasses.MISSING:
+                    return d.default_factory()
+        return self.p.value(f.default)
 
     def instance(self, values: dict[str, Any]) -> Any:
         obj = self.cls.__new__(self.cls)
@@ -326,7 +341,7 @@ class Checker:
             if not mentioned:
                 if not f.has_default:
                     raise Skip(f"no value for {v}")
-                candidates[v] = [self.p.value(f.default)]
+                candidates[v] = [self.default(v, f)]
             else:
                 candidates[v] = init_candidates(self, clauses, v)
         states = [{}]

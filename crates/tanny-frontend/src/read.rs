@@ -199,6 +199,31 @@ impl Reader {
     // == Names ==
 
     /// What `name` is bound to at the module level of `file`.
+    /// A field's default, as the dataclass makes it: `field(default=e)` is
+    /// `e`, `field(default_factory=f)` is `f()`, and `field()` is none.
+    fn default(&self, file: usize, value: &Expr) -> Option<Expr> {
+        let Expr::Call(c) = value else { return Some(value.clone()) };
+        let is_field = matches!(&*c.func, Expr::Name(n) if matches!(self.sym(file, &n.id), Sym::Builtin(b) if b == "field"));
+        if !is_field {
+            return Some(value.clone());
+        }
+        let kw = |k: &str| c.arguments.keywords.iter().find(|x| x.arg.as_ref().is_some_and(|a| a.id.as_str() == k)).map(|x| &x.value);
+        if let Some(e) = kw("default") {
+            return Some(e.clone());
+        }
+        match kw("default_factory")? {
+            Expr::Lambda(l) if l.parameters.is_none() => Some((*l.body).clone()),
+            f => {
+                // the call field(...) itself, made f()
+                let mut call = c.clone();
+                call.func = Box::new(f.clone());
+                call.arguments.args = Default::default();
+                call.arguments.keywords = Default::default();
+                Some(Expr::Call(call))
+            }
+        }
+    }
+
     fn sym(&self, file: usize, name: &str) -> Sym {
         self.sym_depth(file, name, 0)
     }
@@ -564,7 +589,8 @@ impl Reader {
                             continue;
                         }
                     };
-                    let field = Field { name: n.id.to_string(), role, ty, default: a.value.as_deref().cloned(), loc };
+                    let default = a.value.as_deref().and_then(|v| self.default(file, v));
+                    let field = Field { name: n.id.to_string(), role, ty, default, loc };
                     spec.constants.retain(|f| f.name != field.name);
                     spec.variables.retain(|f| f.name != field.name);
                     if role == Role::Constant { spec.constants.push(field) } else { spec.variables.push(field) }

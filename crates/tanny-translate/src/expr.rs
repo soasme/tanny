@@ -29,6 +29,9 @@ pub(crate) struct Cx<'a> {
     pub bound: Vec<(String, String, Type)>,
     /// A body's locals: name and type.
     pub locals: Vec<(String, Type)>,
+    /// The locals that hold a value nothing else holds, on every path here:
+    /// only these may change in place (checker.md §4.3).
+    pub fresh: Vec<String>,
     pub primed: bool,
     /// Where `always`, `eventually`, fairness and `leads_to` may stand.
     pub temporal: bool,
@@ -86,7 +89,9 @@ fn never_equal(a: &Type, b: &Type) -> bool {
         match t.bare() {
             Int | Bool => Some(0),
             Str => Some(1),
-            Seq { .. } => Some(2),
+            // a list is never a tuple: [1] != (1,)
+            Seq { list: false, .. } => Some(2),
+            Seq { list: true, .. } => Some(5),
             Set(_) => Some(3),
             Dict(..) => Some(4),
             Literal(vs) if vs.iter().all(|v| matches!(v, tanny_frontend::Value::Str(_))) => Some(1),
@@ -105,6 +110,21 @@ impl<'p> T<'p> {
     pub(crate) fn truth(&self, cx: &Cx, e: &Expr) -> Result<String> {
         let (t, ty) = self.expr(cx, e)?;
         Ok(truthy(&t, &ty))
+    }
+
+    /// A sequence of numbers to add: its bools as 1 and 0, as Python adds
+    /// them. A sequence of both is refused: TLA⁺ tells a bool from an
+    /// integer only by its type.
+    fn numbers(&self, cx: &Cx, at: &Expr, t: &str, ty: &Type) -> Result<String> {
+        let e = elem(ty).unwrap_or(ANY);
+        if is_bool(&e) {
+            let i = self.fresh("i");
+            return Ok(format!("[{i} \\in DOMAIN {t} |-> IF {t}[{i}] THEN 1 ELSE 0]"));
+        }
+        if matches!(e.bare(), Type::Union(ps) if ps.iter().any(is_bool)) {
+            return Err(self.unsupported(cx, at, "a sum of bools and integers: write int(b) for each bool"));
+        }
+        Ok(t.to_string())
     }
 
     pub(crate) fn int(&self, cx: &Cx, e: &Expr) -> Result<String> {
@@ -246,11 +266,15 @@ impl<'p> T<'p> {
         Ok((text, Type::Seq { elem: Box::new(ty), list }))
     }
 
+    /// A collection iterated in order. Python iterates a set in its hash
+    /// order and a dict in insertion order, and TLA⁺ keeps neither: refused.
     pub(crate) fn as_seq(&self, cx: &Cx, at: &Expr, t: &str, ty: &Type) -> Result<String> {
         match ty.bare() {
             Type::Seq { .. } => Ok(t.to_string()),
-            Type::Set(_) => Ok(format!("PySorted({t})")),
-            Type::Dict(..) => Ok(format!("PySorted(DOMAIN {t})")),
+            Type::Set(_) => Err(self.unsupported(cx, at, "a set is iterated in an order tanny cannot know: iterate sorted(...)")),
+            Type::Dict(..) => {
+                Err(self.unsupported(cx, at, "a dict is iterated in insertion order, which tanny does not keep: iterate sorted(...)"))
+            }
             _ if any(ty) => Ok(t.to_string()),
             _ => Err(self.unsupported(cx, at, "a sequence is expected here")),
         }
@@ -297,12 +321,12 @@ impl<'p> T<'p> {
         let spec = cx.spec.expect("a state has a specification");
         let name = a.attr.id.as_str();
         if let Some(f) = spec.constants.iter().find(|f| f.name == name) {
-            return Ok((name.to_string(), f.ty.clone()));
+            return Ok((crate::var(name), f.ty.clone()));
         }
         if let Some(f) = spec.variables.iter().find(|f| f.name == name) {
             return Ok(match &cx.mode {
-                Mode::Pred if cx.primed => (format!("{name}'"), f.ty.clone()),
-                Mode::Pred => (name.to_string(), f.ty.clone()),
+                Mode::Pred if cx.primed => (format!("{}'", crate::var(name)), f.ty.clone()),
+                Mode::Pred => (crate::var(name), f.ty.clone()),
                 Mode::Body(st) => (format!("{st}.s_{name}"), f.ty.clone()),
             });
         }
@@ -355,10 +379,13 @@ impl<'p> T<'p> {
                 let (l, r) = ints(self)?;
                 Ok((format!("PyMod({l}, {r})"), Type::Int))
             }
-            Operator::Pow => {
-                let (l, r) = ints(self)?;
-                Ok((format!("({l} ^ {r})"), Type::Int))
-            }
+            // a negative power is a float, which no declared type holds
+            Operator::Pow => match &*b.right {
+                Expr::NumberLiteral(n) if matches!(n.value, Number::Int(_)) => {
+                    Ok((format!("PyPow({}, {r})", self.int(cx, &b.left)?), Type::Int))
+                }
+                _ => Err(self.unsupported(cx, e, "** takes a non-negative integer, as in x ** 2: a negative power is a float")),
+            },
             Operator::BitOr if is_set(&lt) => Ok((format!("({l} \\cup {r})"), join(lt, rt))),
             Operator::BitOr if is_dict(&lt) => Ok((format!("({r} @@ {l})"), join(lt, rt))),
             Operator::BitAnd if is_set(&lt) => Ok((format!("({l} \\cap {r})"), lt)),
@@ -401,8 +428,9 @@ impl<'p> T<'p> {
         let (a, b) =
             if (is_bool(&at) && is_int(&bt)) || (is_int(&at) && is_bool(&bt)) { (self.int(cx, l)?, self.int(cx, r)?) } else { (a, b) };
         Ok(match op {
-            CmpOp::Eq | CmpOp::Is if never_equal(&at, &bt) => "FALSE".into(),
-            CmpOp::NotEq | CmpOp::IsNot if never_equal(&at, &bt) => "TRUE".into(),
+            // unequal by type, once both are evaluated, as Python does
+            CmpOp::Eq | CmpOp::Is if never_equal(&at, &bt) => format!("Strict(<<{a}, {b}>>, FALSE)"),
+            CmpOp::NotEq | CmpOp::IsNot if never_equal(&at, &bt) => format!("Strict(<<{a}, {b}>>, TRUE)"),
             CmpOp::Eq | CmpOp::Is => format!("({a} = {b})"),
             CmpOp::NotEq | CmpOp::IsNot => format!("({a} # {b})"),
             CmpOp::Lt | CmpOp::LtE | CmpOp::Gt | CmpOp::GtE if is_set(&at) => {
@@ -506,13 +534,16 @@ impl<'p> T<'p> {
                 return Ok(match q {
                     "\\A" => (format!("(\\A {x} \\in {set} : {x})"), Type::Bool),
                     "\\E" => (format!("(\\E {x} \\in {set} : {x})"), Type::Bool),
+                    // a sum has no order: of a set, of a dict's keys
                     _ if is_set(&ty) => (format!("PySumSet({t})"), Type::Int),
-                    _ => (format!("PySum({})", self.as_seq(cx, other, &t, &ty)?), Type::Int),
+                    _ if is_dict(&ty) => (format!("PySumSet(DOMAIN {t})"), Type::Int),
+                    _ => (format!("PySum({})", self.numbers(cx, other, &self.as_seq(cx, other, &t, &ty)?, &ty)?), Type::Int),
                 });
             }
         };
         if q == "sum" {
-            return self.comprehension(cx, e, elt, gens, "tuple").map(|(t, _)| (format!("PySum({t})"), Type::Int));
+            let (t, ty) = self.comprehension(cx, e, elt, gens, "tuple")?;
+            return Ok((format!("PySum({})", self.numbers(cx, e, &t, &ty)?), Type::Int));
         }
         let mut text = String::new();
         let mut inner = cx.clone();
@@ -728,9 +759,6 @@ impl<'p> T<'p> {
                 [Expr::Generator(g)] => self.comprehension(cx, e, &g.elt, &g.generators, n),
                 [x] => {
                     let (t, ty) = self.expr(cx, x)?;
-                    if is_set(&ty) {
-                        return Err(self.unsupported(cx, e, format!("{n} of a set has no order: use sorted")));
-                    }
                     Ok((self.as_seq(cx, x, &t, &ty)?, Type::Seq { elem: Box::new(elem(&ty).unwrap_or(ANY)), list: n == "list" }))
                 }
                 _ => {

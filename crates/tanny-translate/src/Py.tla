@@ -17,6 +17,17 @@ Strict(x, e) == LET y == x IN IF y = y THEN e ELSE e
 
 PyLocal(v) == LET x == v IN IF x = Undef THEN PyFail("a local variable is read before it is assigned") ELSE x
 
+\* x ** n, for n >= 0: TLA+ leaves 0^0 undefined, Python makes it 1
+PyPow(a, n) == LET x == a IN IF n = 0 THEN Strict(x, 1) ELSE x ^ n
+
+\* a, b = t: as many values as names, or Python's ValueError
+PyUnpack(t, n) == IF Len(t) = n THEN t ELSE PyFail("cannot unpack " \o ToString(Len(t)) \o " values into " \o ToString(n) \o " names")
+
+\* The turns of a while loop tanny follows: one that has not stopped by then
+\* is reported, never followed without end (checker.md §4.3).
+Turns == 1000
+PyLoop(line) == PyFail("the while loop at line " \o ToString(line) \o " has not stopped in " \o ToString(Turns) \o " turns")
+
 PyMin2(a, b) == IF b < a THEN b ELSE a
 PyMax2(a, b) == IF b > a THEN b ELSE a
 PyAbs(a) == IF a < 0 THEN -a ELSE a
@@ -45,8 +56,8 @@ PyRange3(a, b, c) == IF c = 0 THEN PyFail("range() arg 3 must not be zero")
                      ELSE LET n == IF c > 0 THEN PyMax2(PyDiv(b - a + c - 1, c), 0)
                                           ELSE PyMax2(PyDiv(a - b - c - 1, -c), 0)
                           IN [k \in 1..n |-> a + (k - 1) * c]
-PyTimes(s, n) == IF Len(s) = 0 \/ n <= 0 THEN <<>>
-                 ELSE [k \in 1..Len(s) * n |-> s[((k - 1) % Len(s)) + 1]]
+PyTimes(s, n) == Strict(n, IF Len(s) = 0 \/ n <= 0 THEN <<>>
+                           ELSE [k \in 1..Len(s) * n |-> s[((k - 1) % Len(s)) + 1]])
 PyPop(s) == IF Len(s) = 0 THEN PyFail("pop from empty list") ELSE SubSeq(s, 1, Len(s) - 1)
 PyLast(s) == IF Len(s) = 0 THEN PyFail("pop from empty list") ELSE s[Len(s)]
 PyReversed(s) == [k \in 1..Len(s) |-> s[Len(s) - k + 1]]
