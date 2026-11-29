@@ -509,10 +509,10 @@ impl<'p> T<'p> {
             ));
             let target = abs.name.clone();
             let part = |p: &str| Obligation::Refinement { target: target.clone(), part: p.to_string() };
-            refinement_defs.push(format!("{inst}_init == {inst}!Init"));
-            obligations.push((format!("{inst}_init"), part("init")));
-            refinement_defs.push(format!("{inst}_step == [][{inst}!Next]_({inst}!vars)"));
-            obligations.push((format!("{inst}_step"), part("step")));
+            let mut parts = vec![
+                (format!("{inst}_init"), format!("{inst}!Init"), part("init")),
+                (format!("{inst}_step"), format!("[][{inst}!Next]_({inst}!vars)"), part("step")),
+            ];
             for c in &abs.clauses {
                 let (name, def) = match c.kind {
                     ClauseKind::Fairness => (format!("{inst}_fair_{}", c.name), format!("{inst}!Fair_{}", c.name)),
@@ -521,8 +521,15 @@ impl<'p> T<'p> {
                     ClauseKind::Property => (format!("{inst}_prop_{}", c.name), format!("{inst}!Prop_{}", c.name)),
                     _ => continue,
                 };
+                parts.push((name, def, part(&c.name)));
+            }
+            for (name, def, ob) in parts {
                 refinement_defs.push(format!("{name} == {def}"));
-                obligations.push((name, part(&c.name)));
+                // a formula that only names another, Manyan reports by that one
+                if !def.starts_with('[') {
+                    obligations.push((def, ob.clone()));
+                }
+                obligations.push((name, ob));
             }
             modules.push((mname, text.join("\n")));
         }
@@ -568,7 +575,7 @@ impl<'p> T<'p> {
             }
         }
         for (name, ob) in &obligations {
-            if matches!(ob, Obligation::Refinement { .. }) {
+            if matches!(ob, Obligation::Refinement { .. }) && !name.contains('!') {
                 properties.push(name.clone());
             }
         }

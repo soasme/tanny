@@ -7,11 +7,12 @@ Expected:
     halve_model: ERROR unsupported
     capped: ERROR unsupported
     mixed: ERROR unsupported
+    written: ERROR unsupported
 """
 
 from dataclasses import dataclass
 from typing import Annotated
-from temporal_typing import Action, Constant, Model, State, Where, spec
+from temporal_typing import Action, Constant, Invariant, Model, State, Where, spec
 
 Nat = Annotated[int, Where(lambda n: n >= "x")]
 
@@ -41,3 +42,15 @@ class Mixed:
 halve_model = Model(halve, domains={Nat: range(3)})
 capped = Model(Capped, check_deadlock=False)
 mixed = Model(Mixed, check_deadlock=False)
+
+
+@spec(small=Invariant(lambda s: s.n <= 1))
+@dataclass
+class Written:
+    n: State[int] = 0
+
+    def reset(self) -> Annotated[None, Action()]:
+        self.n = "p1"
+
+
+written = Model(Written, check_deadlock=False)

@@ -163,14 +163,20 @@ impl<'p> T<'p> {
         Ok(t)
     }
 
-    /// A field's default, which must be of its declared type: Python fails
-    /// only where the value is used, Manyan wherever it is.
+    /// A field's default, which must be of its declared type.
     pub(crate) fn default(&self, cx: &Cx, e: &Expr, declared: &Type) -> Result<String> {
         let (t, ty) = self.expr(cx, e)?;
-        if never_equal(declared, &ty) {
-            return Err(self.unsupported(cx, e, "a default not of the field's declared type"));
-        }
+        self.of_type(cx, e, declared, &ty)?;
         Ok(t)
+    }
+
+    /// A value a field is given is of its declared type: Python fails only
+    /// where the value is used, Manyan wherever it is.
+    pub(crate) fn of_type(&self, cx: &Cx, at: &impl Ranged, declared: &Type, ty: &Type) -> Result<()> {
+        if never_equal(declared, ty) {
+            return Err(self.unsupported(cx, at, "a value not of the field's declared type"));
+        }
+        Ok(())
     }
 
     pub(crate) fn expr(&self, cx: &Cx, e: &Expr) -> Result<(String, Type)> {

@@ -282,8 +282,12 @@ impl<'p> T<'p> {
             }
             _ => {
                 let place = self.place(cx, target)?;
-                if let Place::Local(n) = &place {
-                    Self::set_local_type(cx, n, ty);
+                match &place {
+                    Place::Local(n) => Self::set_local_type(cx, n, ty),
+                    Place::State(n) => {
+                        let declared = &cx.spec.expect("a state").variables.iter().find(|v| &v.name == n).expect("declared").ty;
+                        self.of_type(cx, target, declared, &ty)?;
+                    }
                 }
                 Ok(format!("[{cur} EXCEPT !.{} = {value}]", place.field()))
             }
