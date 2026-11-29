@@ -38,6 +38,10 @@ pub(crate) struct Cx<'a> {
     pub primed: bool,
     /// Where `always`, `eventually`, fairness and `leads_to` may stand.
     pub temporal: bool,
+    /// Where an `or` chooses among initial or next states: TLA⁺'s `\/`,
+    /// each branch evaluated. Elsewhere it is Python's, the right side
+    /// read only when the left is false.
+    pub chooses: bool,
     pub path: std::path::PathBuf,
 }
 
@@ -442,7 +446,7 @@ impl<'p> T<'p> {
 
     fn boolop(&self, cx: &Cx, b: &ast::ExprBoolOp) -> Result<(String, Type)> {
         let parts: Vec<(String, Type)> = b.values.iter().map(|v| self.expr(cx, v)).collect::<Result<_>>()?;
-        if parts.iter().all(|(_, t)| is_bool(t) || any(t)) || cx.temporal {
+        if parts.iter().all(|(_, t)| is_bool(t) || any(t)) && (b.op == BoolOp::And || cx.temporal || cx.chooses) {
             let op = if b.op == BoolOp::And { " /\\ " } else { " \\/ " };
             return Ok((format!("({})", parts.iter().map(|p| p.0.as_str()).collect::<Vec<_>>().join(op)), Type::Bool));
         }
