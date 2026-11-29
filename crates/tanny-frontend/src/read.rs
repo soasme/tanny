@@ -1,5 +1,6 @@
 //! Reading files into a [`Program`].
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -45,6 +46,30 @@ pub(crate) struct Reader {
     files: Vec<File>,
     program: Program,
     specs: HashMap<String, Option<Spec>>,
+    /// Each module-level name's type and value, by file and statement, read
+    /// once: `T2 = Union[T1, T1]` reads T1 once, not twice at each level.
+    types: RefCell<HashMap<(usize, usize), Result<Type, String>>>,
+    values: RefCell<HashMap<(usize, usize), Result<Value, String>>>,
+}
+
+/// The most values a value a model gives may hold, as temporal-typing has it.
+const MAX_VALUES: usize = 1_000_000;
+
+/// How many values `v` holds, itself among them, up to past MAX_VALUES.
+fn size(v: &Value) -> usize {
+    let parts: Box<dyn Iterator<Item = &Value>> = match v {
+        Value::Tuple(xs) | Value::List(xs) | Value::Set(xs) => Box::new(xs.iter()),
+        Value::Dict(kvs) => Box::new(kvs.iter().flat_map(|(k, x)| [k, x])),
+        _ => return 1,
+    };
+    let mut total = 1;
+    for p in parts {
+        total += size(p);
+        if total > MAX_VALUES {
+            break;
+        }
+    }
+    total
 }
 
 fn is_docstring_or_ellipsis(s: &Stmt) -> bool {
@@ -58,7 +83,14 @@ const MUTATORS: &[&str] = &["append", "extend", "insert", "pop", "remove", "clea
 
 impl Reader {
     pub(crate) fn new(roots: &[PathBuf]) -> Self {
-        Self { roots: roots.to_vec(), files: Vec::new(), program: Program::default(), specs: HashMap::new() }
+        Self {
+            roots: roots.to_vec(),
+            files: Vec::new(),
+            program: Program::default(),
+            specs: HashMap::new(),
+            types: RefCell::default(),
+            values: RefCell::default(),
+        }
     }
 
     pub(crate) fn run(mut self, paths: &[PathBuf]) -> Program {
@@ -101,6 +133,26 @@ impl Reader {
                     self.program.functions.push(func);
                 }
             }
+        }
+        for f in 0..self.files.len() {
+            let bound = |n: &str| {
+                self.files[f]
+                    .body
+                    .iter()
+                    .filter(|s| matches!(s, Stmt::Assign(a) if a.targets.iter().any(|t| matches!(t, Expr::Name(x) if x.id.as_str() == n))))
+                    .count()
+            };
+            let mut globals = Vec::new();
+            for s in &self.files[f].body {
+                if let Stmt::Assign(a) = s
+                    && let [Expr::Name(n)] = a.targets.as_slice()
+                    && bound(&n.id) == 1
+                    && let Ok(v) = self.value(f, &a.value)
+                {
+                    globals.push((self.files[f].path.clone(), n.id.to_string(), v));
+                }
+            }
+            self.program.globals.extend(globals);
         }
         let mut specs: Vec<Spec> = std::mem::take(&mut self.specs).into_values().flatten().collect();
         specs.sort_by(|a, b| a.loc.cmp(&b.loc));
@@ -371,7 +423,14 @@ impl Reader {
                     "list" | "tuple" | "set" | "frozenset" | "dict" => Err(format!("a bare {b} says nothing of what it holds")),
                     _ => Err(format!("{b} is not a type a checker can check")),
                 },
-                Sym::Def(f, s) => self.named_type(f, s, &n.id, depth),
+                Sym::Def(f, s) => {
+                    if let Some(t) = self.types.borrow().get(&(f, s)) {
+                        return t.clone();
+                    }
+                    let t = self.named_type(f, s, &n.id, depth);
+                    self.types.borrow_mut().insert((f, s), t.clone());
+                    t
+                }
                 Sym::Unresolved(m) => Err(format!("{} is imported from {m}, which no search root holds", n.id)),
                 _ => Err(format!("{} is not a type a checker can check", n.id)),
             },
@@ -1172,6 +1231,14 @@ impl Reader {
         if depth > 64 {
             return Err("nested too deeply".into());
         }
+        let value = self.compute(file, e, depth)?;
+        if size(&value) > MAX_VALUES {
+            return Err(format!("more than {MAX_VALUES} values"));
+        }
+        Ok(value)
+    }
+
+    fn compute(&self, file: usize, e: &Expr, depth: usize) -> Result<Value, String> {
         let v = |e: &Expr| self.value_depth(file, e, depth + 1);
         let all = |es: &[Expr]| es.iter().map(v).collect::<Result<Vec<_>, _>>();
         match e {
@@ -1199,11 +1266,18 @@ impl Reader {
                 Ok(Value::Dict(kvs))
             }
             Expr::Name(n) => match self.sym(file, &n.id) {
-                Sym::Def(f, s) => match &self.files[f].body[s] {
-                    Stmt::Assign(a) => self.value_depth(f, &a.value.clone(), depth + 1),
-                    Stmt::AnnAssign(a) if a.value.is_some() => self.value_depth(f, a.value.as_ref().unwrap(), depth + 1),
-                    _ => Err(format!("{} is no value", n.id)),
-                },
+                Sym::Def(f, s) => {
+                    if let Some(x) = self.values.borrow().get(&(f, s)) {
+                        return x.clone();
+                    }
+                    let x = match &self.files[f].body[s] {
+                        Stmt::Assign(a) => self.value_depth(f, &a.value.clone(), depth + 1),
+                        Stmt::AnnAssign(a) if a.value.is_some() => self.value_depth(f, a.value.as_ref().unwrap(), depth + 1),
+                        _ => Err(format!("{} is no value", n.id)),
+                    };
+                    self.values.borrow_mut().insert((f, s), x.clone());
+                    x
+                }
                 _ => Err(format!("{} is no value a model can give", n.id)),
             },
             Expr::Call(c) => {
@@ -1265,15 +1339,22 @@ fn set(mut xs: Vec<Value>) -> Value {
     Value::Set(xs)
 }
 
+/// A union as typing makes it: flat, each member once, and one member
+/// itself (`Union[int, int]` is `int`).
 fn union(parts: Vec<Type>) -> Type {
-    let mut out = Vec::new();
+    let mut out: Vec<Type> = Vec::new();
     for p in parts {
-        match p {
-            Type::Union(ps) => out.extend(ps),
-            p => out.push(p),
+        let ps = match p {
+            Type::Union(ps) => ps,
+            p => vec![p],
+        };
+        for p in ps {
+            if !out.contains(&p) {
+                out.push(p);
+            }
         }
     }
-    Type::Union(out)
+    if out.len() == 1 { out.pop().unwrap() } else { Type::Union(out) }
 }
 
 fn literal(e: &Expr) -> Result<Value, String> {

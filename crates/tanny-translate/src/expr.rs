@@ -29,6 +29,9 @@ pub(crate) struct Cx<'a> {
     pub bound: Vec<(String, String, Type)>,
     /// A body's locals: name and type.
     pub locals: Vec<(String, Type)>,
+    /// Every name the body assigns: local throughout it, as Python has it,
+    /// so never the module's.
+    pub assigned: Vec<String>,
     /// The locals that hold a value nothing else holds, on every path here:
     /// only these may change in place (checker.md §4.3).
     pub fresh: Vec<String>,
@@ -83,6 +86,26 @@ fn any(t: &Type) -> bool {
 }
 
 /// What `==` between values of two types can be: `None` when they may be equal.
+/// The type a module's value has.
+fn value_type(v: &tanny_frontend::Value) -> Type {
+    use tanny_frontend::Value as V;
+    let all = |xs: &[V]| xs.iter().map(value_type).fold(ANY, join);
+    match v {
+        V::Bool(_) => Type::Bool,
+        V::Int(_) => Type::Int,
+        V::Str(_) => Type::Str,
+        V::None => Type::None,
+        V::Model { sort, .. } => Type::Model(sort.clone()),
+        V::Tuple(xs) => Type::Seq { elem: Box::new(all(xs)), list: false },
+        V::List(xs) => Type::Seq { elem: Box::new(all(xs)), list: true },
+        V::Set(xs) => Type::Set(Box::new(all(xs))),
+        V::Dict(kvs) => Type::Dict(
+            Box::new(kvs.iter().map(|(k, _)| value_type(k)).fold(ANY, join)),
+            Box::new(kvs.iter().map(|(_, x)| value_type(x)).fold(ANY, join)),
+        ),
+    }
+}
+
 fn never_equal(a: &Type, b: &Type) -> bool {
     use Type::*;
     let kind = |t: &Type| -> Option<u8> {
@@ -298,6 +321,11 @@ impl<'p> T<'p> {
             && let Some((_, ty)) = cx.locals.iter().find(|l| l.0 == n)
         {
             return Ok((format!("PyLocal({st}.l_{n})"), ty.clone()));
+        }
+        if !cx.assigned.iter().any(|a| a == n)
+            && let Some(v) = self.program.global(&cx.path, n)
+        {
+            return Ok((crate::tla_value(v), value_type(v)));
         }
         Err(crate::Error::User {
             code: "unknown-name",

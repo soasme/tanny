@@ -263,18 +263,22 @@ impl<'p> T<'p> {
                 }
                 Ok(format!("[{cur} EXCEPT !.{} = {new}]", place.field()))
             }
+            // the value, then each target from the left, each read in the
+            // record the one before it gave: xs[i], xs[j] = xs[j], xs[i]
             Expr::Tuple(t) => {
                 let value = format!("PyUnpack({}, {})", self.as_seq(cx, target, &value, &ty)?, t.elts.len());
                 let tmp = self.fresh("t");
-                let mut fields = Vec::new();
+                let mut lets = Vec::new();
+                let mut at = cur.to_string();
                 for (i, x) in t.elts.iter().enumerate() {
-                    let place = self.place(cx, x)?;
-                    if let Place::Local(n) = &place {
-                        Self::set_local_type(cx, n, elem(&ty).unwrap_or(ANY));
-                    }
-                    fields.push(format!("!.{} = {tmp}[{}]", place.field(), i + 1));
+                    let mode = std::mem::replace(&mut cx.mode, Mode::Body(at.clone()));
+                    let next = self.assign(cx, x, format!("{tmp}[{}]", i + 1), elem(&ty).unwrap_or(ANY), &at);
+                    cx.mode = mode;
+                    let r = self.fresh("st");
+                    lets.push(format!("{r} == {}", next?));
+                    at = r;
                 }
-                Ok(format!("LET {tmp} == {value} IN [{cur} EXCEPT {}]", fields.join(", ")))
+                Ok(format!("LET {tmp} == {value}\n      {} IN {at}", lets.join("\n      ")))
             }
             _ => {
                 let place = self.place(cx, target)?;
@@ -298,6 +302,7 @@ impl<'p> T<'p> {
                 if let (Expr::Tuple(t), Expr::Tuple(v)) = (target, &*a.value)
                     && t.elts.len() == v.elts.len()
                     && !v.elts.iter().any(|x| matches!(x, Expr::Starred(_)))
+                    && t.elts.iter().all(|x| matches!(x, Expr::Name(_)))
                 {
                     let mut fields = Vec::new();
                     let mut types = Vec::new();

@@ -141,6 +141,9 @@ pub fn translate(program: &Program, model: &Model) -> Result<Translation> {
             model_values_in(v, &mut mv);
         }
     }
+    for (_, _, v) in &program.globals {
+        model_values_in(v, &mut mv);
+    }
     *t.model_values.borrow_mut() = mv;
     match model.unit.as_ref().expect("a model without errors has a unit") {
         Unit::Spec(q) => t.spec_model(program.spec(q).expect("read")),
@@ -174,6 +177,7 @@ impl<'p> T<'p> {
         let cx = self.cx(None, &f.loc.path, Mode::Body("st0".into()));
         let mut cx = self.bind_params(cx, &f.params);
         let locals = body::locals(&f.body);
+        cx.assigned = locals.clone();
         let start = self.start(&cx, |_| String::new(), &locals);
         match self.block(&mut cx, &f.body, "st0") {
             Ok(b) => {
@@ -204,6 +208,7 @@ impl<'p> T<'p> {
             mode,
             bound: Vec::new(),
             locals: Vec::new(),
+            assigned: Vec::new(),
             fresh: Vec::new(),
             primed: false,
             temporal: false,
@@ -272,6 +277,7 @@ impl<'p> T<'p> {
         for op in &spec.operators {
             let mut cx = self.bind_params(self.cx(Some(spec), &op.loc.path, Mode::Body("st0".into())), &op.params);
             let locals = body::locals(&op.body);
+            cx.assigned = locals.clone();
             let start = self.start(&cx, |v| format!("S.s_{v}"), &locals);
             let b = self.block(&mut cx, &op.body, "st0")?;
             let params: Vec<String> = std::iter::once("S".to_string()).chain(op.params.iter().map(|p| format!("a_{}", p.name))).collect();
@@ -389,6 +395,7 @@ impl<'p> T<'p> {
         // the body, run
         let mut cx = self.bind_params(self.cx(Some(spec), &a.loc.path, Mode::Body("st0".into())), &a.params);
         let locals = body::locals(body);
+        cx.assigned = locals.clone();
         let start = self.start(&cx, var, &locals);
         let b = self.block(&mut cx, body, "st0")?;
         let run = format!("Run_{}", a.name);
