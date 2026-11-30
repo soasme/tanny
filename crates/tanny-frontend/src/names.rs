@@ -607,6 +607,11 @@ pub(crate) const NAMES: &[(&str, &[&str])] = &[
     ),
 ];
 
+/// Whether `module`, one of NAMES, has `name`.
+pub(crate) fn exported(module: &str, name: &str) -> bool {
+    NAMES.iter().any(|(m, names)| *m == module && names.contains(&name))
+}
+
 /// The names a module reads that it need not bind: builtins and its own.
 pub const GIVEN: &[&str] = &[
     "ArithmeticError",

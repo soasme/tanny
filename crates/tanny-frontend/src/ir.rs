@@ -271,8 +271,10 @@ pub struct Spec {
     pub qualname: String,
     pub constants: Vec<Field>,
     pub variables: Vec<Field>,
-    /// Variables whose type does not read: refused, yet declared.
-    pub unread: Vec<String>,
+    /// Fields whose type does not read, with their roles: refused, yet declared.
+    pub unread: Vec<(String, Role)>,
+    /// The methods with a body, along the MRO: an Action() stub over one runs it.
+    pub bodied: Vec<String>,
     pub clauses: Vec<Clause>,
     pub actions: Vec<Action>,
     pub operators: Vec<Operator>,
@@ -285,6 +287,13 @@ pub struct Spec {
 impl Spec {
     pub fn field(&self, name: &str) -> Option<&Field> {
         self.constants.iter().chain(&self.variables).find(|f| f.name == name)
+    }
+
+    /// Whether the specification declares `name` a constant, or a variable,
+    /// read or refused.
+    pub fn declares(&self, name: &str, constant: bool) -> bool {
+        let read = if constant { &self.constants } else { &self.variables };
+        read.iter().any(|f| f.name == name) || self.unread.iter().any(|(n, r)| n == name && (*r == Role::Constant) == constant)
     }
 }
 
