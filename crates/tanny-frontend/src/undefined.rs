@@ -38,7 +38,9 @@ pub(crate) fn undefined(body: &[Stmt]) -> Vec<(TextSize, String)> {
             }
         }
     }
-    out.extend(missing.into_iter().filter(|(n, _)| !handled.contains(n)).map(|(n, at)| (at, format!("'{n}' is not defined"))));
+    let mut missing: Vec<(TextSize, &str)> = missing.into_iter().filter(|(n, _)| !handled.contains(n)).map(|(n, at)| (at, n)).collect();
+    missing.sort(); // in the order the module reads them, not the map's
+    out.extend(missing.into_iter().map(|(at, n)| (at, format!("'{n}' is not defined"))));
     out.extend(before_binding(body, &bound, lazy));
     out
 }
@@ -404,6 +406,18 @@ mod tests {
             .collect();
         out.sort();
         out
+    }
+
+    #[test]
+    fn in_the_order_the_module_reads_them() {
+        let source = "a\nb\nc\nd\ne\nf\ng\nh\n";
+        for _ in 0..8 {
+            let order: Vec<String> = undefined(&ruff_python_parser::parse_module(source).unwrap().syntax().body)
+                .into_iter()
+                .map(|(_, why)| why.split('\'').nth(1).unwrap_or_default().to_string())
+                .collect();
+            assert_eq!(order, ["a", "b", "c", "d", "e", "f", "g", "h"]);
+        }
     }
 
     #[test]
