@@ -369,6 +369,16 @@ impl<'p> T<'p> {
         }
     }
 
+    /// Refuses comparing values of two types where a bool may meet an
+    /// integer: Python holds True == 1, and TLA⁺ cannot compare them. Each
+    /// `=` tanny writes, `in`, `count`, a dict's key, is such a comparison.
+    pub(crate) fn comparable(&self, cx: &Cx, at: &impl Ranged, a: &Type, b: &Type) -> Result<()> {
+        if meets(a, b) {
+            return Err(self.unsupported(cx, at, "a comparison of bools with integers: write int(b) for each bool"));
+        }
+        Ok(())
+    }
+
     /// Refuses the members of a set, or keys of a dict, of `ty` when they
     /// may be a bool and an integer: Python holds True == 1, and TLA⁺ cannot
     /// compare them to make the set.
@@ -463,6 +473,9 @@ impl<'p> T<'p> {
         let (l, lt) = self.expr(cx, &b.left)?;
         let (r, rt) = self.expr(cx, &b.right)?;
         let ints = |this: &Self| -> Result<(String, String)> { Ok((this.int(cx, &b.left)?, this.int(cx, &b.right)?)) };
+        if is_set(&lt) || is_dict(&lt) {
+            self.comparable(cx, e, &lt, &rt)?; // \cup, \cap and @@ compare members
+        }
         match b.op {
             Operator::Add if never_equal(&lt, &rt) => Err(self.unsupported(cx, e, "a + of values of two kinds")),
             Operator::Add if is_seq(&lt) || is_seq(&rt) => Ok((format!("({l} \\o {r})"), join(lt, rt))),
@@ -537,10 +550,9 @@ impl<'p> T<'p> {
         let (b, bt) = self.expr(cx, r)?;
         let scalars = (is_bool(&at) && is_int(&bt)) || (is_int(&at) && is_bool(&bt));
         let (a, b) = if scalars { (self.int(cx, l)?, self.int(cx, r)?) } else { (a, b) };
-        // Python holds True == 1 and TLA⁺ cannot compare them
-        let other = if matches!(op, CmpOp::In | CmpOp::NotIn) { elem(&bt).unwrap_or(ANY) } else { bt.clone() };
-        if !scalars && meets(&at, &other) {
-            return Err(self.unsupported(cx, r, "a comparison of bools with integers: write int(b) for each bool"));
+        if !scalars {
+            let other = if matches!(op, CmpOp::In | CmpOp::NotIn) { elem(&bt).unwrap_or(ANY) } else { bt.clone() };
+            self.comparable(cx, r, &at, &other)?;
         }
         Ok(match op {
             // where == chooses a state, it binds the variable it compares
@@ -607,8 +619,9 @@ impl<'p> T<'p> {
         }
         match vt.bare() {
             Type::Seq { elem, .. } => Ok((format!("PyIx({v}, {})", self.int(cx, &s.slice)?), (**elem).clone())),
-            Type::Dict(_, val) => {
-                let (k, _) = self.expr(cx, &s.slice)?;
+            Type::Dict(key, val) => {
+                let (k, kt) = self.expr(cx, &s.slice)?;
+                self.comparable(cx, e, key, &kt)?;
                 Ok((format!("PyKey({v}, {k})"), (**val).clone()))
             }
             _ if any(&vt) => Ok((format!("PyIx({v}, {})", self.int(cx, &s.slice)?), ANY)),
@@ -660,9 +673,14 @@ impl<'p> T<'p> {
                 return Ok(match q {
                     "\\A" => (format!("(\\A {x} \\in {set} : {holds})"), Type::Bool),
                     "\\E" => (format!("(\\E {x} \\in {set} : {holds})"), Type::Bool),
-                    // a sum has no order: of a set, of a dict's keys
-                    _ if is_set(&ty) => (format!("PySumSet({t})"), Type::Int),
-                    _ if is_dict(&ty) => (format!("PySumSet(DOMAIN {t})"), Type::Int),
+                    // a sum has no order: of a set, of a dict's keys; True is 1
+                    _ if is_set(&ty) || is_dict(&ty) => match elem(&ty).unwrap_or(ANY).bare() {
+                        Type::Bool => (format!("Cardinality({{{x} \\in {set} : {x}}})"), Type::Int),
+                        Type::Union(ps) if ps.iter().any(is_bool) => {
+                            return Err(self.unsupported(cx, other, "a sum of bools and integers: write int(b) for each bool"));
+                        }
+                        _ => (format!("PySumSet({set})"), Type::Int),
+                    },
                     _ => (format!("PySum({})", self.numbers(cx, other, &self.as_seq(cx, other, &t, &ty)?, &ty)?), Type::Int),
                 });
             }
@@ -993,6 +1011,7 @@ impl<'p> T<'p> {
         };
         let set_of = |this: &Self, i: usize| -> Result<String> {
             let (t, ty) = arg(i)?;
+            this.comparable(cx, &args[i], &elem(&vt).unwrap_or(ANY), &elem(&ty).unwrap_or(ANY))?;
             this.as_set(cx, &args[i], &t, &ty)
         };
         Ok(match (vt.bare(), a.attr.id.as_str()) {
@@ -1013,13 +1032,17 @@ impl<'p> T<'p> {
                 format!("PyItems({v})"),
                 Type::Set(Box::new(Type::Seq { elem: Box::new(join((**k).clone(), (**val).clone())), list: false })),
             ),
-            (Type::Dict(_, val), "get") => {
-                let k = arg(0)?.0;
+            (Type::Dict(key, val), "get") => {
+                let (k, kt) = arg(0)?;
+                self.comparable(cx, e, key, &kt)?;
                 let (d, dt) = if args.len() > 1 { arg(1)? } else { ("None".into(), Type::None) };
                 (format!("PyGet({v}, {k}, {d})"), join((**val).clone(), dt))
             }
-            (Type::Seq { .. }, "index") => (format!("PyIndex({v}, {})", arg(0)?.0), Type::Int),
-            (Type::Seq { .. }, "count") => (format!("PyCount({v}, {})", arg(0)?.0), Type::Int),
+            (Type::Seq { elem, .. }, m @ ("index" | "count")) => {
+                let (x, xt) = arg(0)?;
+                self.comparable(cx, e, elem, &xt)?;
+                (format!("{}({v}, {x})", if m == "index" { "PyIndex" } else { "PyCount" }), Type::Int)
+            }
             (_, m) => return Err(self.unsupported(cx, e, format!("method {m} is not supported here"))),
         })
     }

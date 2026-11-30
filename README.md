@@ -1,5 +1,7 @@
 # tanny
 
+<p align="center"><img src="docs/logo.svg" alt="Tanny logo: a butterfly" width="240"></p>
+
 [![CI](https://github.com/soasme/tanny/actions/workflows/ci.yml/badge.svg)](https://github.com/soasme/tanny/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/tanny)](https://pypi.org/project/tanny/)
 [![Python](https://img.shields.io/pypi/pyversions/tanny)](https://pypi.org/project/tanny/)

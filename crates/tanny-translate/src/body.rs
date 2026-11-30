@@ -274,7 +274,11 @@ impl<'p> T<'p> {
                 self.changes(cx, &place, target)?;
                 let (base, bt) = self.expr(cx, &s.value)?;
                 let new = match bt.bare() {
-                    Type::Dict(..) => format!("PyPut({base}, {}, {value})", self.expr(cx, &s.slice)?.0),
+                    Type::Dict(key, _) => {
+                        let (k, kt) = self.expr(cx, &s.slice)?;
+                        self.comparable(cx, target, key, &kt)?;
+                        format!("PyPut({base}, {k}, {value})")
+                    }
                     Type::Seq { .. } => format!("PySetIx({base}, {}, {value})", self.int(cx, &s.slice)?),
                     _ => return Err(self.unsupported(cx, target, "only lists and dicts are assigned by subscript")),
                 };
@@ -381,8 +385,9 @@ impl<'p> T<'p> {
                     let Expr::Subscript(sub) = t else { return Err(self.unsupported(cx, s, "del of a dict's key only")) };
                     let place = self.place(cx, &sub.value)?;
                     self.changes(cx, &place, t)?;
-                    let (base, _) = self.expr(cx, &sub.value)?;
-                    let key = self.expr(cx, &sub.slice)?.0;
+                    let (base, bt) = self.expr(cx, &sub.value)?;
+                    let (key, kt) = self.expr(cx, &sub.slice)?;
+                    self.comparable(cx, t, &elem(&bt).unwrap_or(ANY), &kt)?;
                     out = format!("[{out} EXCEPT !.{} = PyDel({base}, {key})]", place.field());
                 }
                 Ok((out, false))
@@ -426,16 +431,26 @@ impl<'p> T<'p> {
                     }
                     (Type::Seq { .. }, "pop") => format!("PyPop({base})"),
                     (Type::Seq { .. }, "clear") => "<<>>".into(),
-                    (Type::Set(_), "add") => format!("({base} \\cup {{{}}})", arg(0)?.0),
-                    (Type::Set(_), "discard") => format!("PyDiscard({base}, {})", arg(0)?.0),
-                    (Type::Set(_), "remove") => format!("PyRemove({base}, {})", arg(0)?.0),
+                    (Type::Set(x), m @ ("add" | "discard" | "remove")) => {
+                        let (v, vt) = arg(0)?;
+                        self.comparable(cx, s, x, &vt)?;
+                        match m {
+                            "add" => format!("({base} \\cup {{{v}}})"),
+                            "discard" => format!("PyDiscard({base}, {v})"),
+                            _ => format!("PyRemove({base}, {v})"),
+                        }
+                    }
                     (Type::Set(_), "clear") => "{}".into(),
-                    (Type::Set(_), "update") => {
+                    (Type::Set(x), "update") => {
                         let (t, ty) = arg(0)?;
+                        self.comparable(cx, s, x, &elem(&ty).unwrap_or(ANY))?;
                         format!("({base} \\cup {})", self.as_set(cx, &c.arguments.args[0], &t, &ty)?)
                     }
                     (Type::Dict(..), "update") => match arg(0)? {
-                        (t, ty) if matches!(ty.bare(), Type::Dict(..)) => format!("({t} @@ {base})"),
+                        (t, ty) if matches!(ty.bare(), Type::Dict(..)) => {
+                            self.comparable(cx, s, &bt, &ty)?;
+                            format!("({t} @@ {base})")
+                        }
                         _ => return Err(self.unsupported(cx, s, "update takes a dict here")),
                     },
                     (Type::Dict(..), "clear") => "PyEmpty".into(),

@@ -154,7 +154,7 @@ impl Reader {
                 if let Expr::Name(n) = target
                     && !globals.iter().any(|g| g.1 == n.id.as_str())
                 {
-                    globals.push((self.files[f].path.clone(), n.id.to_string(), self.named(f, &n.id, 0)));
+                    globals.push((self.files[f].path.clone(), n.id.to_string(), self.named(f, &n.id, 0).and_then(within_tla)));
                 }
             }
             self.program.globals.extend(globals);
@@ -1731,4 +1731,17 @@ fn module_name(path: &Path) -> String {
     }
     parts.reverse();
     parts.join(".")
+}
+
+/// A constant whose integers TLA⁺ holds: Manyan's, like TLC's, are 32-bit.
+fn within_tla(v: Value) -> Result<Value, String> {
+    fn ok(v: &Value) -> bool {
+        match v {
+            Value::Int(i) => i32::try_from(*i).is_ok(),
+            Value::Tuple(xs) | Value::List(xs) | Value::Set(xs) => xs.iter().all(ok),
+            Value::Dict(kvs) => kvs.iter().all(|(k, v)| ok(k) && ok(v)),
+            _ => true,
+        }
+    }
+    if ok(&v) { Ok(v) } else { Err("it holds an integer past TLA⁺'s 32 bits".into()) }
 }
