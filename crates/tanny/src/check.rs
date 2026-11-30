@@ -262,11 +262,11 @@ fn judge(v: &mut Verdict, model: &Model, t: &Translation, o: &manyan::Outcome) {
                     fail(v, "assertion", n, format!("assert at line {line}"))
                 }
                 None if o.status == Status::Assumption => fail(v, "assumption", String::new(), first_error(&o.output)),
-                None => internal(v, o),
+                None => rejected(v, o),
             }
         }
         Status::Deadlock => fail(v, "deadlock", String::new(), "no action is enabled".into()),
-        _ => internal(v, o),
+        _ => rejected(v, o),
     }
 }
 
@@ -289,7 +289,8 @@ fn tagged(v: &mut Verdict, m: &[String]) {
     v.detail = if m[0] == "assertion" { format!("assert at line {detail}") } else { detail };
 }
 
-fn internal(v: &mut Verdict, o: &manyan::Outcome) {
+/// Manyan's error: an integer past its bound, or a translation it refused.
+fn rejected(v: &mut Verdict, o: &manyan::Outcome) {
     let error = first_error(&o.output);
     v.verdict = "ERROR";
     // Python's integers have no bound; TLA⁺'s do

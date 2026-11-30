@@ -94,6 +94,9 @@ TLC checks each of tanny's translations and must count the same states.
   on about half the fuzzed files (`fuzz.py frontend`): mostly which of two
   diagnostics comes first, and constructs tanny refuses that the reference
   reads. A refusal is an ERROR, never a wrong verdict.
+- TLA⁺ tells a bool from an integer, and bounds its integers; Python does
+  neither. A bool stored where an int is declared, and an integer past
+  Manyan's range, are refused.
 - A while loop is followed for `Turns` (1000) turns, then reported.
-- Manyan 0.19.1 slows by a thousand times on nested loops past 64 calls
-  (`docs/upstream/manyan-cliff.md`).
+- Manyan (0.19.1 and 0.20.1) slows by a thousand times on nested loops
+  past 64 calls (`docs/upstream/manyan-cliff.md`, soasme/manyan#43).

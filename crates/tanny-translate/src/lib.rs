@@ -94,9 +94,6 @@ pub(crate) fn model_value_name(sort: &str, name: &str) -> String {
     format!("{sort}_{clean}")
 }
 
-/// A specification's variable or constant in TLA⁺. Prefixed, as a
-/// parameter (`a_`) and a local (`l_`) are, so that no Python name is a
-/// TLA⁺ word (`IF`), a standard operator (`Len`) or one of tanny's (`Init`).
 /// How a predicate is read: a test of a state or step, Python's; one that
 /// chooses the initial states or the next, where `or` is TLA⁺'s disjunction
 /// that TLC enumerates; or a temporal formula.
@@ -107,6 +104,9 @@ enum Pred {
     Temporal,
 }
 
+/// A specification's variable or constant in TLA⁺. Prefixed, as a
+/// parameter (`a_`) and a local (`l_`) are, so that no Python name is a
+/// TLA⁺ word (`IF`), a standard operator (`Len`) or one of tanny's (`Init`).
 pub(crate) fn var(name: &str) -> String {
     format!("v_{name}")
 }
