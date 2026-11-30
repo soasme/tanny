@@ -19,11 +19,11 @@ Expected:
 
 from dataclasses import dataclass
 from typing import Annotated
-from temporal_typing import Action, Constant, Invariant, Model, State, Where, prime, spec
+from temporal_typing import Action, Constant, Ensures, Invariant, Model, State, Where, prime, spec
 
 Nat = Annotated[int, Where(lambda n: n >= "x")]
 
-def halve(n: Nat) -> int:
+def halve(n: Nat) -> Annotated[int, Ensures(lambda n, result: True)]:
     return n // 2
 
 @spec()
@@ -72,7 +72,7 @@ class Flagged:
         self.n = self.n + 1 if self.n < 1 else True
 
 
-def answer(n: int) -> bool:
+def answer(n: int) -> Annotated[bool, Ensures(lambda n, result: True)]:
     return ""
 
 
@@ -109,7 +109,7 @@ class Added:
             self.n += "a" if by else 0
 
 
-def fall(x: int) -> int:
+def fall(x: int) -> Annotated[int, Ensures(lambda x, result: True)]:
     if x > 0:
         return x
 

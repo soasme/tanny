@@ -468,6 +468,9 @@ impl<'p> T<'p> {
                 None => {}
             }
         }
+        if self.program.lib(&cx.path, n).is_some() || tanny_frontend::GIVEN.contains(&n) {
+            return Err(self.unsupported(cx, e, format!("{n} is not a value; call it")));
+        }
         Err(crate::Error::User {
             code: "unknown-name",
             loc: self.program.locate(&cx.path, e.range().start().to_usize()),

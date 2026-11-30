@@ -608,7 +608,7 @@ pub(crate) const NAMES: &[(&str, &[&str])] = &[
 ];
 
 /// The names a module reads that it need not bind: builtins and its own.
-pub(crate) const GIVEN: &[&str] = &[
+pub const GIVEN: &[&str] = &[
     "ArithmeticError",
     "AssertionError",
     "AttributeError",

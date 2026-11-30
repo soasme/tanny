@@ -115,6 +115,7 @@ fn parse_error_at(parsed: &ruff_python_parser::Parsed<ast::ModModule>, e: &ruff_
 /// The clauses an annotation may hold: a method's, a type's, a class's.
 const CLAUSES: &[&str] =
     &["Action", "Requires", "Ensures", "Modifies", "Where", "Assume", "Init", "Invariant", "ActionInvariant", "Property", "Fairness"];
+const CLASS_CLAUSES: &[&str] = &["Assume", "Init", "Invariant", "ActionInvariant", "Property", "Fairness"];
 
 /// The methods that change their object, as temporal-typing's front-end has them.
 const MUTATORS: &[&str] = &[
@@ -573,6 +574,30 @@ impl Reader {
             })
     }
 
+    /// A class clause called in an annotation, Init(...) or the like.
+    fn class_clause(&self, file: usize, e: &Expr) -> Option<String> {
+        use ruff_python_ast::visitor::{Visitor, walk_expr};
+        struct Calls<'r> {
+            reader: &'r Reader,
+            file: usize,
+            found: Option<String>,
+        }
+        impl<'a> Visitor<'a> for Calls<'_> {
+            fn visit_expr(&mut self, e: &'a Expr) {
+                if self.found.is_none()
+                    && let Some((m, _)) = self.reader.lib_call(self.file, e)
+                    && CLASS_CLAUSES.contains(&m.as_str())
+                {
+                    self.found = Some(m);
+                }
+                walk_expr(self, e);
+            }
+        }
+        let mut calls = Calls { reader: self, file, found: None };
+        calls.visit_expr(e);
+        calls.found
+    }
+
     /// Whether an annotation names anything of temporal_typing.
     fn mentions_lib(&self, file: usize, e: &Expr) -> bool {
         use ruff_python_ast::visitor::{Visitor, walk_expr};
@@ -669,6 +694,11 @@ impl Reader {
                         "Literal" => Ok(Type::Literal(args.iter().map(|a| literal(a)).collect::<Result<_, _>>()?)),
                         "Annotated" => {
                             let base = sub(args[0])?;
+                            if let Some((m, _)) =
+                                args[1..].iter().filter_map(|a| self.lib_call(file, a)).find(|(m, _)| !CLAUSES.contains(&m.as_str()))
+                            {
+                                return Err(format!("{m}(...) is not metadata a type takes"));
+                            }
                             let wheres = args[1..].iter().filter_map(|a| self.where_(file, a)).collect::<Result<Vec<_>, _>>()?;
                             Ok(if wheres.is_empty() { base } else { Type::Alias { name: String::new(), base: Box::new(base), wheres } })
                         }
@@ -837,6 +867,7 @@ impl Reader {
                 _ => {}
             }
         }
+        let decorated = decorator.is_some();
         let decorator = decorator.unwrap_or(None);
         let mut spec = Spec {
             name: c.name.id.to_string(),
@@ -866,7 +897,8 @@ impl Reader {
                             merge(&mut spec, b);
                         }
                     }
-                    Sym::Unresolved(m) => {
+                    // a base of what is no @spec is not read: no error
+                    Sym::Unresolved(m) if decorated => {
                         let loc = self.loc(file, base.range().start());
                         self.diag(
                             "unresolved-import",
@@ -924,6 +956,12 @@ impl Reader {
                 Stmt::AnnAssign(a) => {
                     let Expr::Name(n) = &*a.target else { continue };
                     let loc = self.loc(file, a.range.start());
+                    if let Some(clause) = self.class_clause(file, &a.annotation) {
+                        // as 0.2.0 had it
+                        let message = format!("a class clause goes in the class's @spec({}={clause}(...))", n.id);
+                        self.diag("misplaced-clause", loc, message, unit.clone());
+                        continue;
+                    }
                     let Some((role, mut inner, mut at)) = self.role(file, &a.annotation) else {
                         // a subscript of what is no name names nothing
                         if let Expr::Subscript(s) = &*a.annotation
@@ -944,10 +982,15 @@ impl Reader {
                     while let Some((_, i, f)) = self.role(at, &inner).filter(|r| r.0 == role && !matches!(r.1, Expr::Tuple(_))) {
                         (inner, at) = (i, f);
                     }
-                    if let Some((role, inner, _)) = self.role(at, &inner) {
+                    if let Some((other, inner, _)) = self.role(at, &inner) {
                         match inner {
-                            Expr::Tuple(_) => self.diag("unsupported", loc, format!("{role:?} takes one type: {role:?}[T]"), unit.clone()),
+                            Expr::Tuple(_) => {
+                                self.diag("unsupported", loc, format!("{other:?} takes one type: {other:?}[T]"), unit.clone())
+                            }
                             _ => self.diag("role-conflict", loc, format!("{} has two roles", n.id), unit.clone()),
+                        }
+                        if role != Role::Constant {
+                            spec.unread.push(n.id.to_string()); // refused, still a variable
                         }
                         continue;
                     }
@@ -1201,6 +1244,12 @@ impl Reader {
         let acts = pure.is_none()
             && (clauses.iter().any(|c| self.lib_call(file, c).is_some_and(|(m, _)| m == "Action"))
                 || spec.actions.iter().any(|a| a.name == name));
+        if acts && d.parameters.posonlyargs.is_empty() && d.parameters.args.is_empty() {
+            self.diag("unsupported", loc, format!("the action {name} takes self"), unit);
+            return;
+        }
+        // an override keeps its base's clauses: one Action, one Modifies along the MRO
+        let base = spec.actions.iter().find(|a| a.name == name).cloned();
         for c in clauses {
             let Some((m, call)) = self.lib_call(file, c) else { continue };
             let given = !call.arguments.is_empty(); // Action() has no predicate
@@ -1211,6 +1260,14 @@ impl Reader {
                 }
             }
             match m.as_str() {
+                "Action" if action.is_some() || base.is_some() => {
+                    let at = self.loc(file, c.range().start());
+                    self.diag("duplicate-clause", at, format!("{name} has more than one Action"), unit.clone());
+                }
+                "Modifies" if modifies.is_some() || base.as_ref().is_some_and(|b| b.modifies.is_some()) => {
+                    let at = self.loc(file, c.range().start());
+                    self.diag("duplicate-clause", at, format!("{name} has Modifies twice"), unit.clone());
+                }
                 "Action" => action = Some(given.then(|| self.predicate(file, call, &unit)).flatten()),
                 "Requires" => requires.extend(self.predicate(file, call, &unit)),
                 "Ensures" => ensures.extend(self.predicate(file, call, &unit)),
@@ -1262,18 +1319,8 @@ impl Reader {
             spec.operators.push(Operator { name, params, body: d.body.iter().cloned().collect(), returns, property: is_property, loc });
             return;
         }
-        // an override keeps its base's clauses: one Action, one Modifies along the MRO
-        let base = spec.actions.iter().find(|a| a.name == name).cloned();
         // a stub over a base's body is a body still: one that does nothing, as Python runs it
         let body = body.or_else(|| base.as_ref().and_then(|b| b.body.as_ref()).map(|_| d.body.iter().cloned().collect()));
-        if let Some(b) = &base {
-            if action.is_some() {
-                self.diag("duplicate-clause", loc.clone(), format!("{name} has more than one Action"), unit.clone());
-            }
-            if modifies.is_some() && b.modifies.is_some() {
-                self.diag("duplicate-clause", loc.clone(), format!("{name} has Modifies twice"), unit.clone());
-            }
-        }
         let Some(pred) = action.or_else(|| base.as_ref().map(|b| b.pred.clone())) else {
             for (m, at) in metas {
                 let message = format!("{m} without Action: mark {name} as an action with Action(...)");
@@ -1340,8 +1387,8 @@ impl Reader {
     fn mutator(&mut self, spec: &Spec, d: &ast::StmtFunctionDef, loc: Loc) {
         let name = d.name.id.as_str();
         let Some(state) = d.parameters.posonlyargs.iter().chain(&d.parameters.args).next() else { return };
-        if name.starts_with('_') {
-            return;
+        if name.starts_with('_') || spec.actions.iter().any(|a| a.name == name) {
+            return; // what overrides an action is one
         }
         let declared = |f: &String| spec.variables.iter().any(|v| &v.name == f) || spec.unread.contains(f);
         if let Some(v) = fields_written(&d.body, state.name()).into_iter().find(declared) {
@@ -1411,6 +1458,8 @@ impl Reader {
     // == Models ==
 
     fn model(&mut self, file: usize, stmt: usize) {
+        const FIELDS: [&str; 8] =
+            ["actions", "invariants", "properties", "constants", "domains", "state_constraint", "action_constraint", "check_deadlock"];
         let Stmt::Assign(a) = &self.files[file].body[stmt] else { return };
         let [Expr::Name(target)] = a.targets.as_slice() else { return };
         if !matches!(self.sym(file, &target.id), Sym::Def(f, s) if (f, s) == (file, stmt)) {
@@ -1441,6 +1490,11 @@ impl Reader {
             self.program.models.push(model);
             return;
         };
+        for kw in &call.arguments.keywords {
+            if let Some(arg) = kw.arg.as_ref().filter(|a| !FIELDS.contains(&a.as_str())) {
+                self.diag("bad-model", self.loc(file, kw.range.start()), format!("Model has no field {arg}"), unit.clone());
+            }
+        }
         let unit_of = match self.resolve(file, subject) {
             Sym::Def(f, s) => {
                 let named = match &self.files[f].body[s] {
@@ -1449,9 +1503,31 @@ impl Reader {
                     _ => String::new(),
                 };
                 let q = format!("{}.{named}", self.files[f].module);
+                // a function's own error, or one of its module where a type it reads does not read
+                let unread = self.program.function(&q).is_none();
+                let path = &self.files[f].path;
+                let refused = self.program.diagnostics.iter().any(|d| {
+                    d.severity == Severity::Error && (d.unit.as_ref() == Some(&q) || unread && d.unit.is_none() && &d.loc.path == path)
+                });
                 if self.class_def(f, s).is_some() {
                     self.spec_at(f, s, &q).map(|_| Unit::Spec(q))
-                } else if self.program.function(&q).is_some() {
+                } else if refused {
+                    // what refuses the function refuses the model: nothing more to say, but
+                    // where an error of the function's module does not reach the model's
+                    if unread && f != file {
+                        let at = self.loc(file, subject.range().start());
+                        self.diag("bad-model", at, format!("{named} cannot be read"), unit);
+                    }
+                    model.unit = Some(Unit::Contract(q));
+                    self.program.models.push(model);
+                    return;
+                } else if let Some(func) = self.program.function(&q) {
+                    if func.requires.is_empty() && func.ensures.is_empty() {
+                        let at = self.loc(file, subject.range().start());
+                        self.diag("bad-model", at, format!("{named} has no Requires or Ensures, so there is nothing to check"), unit);
+                        self.program.models.push(model);
+                        return;
+                    }
                     Some(Unit::Contract(q))
                 } else {
                     None
@@ -1478,11 +1554,15 @@ impl Reader {
         let mut explicit: (Option<Names>, Option<Names>, Option<Names>) = (None, None, None);
         let mut constant_locs: Names = Vec::new();
         let mut constants_at = loc.clone(); // where a constant not bound is reported
+        let mut constants_read = true;
         let mut domain_locs: Vec<(String, Loc)> = Vec::new();
         self.named_only(file, &call, "Model(**fields) is not supported; name each field", &unit);
         for kw in &call.arguments.keywords {
             let Some(arg) = kw.arg.as_ref().map(|a| a.id.to_string()) else { continue };
             let kloc = self.loc(file, kw.range.start());
+            if !FIELDS.contains(&arg.as_str()) {
+                continue; // reported above
+            }
             if matches!(u, Unit::Contract(_)) && arg != "domains" {
                 self.diag("bad-model", kloc, format!("a contract's model takes domains only, not {arg}"), unit.clone());
                 continue;
@@ -1517,6 +1597,7 @@ impl Reader {
                     constants_at = kloc.clone();
                     let Expr::Dict(d) = &kw.value else {
                         self.diag("bad-model", kloc, "constants is a dict of names".into(), unit.clone());
+                        constants_read = false;
                         continue;
                     };
                     for item in &d.items {
@@ -1527,6 +1608,10 @@ impl Reader {
                         let at = self.loc(file, k.range.start());
                         let k = k.value.to_str().to_string();
                         constant_locs.push((k.clone(), at));
+                        let Unit::Spec(q) = &u else { continue };
+                        if !self.specs[q].as_ref().is_some_and(|s| s.constants.iter().any(|c| c.name == k)) {
+                            continue; // no constant: its value unread
+                        }
                         // Symmetry(xs): the set of model values xs, Symmetry() an empty one
                         let symmetry = self.lib_call(file, &item.value).filter(|(m, _)| m == "Symmetry").map(|(_, c)| c);
                         let v = match symmetry.map(|c| &*c.arguments.args) {
@@ -1613,7 +1698,7 @@ impl Reader {
                     Expr::BooleanLiteral(b) => model.check_deadlock = b.value,
                     _ => self.diag("bad-model", kloc, "check_deadlock is True or False".into(), unit.clone()),
                 },
-                other => self.diag("bad-model", kloc, format!("Model has no field {other}"), unit.clone()),
+                _ => unreachable!("a field"),
             }
         }
         let by_type = std::mem::take(&mut model.domains);
@@ -1673,7 +1758,7 @@ impl Reader {
                         self.diag("bad-domain", at, format!("the constant {k} is not of its type: {v}"), unit.clone());
                     }
                 }
-                for c in &spec.constants {
+                for c in spec.constants.iter().filter(|_| constants_read) {
                     if c.default.is_none() && !model.constants.iter().any(|(k, _)| k == &c.name) {
                         self.diag(
                             "unbound-constant",

@@ -591,7 +591,10 @@ def check_contract(p: Program) -> Result:
     tuples: list[dict[str, Any]] = [{}]
     for param in f.params:
         values = [p.value(v) for v in m.domains[param.name]]
-        values = [v for v in values if all(bool(run(call, p.predicate(w), {w.params[0]: v})) for w in param.type.wheres)]
+        try:
+            values = [v for v in values if all(bool(run(call, p.predicate(w), {w.params[0]: v})) for w in param.type.wheres)]
+        except Failed as e:  # a Where that raises on the domain
+            return Result("FAIL", e.kind, "", first={(e.kind, "", 1)})
         tuples = [dict(t, **{param.name: v}) for t in tuples for v in values]
     if not tuples:
         return Result("ERROR", "vacuous", "")

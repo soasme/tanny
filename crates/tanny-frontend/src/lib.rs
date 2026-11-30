@@ -11,6 +11,7 @@ mod undefined;
 use std::path::{Path, PathBuf};
 
 pub use ir::*;
+pub use names::GIVEN;
 
 /// Everything read from the files given.
 #[derive(Debug, Default)]
