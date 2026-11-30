@@ -25,9 +25,14 @@ pub(crate) fn undefined(body: &[Stmt]) -> Vec<(TextSize, String)> {
     let mut out = Vec::new();
     let mut missing: HashSet<&str> = HashSet::new();
     let mut handled: HashSet<&str> = HashSet::new();
+    let mut local: HashSet<TextSize> = HashSet::new(); // reads of a function's or comprehension's own name
     for (i, s) in w.scopes.iter().enumerate() {
         for (name, at) in &s.reads {
-            if bound.contains(name.as_str()) || GIVEN.contains(&name.as_str()) || !w.global(i, name) {
+            if !w.global(i, name) {
+                local.insert(*at);
+                continue;
+            }
+            if bound.contains(name.as_str()) || GIVEN.contains(&name.as_str()) {
                 continue;
             }
             if w.in_class_comprehension(i) {
@@ -41,8 +46,9 @@ pub(crate) fn undefined(body: &[Stmt]) -> Vec<(TextSize, String)> {
     let mut names = Names { all: true, out: Vec::new() };
     names.visit_body(body);
     for name in missing.difference(&handled) {
-        // where it is first read, annotations and all
-        let at = names.out.iter().filter(|n| n.ctx == ExprContext::Load && n.id == *name).map(|n| n.start()).min().unwrap_or_default();
+        // where the module first reads it, annotations and all
+        let reads = names.out.iter().filter(|n| n.ctx == ExprContext::Load && n.id == *name && !local.contains(&n.start()));
+        let at = reads.map(|n| n.start()).min().unwrap_or_default();
         out.push((at, format!("'{name}' is not defined")));
     }
     out.extend(before_binding(body, &bound, lazy));
@@ -389,5 +395,43 @@ impl<'a> Visitor<'a> for Names<'a> {
             Expr::Lambda(_) if !self.all => {}
             _ => visitor::walk_expr(self, e),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::undefined;
+
+    /// The line and name of each name not defined, in order.
+    fn missing(source: &str) -> Vec<(usize, String)> {
+        let parsed = ruff_python_parser::parse_module(source).unwrap();
+        let mut out: Vec<(usize, String)> = undefined(&parsed.syntax().body)
+            .into_iter()
+            .map(|(at, why)| (source[..at.to_usize()].lines().count(), why.split('\'').nth(1).unwrap_or_default().to_string()))
+            .collect();
+        out.sort();
+        out
+    }
+
+    #[test]
+    fn where_the_module_reads_it() {
+        let source = "squares = [i * i for i in range(3)]
+leaked = i
+counted = [(last := k) for k in range(3)]
+after = last
+
+def doubled(n):
+    return n * 2
+
+halved = n // 2
+
+def make():
+    step = 2
+    class Inner:
+        steps = [step for _ in range(2)]
+        lost = [gone for _ in range(2)]
+";
+        let want = [(2, "i"), (9, "n"), (15, "gone")].map(|(l, n)| (l, n.to_string()));
+        assert_eq!(missing(source), want);
     }
 }
