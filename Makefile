@@ -18,7 +18,7 @@ TLC = $(JAVA) -Xss64m -XX:+UseParallelGC -cp $(abspath $(TLA_JAR)) tlc2.TLC
 LLVM ?= $(firstword $(wildcard /opt/homebrew/opt/llvm/bin/) $(dir $(shell command -v llvm-cov)))
 COV = $(OBJ)/cov
 # the share of tanny's code regions the layers run, below which coverage fails
-FLOOR = 86
+FLOOR = 89
 
 .PHONY: check test lint conformance oracle tla tla-oracle fuzz bench bench-check release coverage
 

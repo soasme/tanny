@@ -7,6 +7,7 @@ that `from typing import Nope` is the unknown-name it reports.
 Run it when the suite's pin moves. typing's names are this Python's.
 """
 
+import subprocess
 import sys
 from pathlib import Path
 
@@ -24,4 +25,6 @@ out = [
 for module, names in sorted(modules.items()):
     out.append(f'    ("{module}", &[{", ".join(chr(34) + n + chr(34) for n in sorted(names))}]),')
 out.append("];")
-(ROOT / "crates/tanny-frontend/src/names.rs").write_text("\n".join(out) + "\n")
+path = ROOT / "crates/tanny-frontend/src/names.rs"
+path.write_text("\n".join(out) + "\n")
+subprocess.run(["rustfmt", "--edition", "2024", str(path)], check=True)

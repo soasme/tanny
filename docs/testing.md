@@ -72,7 +72,9 @@ A case that differs is saved to `.obj/fuzz/`, with why, for `replay`.
 `make coverage` builds tanny for llvm-cov (rustc's LLVM: Homebrew's
 `llvm`, or `LLVM=dir/`), runs conformance, the oracle and the front-end's
 mutants with it, and reports each file's regions run; `.obj/cov/lines.txt`
-marks each line by how often, 0 for never. A line no layer runs is Python
+marks each line by how often, 0 for never. It fails when fewer than
+`FLOOR` percent of the regions run (89: 89.7% ran when it was set); raise
+it as coverage rises, never lower it to pass. A line no layer runs is Python
 tanny translates and nothing compares with Python: there the fuzzer found
 `any((1, 0))`, `set.update` of a tuple and `{*xs}`. Give the generator the
 construct, or a model in `tests/regress/`; a branch nothing can reach is
