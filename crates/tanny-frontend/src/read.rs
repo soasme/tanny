@@ -669,7 +669,7 @@ impl Reader {
                         "Literal" => Ok(Type::Literal(args.iter().map(|a| literal(a)).collect::<Result<_, _>>()?)),
                         "Annotated" => {
                             let base = sub(args[0])?;
-                            let wheres = args[1..].iter().filter_map(|a| self.where_(file, a)).collect::<Vec<_>>();
+                            let wheres = args[1..].iter().filter_map(|a| self.where_(file, a)).collect::<Result<Vec<_>, _>>()?;
                             Ok(if wheres.is_empty() { base } else { Type::Alias { name: String::new(), base: Box::new(base), wheres } })
                         }
                         other => Err(format!("{other}[...] is not a type a checker can check")),
@@ -711,9 +711,10 @@ impl Reader {
         }
     }
 
-    fn where_(&self, file: usize, e: &Expr) -> Option<Lambda> {
+    /// A `Where(...)` in an `Annotated`: its predicate, or why it is none.
+    fn where_(&self, file: usize, e: &Expr) -> Option<Result<Lambda, String>> {
         let (m, c) = self.lib_call(file, e)?;
-        (m == "Where").then(|| self.lambda_arg(file, c).ok()).flatten()
+        (m == "Where").then(|| self.lambda_arg(file, c).map_err(|(_, _, why)| why))
     }
 
     /// A clause's predicate and description, `Clause(lambda ..., "description")`,
@@ -931,6 +932,11 @@ impl Reader {
                         {
                             let message = format!("'{}' is not defined", &self.files[file].source[s.value.range()]);
                             self.diag("unknown-name", loc, message, unit.clone());
+                        } else if self.mentions_lib(file, &a.annotation)
+                            && let Err(m) = self.ty(file, &a.annotation)
+                        {
+                            // no role, yet temporal-typing's: Action[int] is no type
+                            self.diag("unsupported", loc, format!("{}: {m}", n.id), unit.clone());
                         }
                         continue;
                     };
@@ -1090,6 +1096,16 @@ impl Reader {
             self.mutator(spec, d, loc);
             return;
         };
+        // a subscript of what is no name names nothing: a plain method
+        if let Expr::Subscript(s) = returns
+            && !matches!(&*s.value, Expr::Name(_) | Expr::Attribute(_))
+            && self.mentions_lib(file, returns)
+        {
+            let message = format!("'{}' is not defined", &self.files[file].source[s.value.range()]);
+            self.diag("unknown-name", self.loc(file, s.value.range().start()), message, unit);
+            self.mutator(spec, d, loc);
+            return;
+        }
         // Refines[A]
         if let Expr::Subscript(s) = returns
             && self.lib(file, &s.value).as_deref() == Some("Refines")
@@ -1200,16 +1216,30 @@ impl Reader {
                 "Ensures" => ensures.extend(self.predicate(file, call, &unit)),
                 "Where" => where_ret.extend(self.predicate(file, call, &unit)),
                 "Modifies" => {
-                    modifies = Some(
-                        call.arguments
-                            .args
-                            .iter()
-                            .filter_map(|a| match a {
-                                Expr::StringLiteral(s) => Some(s.value.to_str().to_string()),
-                                _ => None,
-                            })
-                            .collect(),
-                    )
+                    let mut names: Vec<String> = Vec::new();
+                    for a in &call.arguments.args {
+                        let at = self.loc(file, a.range().start());
+                        let Expr::StringLiteral(v) = a else {
+                            self.diag("bad-clause", at, "Modifies takes variable names as string literals".into(), unit.clone());
+                            continue;
+                        };
+                        let v = v.value.to_str().to_string();
+                        let (code, message) = if spec.variables.iter().any(|f| f.name == v) || spec.unread.contains(&v) {
+                            if !names.contains(&v) {
+                                names.push(v);
+                                continue;
+                            }
+                            ("duplicate-clause", format!("Modifies names {v} twice"))
+                        } else if spec.constants.iter().any(|f| f.name == v) {
+                            ("bad-write", format!("Modifies names {v}, which is a constant, not a variable"))
+                        } else if methods.iter().any(|m| m.name.id == v) {
+                            ("bad-write", format!("Modifies names {v}, which is a method, not a variable"))
+                        } else {
+                            ("unknown-name", format!("Modifies names '{v}', which is not a variable"))
+                        };
+                        self.diag(code, at, message, unit.clone());
+                    }
+                    modifies = Some(names)
                 }
                 other => {
                     let l = self.loc(file, c.range().start());

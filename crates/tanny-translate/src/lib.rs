@@ -311,7 +311,11 @@ impl<'p> T<'p> {
             let params: Vec<String> = std::iter::once("S".to_string()).chain(op.params.iter().map(|p| format!("a_{}", p.name))).collect();
             defs.push(routine(&format!("P_{}", op.name), &op.name, &params, &start, &b));
         }
-        let selected: Vec<&Action> = spec.actions.iter().filter(|a| !own || self.model.actions.contains(&a.name)).collect();
+        let (selected, unselected): (Vec<&Action>, Vec<&Action>) =
+            spec.actions.iter().partition(|a| !own || self.model.actions.contains(&a.name));
+        for a in unselected {
+            self.action(spec, a)?; // what a body says wrong refuses each model of its specification
+        }
         let mut next = Vec::new();
         for a in &selected {
             for p in &a.params {
