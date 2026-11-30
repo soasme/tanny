@@ -122,56 +122,46 @@ def report(tally: Counter[str], n: int, bad: int) -> int:
     return 1 if bad else 0
 
 
-def diff(args) -> int:
-    rng = random.Random(args.seed)
-    tally: Counter[str] = Counter()
-    bad = 0
-    with tempfile.TemporaryDirectory() as tmp:
-        for i in range(args.runs):
-            src = generate.spec(random.Random(rng.getrandbits(64)))
-            path = Path(tmp) / f"case{i}.py"
-            path.write_text(src)
-            why = judge(args.tanny, path, tally)
-            if why is None:
-                continue
-            bad += 1
-            OUT.mkdir(parents=True, exist_ok=True)
-            saved = OUT / f"diff-{args.seed}-{i}.py"
-            saved.write_text(src + "\n# " + why.replace("\n", "\n# ") + "\n")
-            if args.verbose:
-                print(f"DIFF {saved.relative_to(ROOT)}: {why[:300]}", flush=True)
-    return report(tally, args.runs, bad)
-
-
-def one_case(exe: str, name: str, src: str) -> tuple[str, str, str | None, Counter[str]]:
+def one(exe: str, src: str) -> tuple[str | None, Counter[str]]:
     tally: Counter[str] = Counter()
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "case.py"
         path.write_text(src)
-        return name, src, judge(exe, path, tally), tally
+        return judge(exe, path, tally), tally
 
 
-def matrix(args) -> int:
-    """Each case of tests/matrix.py, on as many processes as there are cores."""
+def judged(args, cases: list[tuple[str, str]]) -> int:
+    """Judges each case, a name and a source, on as many processes as there
+    are cores; one that differs is saved as .obj/fuzz/NAME.py."""
     import concurrent.futures
-
-    import matrix as m
+    import itertools
 
     tally: Counter[str] = Counter()
-    cases = list(m.cases())
     bad = 0
     with concurrent.futures.ProcessPoolExecutor() as pool:
-        for i, (name, src, why, t) in enumerate(pool.map(one_case, [args.tanny] * len(cases), *zip(*cases), chunksize=4)):
+        results = pool.map(one, itertools.repeat(args.tanny), [src for _, src in cases], chunksize=4)
+        for (name, src), (why, t) in zip(cases, results):
             tally += t
             if why is None:
                 continue
             bad += 1
             OUT.mkdir(parents=True, exist_ok=True)
-            saved = OUT / f"matrix-{i}.py"
-            saved.write_text(f"# {name}\n{src}\n# " + why.replace("\n", "\n# ") + "\n")
+            saved = OUT / f"{name}.py"
+            saved.write_text(src + "\n# " + why.replace("\n", "\n# ") + "\n")
             if args.verbose:
-                print(f"DIFF {saved.relative_to(ROOT)} {name}: {why[:200]}", flush=True)
+                print(f"DIFF {saved.relative_to(ROOT)}: {why[:300]}", flush=True)
     return report(tally, len(cases), bad)
+
+
+def diff(args) -> int:
+    rng = random.Random(args.seed)
+    return judged(args, [(f"diff-{args.seed}-{i}", generate.spec(random.Random(rng.getrandbits(64)))) for i in range(args.runs)])
+
+
+def matrix(args) -> int:
+    import matrix as m
+
+    return judged(args, [(f"matrix-{i}", f"# {name}\n{src}") for i, (name, src) in enumerate(m.cases())])
 
 
 def models(path: Path) -> list[str]:
@@ -341,36 +331,48 @@ def finishes(exe: str, path: Path) -> bool:
         return False
 
 
+ENDLESS: dict[Path, bool] = {}  # an original with no verdict in time: alone, a file may be unbounded
+
+
+def crashes(exe: str, original: Path, text: str) -> tuple[str | None, Counter[str]]:
+    """Why tanny fails on a mutant of ``original``, if it does."""
+    tally: Counter[str] = Counter()
+    with tempfile.TemporaryDirectory() as tmp:
+        path = staged(Path(tmp), original, text)
+        try:
+            run = subprocess.run([exe, "check", "--json", str(path)], capture_output=True, text=True, timeout=TIMEOUT, cwd=path.parent)
+        except subprocess.TimeoutExpired:
+            if original not in ENDLESS:
+                ENDLESS[original] = not finishes(exe, staged(Path(tmp) / "original", original, original.read_text()))
+            if ENDLESS[original]:
+                tally["no verdict, nor of the original"] += 1
+                return None, tally
+            return f"no verdict in {TIMEOUT}s", tally
+    if run.returncode not in (0, 1, 2):
+        return f"exit {run.returncode}: {run.stderr[-1500:]}", tally
+    why = None
+    for v in json.loads(run.stdout)["verdicts"]:
+        tally[v["verdict"] + (" " + v["kind"] if v["verdict"] == "ERROR" else "")] += 1
+        if v["kind"] == "internal":
+            why = f"{v['model']}: {v['detail'][:600]}"
+    return why, tally
+
+
 def crash(args) -> int:
+    import concurrent.futures
+
     rng = random.Random(args.seed)
     files = [f for f in corpus() if "Model(" in f.read_text()]
+    cases = []
+    for _ in range(args.runs):
+        original = rng.choice(files)
+        cases.append((original, mutate(original.read_text(), random.Random(rng.getrandbits(64)))))
     tally: Counter[str] = Counter()
     bad = 0
-    endless: dict[Path, bool] = {}  # an original with no verdict in time: alone, a file may be unbounded
-    with tempfile.TemporaryDirectory() as tmp:
-        for i in range(args.runs):
-            original = rng.choice(files)
-            text = mutate(original.read_text(), random.Random(rng.getrandbits(64)))
-            path = staged(Path(tmp), original, text)
-            try:
-                run = subprocess.run([args.tanny, "check", "--json", str(path)], capture_output=True, text=True,
-                                     timeout=TIMEOUT, cwd=path.parent)
-            except subprocess.TimeoutExpired:
-                if original not in endless:
-                    endless[original] = not finishes(args.tanny, staged(Path(tmp), original, original.read_text()))
-                if endless[original]:
-                    tally["no verdict, nor of the original"] += 1
-                    continue
-                why = f"no verdict in {TIMEOUT}s"
-            else:
-                why = None
-                if run.returncode not in (0, 1, 2):
-                    why = f"exit {run.returncode}: {run.stderr[-1500:]}"
-                else:
-                    for v in json.loads(run.stdout)["verdicts"]:
-                        tally[v["verdict"] + (" " + v["kind"] if v["verdict"] == "ERROR" else "")] += 1
-                        if v["kind"] == "internal":
-                            why = f"{v['model']}: {v['detail'][:600]}"
+    with concurrent.futures.ProcessPoolExecutor() as pool:
+        results = pool.map(crashes, [args.tanny] * len(cases), *zip(*cases), chunksize=4)
+        for i, ((original, text), (why, t)) in enumerate(zip(cases, results)):
+            tally += t
             if why is None:
                 continue
             bad += 1

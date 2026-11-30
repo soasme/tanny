@@ -3,6 +3,7 @@
 Expected:
     seen_again: FAIL runtime
     state_failed: FAIL runtime
+    overflowed: ERROR unsupported
 """
 
 from dataclasses import dataclass
@@ -32,3 +33,5 @@ class StateFailed:
 
 seen_again = Model(SeenAgain, check_deadlock=False, action_constraint=lambda s: (1,).index(s.n + 1) == 0 and prime(s.n) != 7)
 state_failed = Model(StateFailed, check_deadlock=False, state_constraint=lambda s: (0, 1).index(s.n) >= 0)
+# TLC reports the overflow as an exception there, its message past the first lines
+overflowed = Model(SeenAgain, check_deadlock=False, action_constraint=lambda s: prime(s.n) - (2147483647 - s.n) * 2 < 9)

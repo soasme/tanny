@@ -1099,22 +1099,29 @@ impl<'p> T<'p> {
                 }),
             }
         };
-        let set_of = |this: &Self, i: usize| -> Result<String> {
+        // the argument as a set, and the type of the receiver's members with its
+        let set_of = |this: &Self, i: usize| -> Result<(String, Type)> {
             let (t, ty) = arg(i)?;
-            this.comparable(cx, &args[i], &elem(&vt).unwrap_or(ANY), &elem(&ty).unwrap_or(ANY))?;
-            this.as_set(cx, &args[i], &t, &ty)
+            let (mine, its) = (elem(&vt).unwrap_or(ANY), elem(&ty).unwrap_or(ANY));
+            this.comparable(cx, &args[i], &mine, &its)?;
+            this.keys(cx, &args[i], &its)?;
+            let Type::Set { frozen, .. } = vt.bare() else { unreachable!("a set's method") };
+            Ok((this.as_set(cx, &args[i], &t, &ty)?, Type::Set { elem: Box::new(join(mine, its)), frozen: *frozen }))
         };
         Ok(match (vt.bare(), a.attr.id.as_str()) {
-            (Type::Set { .. }, "union") => (format!("({v} \\cup {})", set_of(self, 0)?), vt),
-            (Type::Set { .. }, "intersection") => (format!("({v} \\cap {})", set_of(self, 0)?), vt),
-            (Type::Set { .. }, "difference") => (format!("({v} \\ {})", set_of(self, 0)?), vt),
-            (Type::Set { .. }, "symmetric_difference") => {
-                let o = set_of(self, 0)?;
-                (format!("(({v} \\ {o}) \\cup ({o} \\ {v}))"), vt)
+            (Type::Set { .. }, "union") => {
+                let (o, ty) = set_of(self, 0)?;
+                (format!("({v} \\cup {o})"), ty)
             }
-            (Type::Set { .. }, "issubset") => (format!("({v} \\subseteq {})", set_of(self, 0)?), Type::Bool),
-            (Type::Set { .. }, "issuperset") => (format!("({} \\subseteq {v})", set_of(self, 0)?), Type::Bool),
-            (Type::Set { .. }, "isdisjoint") => (format!("({v} \\cap {} = {{}})", set_of(self, 0)?), Type::Bool),
+            (Type::Set { .. }, "intersection") => (format!("({v} \\cap {})", set_of(self, 0)?.0), vt),
+            (Type::Set { .. }, "difference") => (format!("({v} \\ {})", set_of(self, 0)?.0), vt),
+            (Type::Set { .. }, "symmetric_difference") => {
+                let (o, ty) = set_of(self, 0)?;
+                (format!("(({v} \\ {o}) \\cup ({o} \\ {v}))"), ty)
+            }
+            (Type::Set { .. }, "issubset") => (format!("({v} \\subseteq {})", set_of(self, 0)?.0), Type::Bool),
+            (Type::Set { .. }, "issuperset") => (format!("({} \\subseteq {v})", set_of(self, 0)?.0), Type::Bool),
+            (Type::Set { .. }, "isdisjoint") => (format!("({v} \\cap {} = {{}})", set_of(self, 0)?.0), Type::Bool),
             (Type::Set { .. } | Type::Seq { list: true, .. } | Type::Dict(..), "copy") => (v, vt),
             (Type::Dict(k, _), "keys") => (format!("DOMAIN {v}"), Type::Set { elem: k.clone(), frozen: false }),
             // the dict itself, its values counted by key
@@ -1210,5 +1217,97 @@ impl Flatten for Type {
             }
             t => t,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn seq(elem: Type, list: bool) -> Type {
+        Type::Seq { elem: Box::new(elem), list }
+    }
+    fn set(elem: Type, frozen: bool) -> Type {
+        Type::Set { elem: Box::new(elem), frozen }
+    }
+    fn dict(k: Type, v: Type) -> Type {
+        Type::Dict(Box::new(k), Box::new(v))
+    }
+    fn union(ps: &[Type]) -> Type {
+        Type::Union(ps.to_vec())
+    }
+
+    #[test]
+    fn what_tla_cannot_compare() {
+        use Type::{Bool, Int, None, Str};
+        // TLA⁺ compares values of one kind; Python, any two
+        for (a, b) in [
+            (Int, Bool),
+            (Int, Str),
+            (seq(Int, false), seq(Bool, false)),
+            (seq(seq(Int, true), false), seq(seq(Int, false), false)), // [1] inside, (1,) inside
+            (set(Int, true), set(Str, false)),
+            (dict(Int, Int), dict(Int, Bool)),
+            (union(&[Int, Str]), Int),
+        ] {
+            assert!(clash(&a, &b) && clash(&b, &a), "{a:?} with {b:?}");
+        }
+        for (a, b) in [
+            (Int, Int),
+            (Int, None),
+            (union(&[Int, None]), Int),
+            (seq(Int, true), seq(Int, true)),
+            (set(Int, true), set(Int, false)), // a set equals a frozenset of its members
+            (dict(Str, Int), dict(Str, Int)),
+            (ANY, Int),
+            (ANY, Str),
+        ] {
+            assert!(!clash(&a, &b) && !clash(&b, &a), "{a:?} with {b:?}");
+        }
+    }
+
+    #[test]
+    fn what_python_hashes() {
+        use Type::{Bool, Int, None, Str};
+        for t in [Int, Bool, Str, None, seq(Int, false), set(Int, true), seq(set(Int, true), false), ANY] {
+            assert!(hashable(&t), "{t:?}");
+        }
+        for t in [
+            seq(Int, true),
+            set(Int, false),
+            dict(Int, Int),
+            Type::Values(Box::new(Int)),
+            seq(seq(Int, true), false), // a tuple holding a list
+            union(&[Int, seq(Int, true)]),
+        ] {
+            assert!(!hashable(&t), "{t:?}");
+        }
+    }
+
+    #[test]
+    fn values_either_of_two_types_gives() {
+        use Type::{Int, None, Str};
+        assert_eq!(join(ANY, Int), Int);
+        assert_eq!(join(Int, ANY), Int);
+        assert_eq!(join(Int, Int), Int);
+        assert_eq!(join(Int, None), union(&[Int, None]));
+        assert_eq!(join(union(&[Int, None]), union(&[None, Str])), union(&[Int, None, Str]));
+        assert_eq!(join(seq(Int, true), seq(Str, false)), seq(union(&[Int, Str]), true));
+        // set | frozenset is a set, frozenset | set a frozenset: the left's
+        assert_eq!(join(set(Int, false), set(Int, true)), set(Int, false));
+        assert_eq!(join(set(Int, true), set(Int, false)), set(Int, true));
+    }
+
+    #[test]
+    fn values_never_equal() {
+        use Type::{Bool, Int, None, Str};
+        // Python: True == 1, [1] != (1,), {} != set()
+        assert!(!never_equal(&Int, &Bool));
+        assert!(never_equal(&seq(Int, true), &seq(Int, false)));
+        assert!(never_equal(&dict(Int, Int), &set(Int, true)));
+        assert!(never_equal(&Str, &Int));
+        assert!(never_equal(&None, &Int));
+        assert!(!never_equal(&union(&[Int, Str]), &Int));
+        assert!(!never_equal(&ANY, &Int));
     }
 }

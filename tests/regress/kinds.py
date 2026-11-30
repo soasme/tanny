@@ -11,6 +11,7 @@ Expected:
     repeated: PASS
     nothing: FAIL runtime
     flags: PASS
+    widened: PASS
 """
 
 from dataclasses import dataclass, field
@@ -91,6 +92,16 @@ class Flags:
         self.b = not self.b
 
 
+# union's members are the receiver's and its argument's: ints, not none
+@spec(some=Invariant(lambda s: any(frozenset().union(s.xs)) == (s.xs != frozenset({0}))))
+@dataclass
+class Widened:
+    xs: State[frozenset[int]] = frozenset({0})
+
+    def go(self) -> Annotated[None, Action()]:
+        self.xs = frozenset({0, -1}) if self.xs == frozenset({0}) else frozenset({0})
+
+
 unhashed = Model(Unhashed)
 spread = Model(Spread)
 frozen = Model(Frozen)
@@ -99,3 +110,4 @@ viewed = Model(Viewed)
 repeated = Model(Repeated)
 nothing = Model(Nothing)
 flags = Model(Flags)
+widened = Model(Widened)

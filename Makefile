@@ -17,6 +17,8 @@ TLC = $(JAVA) -Xss64m -XX:+UseParallelGC -cp $(abspath $(TLA_JAR)) tlc2.TLC
 # llvm-profdata and llvm-cov of rustc's LLVM (rustc -vV), for coverage
 LLVM ?= $(firstword $(wildcard /opt/homebrew/opt/llvm/bin/) $(dir $(shell command -v llvm-cov)))
 COV = $(OBJ)/cov
+# the share of tanny's code regions the layers run, below which coverage fails
+FLOOR = 86
 
 .PHONY: check test lint conformance oracle tla tla-oracle fuzz bench bench-check release coverage
 
@@ -51,19 +53,22 @@ fuzz: release
 	$(PY) tests/fuzz.py crash $(TANNY) --runs $(RUNS) --seed $(SEED) -v
 
 # which of tanny's code conformance, the oracle and the front-end's mutants
-# run: $(COV)/lines.txt marks each line by how often, 0 for never
+# run: $(COV)/lines.txt marks each line by how often, 0 for never; fails
+# when fewer than FLOOR% of its regions run
 coverage:
 	rm -rf $(COV)/prof
 	LLVM_PROFILE_FILE=$(abspath $(COV))/build/%p-%m.profraw RUSTFLAGS="-C instrument-coverage" CARGO_TARGET_DIR=$(COV) cargo build --release -p tanny
 	export LLVM_PROFILE_FILE=$(abspath $(COV))/prof/%p-%m.profraw; \
 	python3 scripts/conformance.py $(COV)/release/tanny $(SUITE)/tests/checker $(SUITE)/examples tests/regress; \
 	$(PY) tests/fuzz.py replay $(COV)/release/tanny tests/regress/*.py; \
-	$(PY) tests/fuzz.py matrix $(COV)/release/tanny; \
+	$(PY) tests/fuzz.py matrix $(COV)/release/tanny > /dev/null; \
 	$(PY) tests/fuzz.py diff $(COV)/release/tanny --runs $(RUNS) --seed $(SEED); \
 	$(PY) tests/fuzz.py frontend $(COV)/release/tanny --runs $(RUNS) --seed $(SEED) > /dev/null || true
 	$(LLVM)llvm-profdata merge -sparse $(COV)/prof/*.profraw -o $(COV)/tanny.profdata
 	$(LLVM)llvm-cov show $(COV)/release/tanny -instr-profile=$(COV)/tanny.profdata --sources $(wildcard crates/*/src/*.rs) > $(COV)/lines.txt
-	$(LLVM)llvm-cov report $(COV)/release/tanny -instr-profile=$(COV)/tanny.profdata --sources $(wildcard crates/*/src/*.rs)
+	$(LLVM)llvm-cov report $(COV)/release/tanny -instr-profile=$(COV)/tanny.profdata --sources $(wildcard crates/*/src/*.rs) \
+	  | tee $(COV)/report.txt
+	awk '/^TOTAL/ { sub("%", "", $$4); if ($$4 < $(FLOOR)) { print "regions run: " $$4 "% < $(FLOOR)%"; exit 1 } }' $(COV)/report.txt
 
 # the TLA+ models of tanny's logic, and the bugs planted in them
 tla: $(MANYAN)

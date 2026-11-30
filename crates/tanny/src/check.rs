@@ -293,8 +293,9 @@ fn tagged(v: &mut Verdict, m: &[String]) {
 fn rejected(v: &mut Verdict, o: &manyan::Outcome) {
     let error = first_error(&o.output);
     v.verdict = "ERROR";
-    // Python's integers have no bound; TLA⁺'s do
-    if error.contains("Overflow when computing") || error.contains("can't handle a number this big") {
+    // Python's integers have no bound; TLA⁺'s do. Where TLC reports it as an
+    // exception, in an action constraint, the message is past its first lines.
+    if o.output.contains("Overflow when computing") || o.output.contains("can't handle a number this big") {
         v.kind = Some("unsupported".into());
         v.detail = format!("an integer past what TLA⁺ holds: {error}");
         return;
