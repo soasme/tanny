@@ -674,7 +674,7 @@ impl Reader {
                 Some(Lambda {
                     params: d.parameters.iter_non_variadic_params().map(|p| p.parameter.name.id.to_string()).collect(),
                     body,
-                    loc: self.loc(f, d.range.start()),
+                    loc: self.loc(f, d.name.range.start()),
                     description: None,
                 })
             }
@@ -731,7 +731,7 @@ impl Reader {
             operators: Vec::new(),
             refinements: Vec::new(),
             bases: Vec::new(),
-            loc: self.loc(file, c.range.start()),
+            loc: self.loc(file, c.name.range.start()),
         };
         // bases first, in Python's order
         for base in c.arguments.iter().flat_map(|a| a.args.iter()).rev() {
@@ -943,10 +943,10 @@ impl Reader {
     fn method(&mut self, file: usize, spec: &mut Spec, d: &ast::StmtFunctionDef, methods: &[ast::StmtFunctionDef]) {
         let unit = Some(spec.qualname.clone());
         let name = d.name.id.to_string();
-        let loc = self.loc(file, d.range.start());
+        let loc = self.loc(file, d.name.range.start()); // the def line, as Python has it, not a decorator's
         let body = if d.body.iter().all(is_docstring_or_ellipsis) { None } else { Some(d.body.iter().cloned().collect::<Vec<_>>()) };
         let Some(returns) = d.returns.as_deref() else {
-            self.mutator(spec, d, methods, loc);
+            self.mutator(spec, d, loc);
             return;
         };
         // Refines[A]
@@ -1050,7 +1050,8 @@ impl Reader {
             let returns = match self.ty(file, t) {
                 Ok(t) => t,
                 Err(m) => {
-                    self.diag("unsupported", loc, format!("{name}: {m}"), unit);
+                    self.diag("unsupported", loc.clone(), format!("{name}: {m}"), unit);
+                    self.mutator(spec, d, loc); // a method with no annotation read
                     return;
                 }
             };
@@ -1072,7 +1073,7 @@ impl Reader {
             if !requires.is_empty() || !ensures.is_empty() {
                 self.diag("misplaced-clause", loc, format!("{name} has clauses but no Action"), unit);
             } else {
-                self.mutator(spec, d, methods, loc);
+                self.mutator(spec, d, loc);
             }
             return;
         };
@@ -1081,7 +1082,8 @@ impl Reader {
             Ok(t) if where_ret.is_empty() => t,
             Ok(t) => Type::Alias { name: String::new(), base: Box::new(t), wheres: where_ret },
             Err(m) => {
-                self.diag("unsupported", loc, format!("{name}: {m}"), unit);
+                self.diag("unsupported", loc.clone(), format!("{name}: {m}"), unit);
+                self.mutator(spec, d, loc); // a method with no annotation read
                 return;
             }
         };
@@ -1126,18 +1128,16 @@ impl Reader {
         spec.actions.push(action);
     }
 
-    fn mutator(&mut self, spec: &Spec, d: &ast::StmtFunctionDef, methods: &[ast::StmtFunctionDef], loc: Loc) {
+    /// A public method, no action, that changes a variable itself: no check covers it.
+    fn mutator(&mut self, spec: &Spec, d: &ast::StmtFunctionDef, loc: Loc) {
         let name = d.name.id.as_str();
+        let Some(state) = d.parameters.posonlyargs.iter().chain(&d.parameters.args).next() else { return };
         if name.starts_with('_') {
             return;
         }
-        if !self_writes(&d.body, methods, &mut HashSet::new()).is_empty() {
-            self.warn(
-                "unannotated-mutator",
-                loc,
-                format!("{name} writes state but is no action: no check covers it"),
-                Some(spec.qualname.clone()),
-            );
+        if let Some(v) = fields_written(&d.body, state.name()).into_iter().find(|f| spec.variables.iter().any(|v| &v.name == f)) {
+            let message = format!("{name} changes {v} but is no action: no check covers it");
+            self.warn("unannotated-mutator", loc, message, Some(spec.qualname.clone()));
         }
     }
 
@@ -1171,7 +1171,7 @@ impl Reader {
                 _ => {}
             }
         }
-        let loc = self.loc(file, d.range.start());
+        let loc = self.loc(file, d.name.range.start()); // the def line, as Python has it, not a decorator's
         let params = self.params(file, &d, false, &unit);
         for (l, result) in requires.iter().map(|l| (l, false)).chain(ensures.iter().map(|l| (l, true))) {
             for p in &l.params {
@@ -1961,6 +1961,68 @@ fn self_writes(body: &[Stmt], methods: &[ast::StmtFunctionDef], seen: &mut HashS
             }
         }
     }
+    v.out
+}
+
+/// Each field of `state` that `body` assigns, deletes from or changes in
+/// place, as `self.x[k].append(v)` does: in the body itself, as
+/// temporal-typing's front-end has it, not in the methods it calls.
+fn fields_written(body: &[Stmt], state: &str) -> Vec<String> {
+    use ruff_python_ast::visitor::{Visitor, walk_expr, walk_stmt};
+    struct V<'s> {
+        state: &'s str,
+        out: Vec<String>,
+    }
+    impl V<'_> {
+        /// `x` of `state.x`, `state.x[k]` or `state.x.y`, anywhere in `target`.
+        fn target(&mut self, target: &Expr) {
+            let parts = match target {
+                Expr::Tuple(ast::ExprTuple { elts, .. }) | Expr::List(ast::ExprList { elts, .. }) => elts.iter().collect(),
+                t => vec![t],
+            };
+            for mut e in parts {
+                if let Expr::Starred(s) = e {
+                    e = &s.value;
+                }
+                if matches!(e, Expr::Tuple(_) | Expr::List(_)) {
+                    self.target(e);
+                    continue;
+                }
+                while let Expr::Attribute(ast::ExprAttribute { value, .. }) | Expr::Subscript(ast::ExprSubscript { value, .. }) = e {
+                    if let (Expr::Attribute(a), Expr::Name(n)) = (e, &**value)
+                        && n.id.as_str() == self.state
+                    {
+                        self.out.push(a.attr.id.to_string());
+                        break;
+                    }
+                    e = value;
+                }
+            }
+        }
+    }
+    impl<'a> Visitor<'a> for V<'_> {
+        fn visit_stmt(&mut self, s: &'a Stmt) {
+            match s {
+                Stmt::Assign(a) => a.targets.iter().for_each(|t| self.target(t)),
+                Stmt::Delete(d) => d.targets.iter().for_each(|t| self.target(t)),
+                Stmt::AugAssign(a) => self.target(&a.target),
+                Stmt::AnnAssign(a) => self.target(&a.target),
+                _ => {}
+            }
+            walk_stmt(self, s);
+        }
+        fn visit_expr(&mut self, e: &'a Expr) {
+            if let Expr::Call(c) = e
+                && let Expr::Attribute(a) = &*c.func
+                && MUTATORS.contains(&a.attr.id.as_str())
+            {
+                self.target(&a.value);
+            }
+            walk_expr(self, e);
+        }
+    }
+    let mut v = V { state, out: Vec::new() };
+    v.visit_body(body);
     v.out
 }
 
