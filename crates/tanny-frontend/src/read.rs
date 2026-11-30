@@ -174,7 +174,9 @@ impl Reader {
                 if !matches!(self.sym(f, &name), Sym::Def(g, t) if (g, t) == (f, s)) {
                     continue;
                 }
-                if let Stmt::ClassDef(c) = &self.files[f].body[s] {
+                if let Stmt::ClassDef(c) = &self.files[f].body[s]
+                    && self.declares(f, c)
+                {
                     let q = format!("{}.{}", self.files[f].module, c.name.id);
                     self.spec_at(f, s, &q);
                 }
@@ -530,8 +532,9 @@ impl Reader {
         }
     }
 
-    /// Whether a class is a specification without @spec: a field has a
-    /// role, or a method's annotation names temporal_typing.
+    /// Whether a class declares a specification: @spec, a field with a
+    /// role, or a method's annotation that names temporal_typing. A model
+    /// or a refinement reads any class it names as one.
     fn declares(&self, file: usize, c: &ast::StmtClassDef) -> bool {
         use ruff_python_ast::visitor::{Visitor, walk_expr};
         struct Names<'r> {
@@ -545,15 +548,17 @@ impl Reader {
                 walk_expr(self, e);
             }
         }
-        c.body.iter().any(|s| match s {
-            Stmt::AnnAssign(a) => self.role(file, &a.annotation).is_some(),
-            Stmt::FunctionDef(d) => d.returns.as_deref().is_some_and(|r| {
-                let mut names = Names { reader: self, file, found: false };
-                names.visit_expr(r);
-                names.found
-            }),
-            _ => false,
-        })
+        let spec = |e: &Expr| self.lib(file, e).as_deref() == Some("spec");
+        c.decorator_list.iter().any(|d| spec(&d.expression) || matches!(&d.expression, Expr::Call(c) if spec(&c.func)))
+            || c.body.iter().any(|s| match s {
+                Stmt::AnnAssign(a) => self.role(file, &a.annotation).is_some(),
+                Stmt::FunctionDef(d) => d.returns.as_deref().is_some_and(|r| {
+                    let mut names = Names { reader: self, file, found: false };
+                    names.visit_expr(r);
+                    names.found
+                }),
+                _ => false,
+            })
     }
 
     fn class_def(&self, file: usize, stmt: usize) -> Option<&ast::StmtClassDef> {
@@ -755,7 +760,7 @@ impl Reader {
             return s.clone();
         }
         self.specs.insert(qualname.to_string(), None); // a cycle of bases reads as no specification
-        let spec = self.read_spec(file, stmt, qualname, true);
+        let spec = self.read_spec(file, stmt, qualname);
         self.specs.insert(qualname.to_string(), spec.clone());
         spec
     }
@@ -763,19 +768,21 @@ impl Reader {
     /// A base's declarations: a specification's, or a class's without
     /// @spec whose annotations name temporal_typing, a Protocol's.
     fn base_at(&mut self, file: usize, stmt: usize, qualname: &str) -> Option<Spec> {
-        if let Some(spec) = self.spec_at(file, stmt, qualname) {
+        if self.class_def(file, stmt).is_some_and(|c| self.declares(file, c))
+            && let Some(spec) = self.spec_at(file, stmt, qualname)
+        {
             return Some(spec);
         }
         if let Some(b) = self.bases.get(qualname) {
             return b.clone();
         }
         self.bases.insert(qualname.to_string(), None);
-        let base = self.read_spec(file, stmt, qualname, false);
+        let base = self.read_spec(file, stmt, qualname);
         self.bases.insert(qualname.to_string(), base.clone());
         base
     }
 
-    fn read_spec(&mut self, file: usize, stmt: usize, qualname: &str, decorated: bool) -> Option<Spec> {
+    fn read_spec(&mut self, file: usize, stmt: usize, qualname: &str) -> Option<Spec> {
         let c = self.class_def(file, stmt)?.clone();
         let unit = Some(qualname.to_string());
         let mut decorator = None;
@@ -785,9 +792,6 @@ impl Reader {
                 e if self.lib(file, e).as_deref() == Some("spec") => decorator = Some(None),
                 _ => {}
             }
-        }
-        if decorated && decorator.is_none() && !self.declares(file, &c) {
-            return None;
         }
         let decorator = decorator.unwrap_or(None);
         let mut spec = Spec {
@@ -1239,6 +1243,7 @@ impl Reader {
             Expr::Subscript(s) if self.lib(file, &s.value).as_deref() == Some("Pure") => &*s.slice,
             r => r,
         };
+        let returns = self.ty(file, ret).ok()?; // a type it cannot read: no function, its clauses unread
         let (mut requires, mut ensures, mut wheres) = (Vec::new(), Vec::new(), Vec::new());
         for c in clauses {
             let Some((m, call)) = self.lib_call(file, c) else { continue };
@@ -1258,10 +1263,9 @@ impl Reader {
                 }
             }
         }
-        let returns = match self.ty(file, ret) {
-            Ok(t) if wheres.is_empty() => t,
-            Ok(t) => Type::Alias { name: String::new(), base: Box::new(t), wheres },
-            Err(_) => return None,
+        let returns = match wheres.is_empty() {
+            true => returns,
+            false => Type::Alias { name: String::new(), base: Box::new(returns), wheres },
         };
         Some(Function {
             name: d.name.id.to_string(),
@@ -1344,6 +1348,7 @@ impl Reader {
         model.unit = Some(u.clone());
         let mut explicit: (Option<Names>, Option<Names>, Option<Names>) = (None, None, None);
         let mut constant_locs: Names = Vec::new();
+        let mut constants_at = loc.clone(); // where a constant not bound is reported
         let mut domain_locs: Vec<(String, Loc)> = Vec::new();
         self.named_only(file, &call, "Model(**fields) is not supported; name each field", &unit);
         for kw in &call.arguments.keywords {
@@ -1380,6 +1385,7 @@ impl Reader {
                     }
                 }
                 "constants" => {
+                    constants_at = kloc.clone();
                     let Expr::Dict(d) = &kw.value else {
                         self.diag("bad-model", kloc, "constants is a dict of names".into(), unit.clone());
                         continue;
@@ -1416,19 +1422,33 @@ impl Reader {
                     };
                     for item in &d.items {
                         let key = match &item.key {
-                            Some(Expr::Name(n)) => n.id.to_string(),
+                            Some(k @ Expr::Name(n)) => match self.ty(file, k) {
+                                Ok(_) => n.id.to_string(),
+                                Err(m) => {
+                                    self.diag("unsupported", self.loc(file, n.range.start()), m, unit.clone());
+                                    continue;
+                                }
+                            },
                             Some(Expr::NoneLiteral(_)) => "None".into(),
-                            _ => {
+                            Some(Expr::StringLiteral(_)) | None => {
                                 self.diag("bad-model", kloc.clone(), "domains are keyed by type, not by name".into(), unit.clone());
                                 continue;
                             }
+                            Some(k) => {
+                                let message = format!("{} names no type", &self.files[file].source[k.range()]);
+                                self.diag("unknown-name", self.loc(file, k.range().start()), message, unit.clone());
+                                continue;
+                            }
                         };
-                        if own_domains {
-                            domain_locs
-                                .push((key.clone(), self.loc(file, item.key.as_ref().map_or(item.value.range(), |k| k.range()).start())));
-                        }
                         match self.value(file, &item.value) {
-                            Ok(Value::List(xs) | Value::Tuple(xs) | Value::Set(xs)) => model.domains.push((key, xs)),
+                            Ok(Value::List(xs) | Value::Tuple(xs) | Value::Set(xs)) => {
+                                // a domain that reads, which a parameter may use
+                                if own_domains {
+                                    let at = item.key.as_ref().map_or(item.value.range(), |k| k.range()).start();
+                                    domain_locs.push((key.clone(), self.loc(file, at)));
+                                }
+                                model.domains.push((key, xs))
+                            }
                             Ok(_) => self.diag(
                                 "bad-domain",
                                 kloc.clone(),
@@ -1508,7 +1528,12 @@ impl Reader {
                 has(&constant_locs, "constant", self, &constants);
                 for c in &spec.constants {
                     if c.default.is_none() && !model.constants.iter().any(|(k, _)| k == &c.name) {
-                        self.diag("unbound-constant", loc.clone(), format!("constant {} is not bound in constants", c.name), unit.clone());
+                        self.diag(
+                            "unbound-constant",
+                            constants_at.clone(),
+                            format!("constant {} is not bound in constants", c.name),
+                            unit.clone(),
+                        );
                     }
                 }
                 if model.actions.is_empty() {
@@ -1535,6 +1560,7 @@ impl Reader {
                         }
                     }
                 }
+                model.symmetry.retain(|n| constants.contains(n));
                 if !model.symmetry.is_empty() && (!model.properties.is_empty() || !spec.refinements.is_empty()) {
                     self.warn(
                         "symmetry-dropped",
