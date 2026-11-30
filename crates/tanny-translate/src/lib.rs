@@ -76,6 +76,7 @@ pub(crate) fn tla_value(v: &Value) -> String {
     let all = |xs: &[Value]| xs.iter().map(tla_value).collect::<Vec<_>>().join(", ");
     match v {
         Value::Bool(b) => if *b { "TRUE" } else { "FALSE" }.into(),
+        Value::Int(i) if *i < 0 => format!("({i})"), // x * (-2), -(-2)
         Value::Int(i) => i.to_string(),
         Value::Str(s) => format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"")),
         Value::None => "None".into(),

@@ -155,7 +155,12 @@ impl<'p> T<'p> {
     /// An expression's truth, as Python tests it.
     pub(crate) fn truth(&self, cx: &Cx, e: &Expr) -> Result<String> {
         let (t, ty) = self.expr(cx, e)?;
-        Ok(truthy(&t, &ty))
+        self.test(cx, e, &t, &ty)
+    }
+
+    /// Python's truth of `t`, a value of `ty`, as a boolean.
+    fn test(&self, cx: &Cx, at: &Expr, t: &str, ty: &Type) -> Result<String> {
+        truthy(t, ty).ok_or_else(|| self.unsupported(cx, at, "the truth of a value of either of two types"))
     }
 
     /// A sequence of numbers to add: its bools as 1 and 0, as Python adds
@@ -482,8 +487,8 @@ impl<'p> T<'p> {
         // an operand, as Python gives one
         let mut it = parts.into_iter().rev();
         let (mut acc, mut ty) = it.next().unwrap();
-        for (t, tt) in it {
-            let test = truthy(&t, &tt);
+        for ((t, tt), v) in it.zip(b.values.iter().rev().skip(1)) {
+            let test = self.test(cx, v, &t, &tt)?;
             acc = if b.op == BoolOp::And { format!("(IF {test} THEN {acc} ELSE {t})") } else { format!("(IF {test} THEN {t} ELSE {acc})") };
             ty = join(ty, tt);
         }
@@ -624,9 +629,10 @@ impl<'p> T<'p> {
                 let (t, ty) = self.expr(cx, other)?;
                 let set = self.as_set(cx, other, &t, &ty)?;
                 let x = self.fresh("x");
+                let holds = self.test(cx, other, &x, &elem(&ty).unwrap_or(ANY))?;
                 return Ok(match q {
-                    "\\A" => (format!("(\\A {x} \\in {set} : {x})"), Type::Bool),
-                    "\\E" => (format!("(\\E {x} \\in {set} : {x})"), Type::Bool),
+                    "\\A" => (format!("(\\A {x} \\in {set} : {holds})"), Type::Bool),
+                    "\\E" => (format!("(\\E {x} \\in {set} : {holds})"), Type::Bool),
                     // a sum has no order: of a set, of a dict's keys
                     _ if is_set(&ty) => (format!("PySumSet({t})"), Type::Int),
                     _ if is_dict(&ty) => (format!("PySumSet(DOMAIN {t})"), Type::Int),
@@ -894,10 +900,6 @@ impl<'p> T<'p> {
                 let (t, ty) = self.expr(cx, &args[0])?;
                 Ok((format!("PyReversed({})", self.as_seq(cx, &args[0], &t, &ty)?), ty))
             }
-            "bool" => {
-                arity(1)?;
-                Ok((self.truth(cx, &args[0])?, Type::Bool))
-            }
             _ => {
                 if let Some((text, ty)) = self.model_value_call(cx, n, args)? {
                     return Ok((text, ty));
@@ -977,9 +979,9 @@ impl<'p> T<'p> {
     }
 }
 
-/// Python's truth of a value of a type.
-pub(crate) fn truthy(t: &str, ty: &Type) -> String {
-    match ty.bare() {
+/// Python's truth of a value of a type, if TLA⁺ can test it.
+fn truthy(t: &str, ty: &Type) -> Option<String> {
+    Some(match ty.bare() {
         Type::Bool => t.to_string(),
         Type::Int => format!("({t} # 0)"),
         Type::Seq { .. } => format!("({t} # <<>>)"),
@@ -993,8 +995,10 @@ pub(crate) fn truthy(t: &str, ty: &Type) -> String {
         {
             format!("({t} # None)")
         }
+        _ if any(ty) => t.to_string(),
+        Type::Union(_) => return None,
         _ => t.to_string(),
-    }
+    })
 }
 
 /// The type of a value either of two types gives.

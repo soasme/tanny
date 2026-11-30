@@ -11,6 +11,7 @@ Expected:
     past_i64: ERROR unsupported
     bool_or_int: ERROR unsupported
     bool_in_ints: ERROR unsupported
+    negative: PASS
 """
 
 from dataclasses import dataclass
@@ -28,6 +29,7 @@ ANNOTATED: int = 3
 PAST_TLA = 2147483648
 PAST_I64 = range(9223372036854775800, 9223372036854775807, 3)
 MIXED = (0, False)
+NEGATIVE = -2
 
 
 @spec(last=Invariant(lambda s: KEYS[1] == 3 and len(KEYS) == 1))
@@ -121,6 +123,16 @@ class BoolInInts:
         self.n = 0
 
 
+# a negative constant in place: x * (-2), -(-2)
+@spec(signs=Invariant(lambda s: s.n * NEGATIVE == 0 and -NEGATIVE == 2 and NEGATIVE - NEGATIVE == 0))
+@dataclass
+class Negative:
+    n: State[int] = 0
+
+    def go(self) -> Annotated[None, Action()]:
+        self.n = 0
+
+
 last_key = Model(LastKey, check_deadlock=False)
 first_key = Model(FirstKey, check_deadlock=False)
 true_is_one = Model(TrueIsOne, check_deadlock=False)
@@ -131,3 +143,4 @@ past_tla = Model(PastTla, check_deadlock=False)
 past_i64 = Model(PastI64, check_deadlock=False)
 bool_or_int = Model(BoolOrInt, check_deadlock=False)
 bool_in_ints = Model(BoolInInts, check_deadlock=False)
+negative = Model(Negative, check_deadlock=False)

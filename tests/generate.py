@@ -35,6 +35,7 @@ class Gen:
         self.state = "s"  # how expressions name the state: "s" or "self"
         self.depth = 0
         self.returns = "None"  # what a body's return gives
+        self.consts: dict[str, str] = {}  # the module's names bound to a value
 
     def pick(self, *xs):
         return self.rng.choice(xs)
@@ -46,7 +47,13 @@ class Gen:
         out = [f"{self.state}.{v}" for v, t in self.vars.items() if t == ty]
         out += [p for p, t in self.params.items() if t == ty]
         out += [n for n, t in self.locals.items() if t == ty]
+        # a body that stores a module's list may change it: Python's aliasing
+        out += [n for n, t in self.consts.items() if t == ty and (t in (INT, BOOL, TUPLE, FSET) or self.state == "s")]
         return out
+
+    def size(self) -> str:
+        """A range's bound, kept small: a big one would take Python all its memory."""
+        return f"max(-4, min(4, {self.expr(INT)}))"
 
     def expr(self, ty: str) -> str:
         self.depth += 1
@@ -63,7 +70,7 @@ class Gen:
     def leaf(self, ty: str) -> str:
         r = self.rng.randint
         if ty == INT:
-            return str(r(-2, 3))
+            return str(r(-2, 3)) if self.chance(0.97) else self.pick("2147483647", "-2147483647", "2147483648", "10**9")
         if ty == BOOL:
             return self.pick("True", "False")
         n = r(0, 2)
@@ -117,7 +124,9 @@ class Gen:
         if k == 15:
             return f"{self.pick('min', 'max')}({e(self.pick(TUPLE, FSET))})"
         if k == 16 and self.chance(0.5):
-            return self.pick(f"({e(INT)} ** {self.rng.randint(-1, 2)})", f"({e(BOOL)} + {e(INT)})", f"sum([{e(BOOL)}, {e(BOOL)}])")
+            return self.pick(f"({e(INT)} ** {self.rng.randint(-1, 2)})", f"({e(BOOL)} + {e(INT)})", f"sum([{e(BOOL)}, {e(BOOL)}])",
+                             f"(+{e(INT)})", f"sum(x {self.pick('*', '-')} {e(INT)} for x in {e(self.pick(*SEQS, FSET))})",
+                             f"sum([x for x in {e(self.pick(*SEQS))} if x > {e(INT)}])")
         return f"{e(TUPLE)}.index({e(INT)})"
 
     def e_bool(self, _ty: str) -> str:
@@ -145,12 +154,24 @@ class Gen:
             return self.pick(f"({a} <= {b})", f"({a} < {b})", f"{a}.isdisjoint({b})", f"{a}.issubset({b})")
         if k == 9:
             return f"({e(BOOL)} if {e(BOOL)} else {e(BOOL)})"
+        if k == 10 and self.chance(0.6):
+            ty = self.pick(TUPLE, LIST, FSET, SET, DICT)
+            return self.pick(f"bool({e(ty)})", f"(not {e(ty)})", f"{self.pick('all', 'any')}([{e(BOOL)}, {e(BOOL)}])",
+                             f"{self.pick('all', 'any')}({e(ty)})", f"{e(FSET)}.issuperset({e(FSET)})",
+                             f"({e(INT)} in {e(DICT)}.{self.pick('keys', 'values')}())",
+                             f"{self.pick('all', 'any')}(x {self.pick('<', '!=')} {e(INT)} for x in {e(ty)} if x {self.pick('>', '==')} {e(INT)})")
         return e(BOOL)
 
     def e_seq(self, ty: str) -> str:
         e = self.expr
-        k = self.rng.randint(0, 9)
+        k = self.rng.randint(0, 11)
         wrap = (lambda x: f"tuple({x})") if ty == TUPLE else (lambda x: f"list({x})")
+        if k == 10:
+            items = ", ".join(self.pick(f"*{e(self.pick(*SEQS))}", e(INT)) for _ in range(self.rng.randint(1, 3)))
+            return f"({items},)" if ty == TUPLE else f"[{items}]"
+        if k == 11:
+            comp = f"[x {self.pick('+', '%', '*')} {e(INT)} for x in {e(self.pick(*SEQS))}{self.pick('', f' if x != {e(INT)}')}]"
+            return comp if ty == LIST else f"tuple({comp})"
         if k == 0:
             return f"({e(ty)} + {e(ty)})"
         if k == 1:
@@ -164,12 +185,12 @@ class Gen:
         if k == 5:
             return wrap(f"x {self.pick('+', '-', '*', '//', '%')} {e(INT)} for x in {e(self.pick(TUPLE, LIST))}")
         if k == 6:
-            return wrap(f"range({e(INT)}, {e(INT)})")
+            return wrap(f"range({self.size()}, {self.size()})")
         if k == 7:
             return wrap(e(self.pick(FSET, DICT)))  # iteration order
         if k == 8:
             return wrap(f"x for x in {e(ty)} if x {self.pick('<', '>', '!=')} {e(INT)}")
-        return wrap(f"range({e(INT)}, {e(INT)}, {e(INT)})")
+        return wrap(f"range({self.size()}, {self.size()}, {self.size()})")
 
     def e_set(self, ty: str) -> str:
         e = self.expr
@@ -183,18 +204,26 @@ class Gen:
             return f"{name}(x {self.pick('+', '%', '//')} {e(INT)} for x in {e(self.pick(TUPLE, FSET))})"
         if k == 5:
             return f"{e(ty)}.{self.pick('union', 'intersection', 'difference', 'symmetric_difference')}({e(ty)})"
+        if k == 6 and self.chance(0.5):
+            comp = self.pick(f"{{x {self.pick('+', '//', '%')} {e(INT)} for x in {e(self.pick(TUPLE, FSET, LIST))}{self.pick('', f' if x > {e(INT)}')}}}",
+                             f"{{*{e(self.pick(TUPLE, FSET))}, {e(INT)}}}")
+            return comp if ty == SET else f"frozenset({comp})"
         return f"{name}({e(DICT)}.{self.pick('keys', 'values')}())"
 
     def e_dict(self, _ty: str) -> str:
         e = self.expr
-        k = self.rng.randint(0, 3)
+        k = self.rng.randint(0, 5)
+        if k == 4:
+            return f"({e(DICT)} | {e(DICT)})"
+        if k == 5:
+            return self.pick("dict()", f"{{x: x {self.pick('+', '*')} {e(INT)} for x in {e(self.pick(TUPLE, FSET))} if x != {e(INT)}}}")
         if k == 0:
             return f"{{x: {e(INT)} for x in {e(self.pick(TUPLE, FSET))}}}"
         if k == 1:
             return f"{{{e(INT)}: {e(INT)}}}"
         if k == 2:
             return f"dict({e(DICT)})"
-        return f"{{x: x {self.pick('+', '*', '%')} {e(INT)} for x in range({e(INT)}, {e(INT)})}}"
+        return f"{{x: x {self.pick('+', '*', '%')} {e(INT)} for x in range({self.size()}, {self.size()})}}"
 
     # -- statements -----------------------------------------------------------
 
@@ -219,18 +248,19 @@ class Gen:
             name = self.pick("a", "b", "c")
             if name in self.locals and self.locals[name] != ty:
                 name += "_" + str(len(self.locals))
-            line = f"{ind}{name} = {self.expr(ty)}"
+            line = f"{ind}{name}{f': {ty}' if self.chance(0.2) else ''} = {self.expr(ty)}"
             self.locals[name] = ty
             return [line]
         if k == 5:
-            out = [f"{ind}if {self.expr(BOOL)}:"] + self.body(ind + "    ", self.rng.randint(1, 2), loop)
+            test = self.expr(BOOL) if self.chance(0.8) else self.expr(self.pick(TUPLE, LIST, FSET, SET, DICT))
+            out = [f"{ind}if {test}:"] + self.body(ind + "    ", self.rng.randint(1, 2), loop)
             if self.chance(0.3):
                 out += [f"{ind}elif {self.expr(BOOL)}:"] + self.body(ind + "    ", 1, loop)
             if self.chance(0.5):
                 out += [f"{ind}else:"] + self.body(ind + "    ", 1, loop)
             return out
         if k == 6 and self.depth == 0:
-            it = self.pick(f"range({self.expr(INT)}, {self.expr(INT)})", self.expr(self.pick(TUPLE, LIST, FSET, DICT)))
+            it = self.pick(f"range({self.size()}, {self.size()})", self.expr(self.pick(TUPLE, LIST, FSET, DICT)))
             var = self.pick("i", "j")
             had = self.locals.get(var)
             self.locals[var] = INT
@@ -295,6 +325,54 @@ class Gen:
         return [f"{ind}pass"]
 
 
+def constant(g: Gen, ty: str, depth: int = 0) -> str:
+    """A value the module binds, in what a model computes without running
+    it: displays (a key given twice, True among 1s), range, set, tuple and
+    the module's other names."""
+    r, pick = g.rng.randint, g.pick
+    names = [n for n, t in g.consts.items() if t == ty]
+    if names and g.chance(0.2):
+        return pick(*names)
+    if ty == INT:
+        k = r(0, 9)
+        if k == 0 and depth < 2:
+            return f"-{constant(g, INT, depth + 1)}"
+        return pick(f"{r(0, 3)} - {r(0, 3)}", "2147483647", "2**31") if k == 1 else str(r(-3, 3))
+    if ty == BOOL:
+        return pick("True", "False")
+    if depth > 1:
+        return g.leaf(ty)
+    items = [constant(g, INT, depth + 1) if g.chance(0.9) else pick("True", "False") for _ in range(r(0, 3))]
+    if ty in SEQS:
+        k = r(0, 2)
+        if k == 0:
+            body = ", ".join(items)
+            return f"[{body}]" if ty == LIST else f"({body}{',' if items else ''})"
+        if k == 1:
+            return f"{'list' if ty == LIST else 'tuple'}(range({', '.join(str(r(-3, 3)) for _ in range(r(1, 2)))}{pick('', ', 2', ', -1', ', -2')}))"
+        return f"{'list' if ty == LIST else 'tuple'}({constant(g, pick(*SEQS, FSET), depth + 1)})"
+    if ty in SETS:
+        name = "frozenset" if ty == FSET else "set"
+        return pick(f"{name}({{{', '.join(items)}}})" if items else f"{name}()", f"{name}(range({r(-2, 2)}, {r(-2, 3)}))",
+                    f"{name}({constant(g, pick(*SEQS), depth + 1)})", f"{{{', '.join(items)}}}" if items and ty == SET else f"{name}()")
+    keys = items + ([pick(*items)] if items and g.chance(0.3) else [])  # a key twice: Python keeps the last value
+    return "{" + ", ".join(f"{k}: {constant(g, INT, depth + 1)}" for k in keys) + "}"
+
+
+def constants(g: Gen) -> list[str]:
+    """The module's names, each bound to a constant, perhaps again."""
+    lines = []
+    for i in range(g.rng.choice((0, 0, 1, 2, 3))):
+        name, ty = f"K{i}", g.rng.choice((INT, INT, BOOL, TUPLE, LIST, FSET, SET, DICT))
+        value = constant(g, ty)
+        lines.append(f"{name}{f': {ty}' if g.chance(0.15) else ''} = {value}")
+        if g.chance(0.15):  # bound again: Python reads the last
+            lines.append(g.pick(f"{name} = {constant(g, ty)}", *[f"{name} += {constant(g, INT)}"] * (ty == INT),
+                                f"{name}, _K{i} = {constant(g, ty)}, 0"))
+        g.consts[name] = ty
+    return lines + [""] * bool(lines)
+
+
 def bounded(g: Gen, v: str, ty: str) -> str:
     x = f"s.{v}"
     if ty == INT:
@@ -308,8 +386,9 @@ def bounded(g: Gen, v: str, ty: str) -> str:
 
 def spec(rng: random.Random) -> str:
     g = Gen(rng)
+    top = constants(g)
     if rng.random() < 0.15:
-        return contract(g)
+        return contract(g, top)
     for i in range(rng.randint(1, 3)):
         name = rng.choice(NAMES) if rng.random() < 0.1 else f"v{i}"
         if name in g.vars:
@@ -373,10 +452,10 @@ def spec(rng: random.Random) -> str:
         f"model = Model(S, domains={{int: range({rng.randint(-2, 0)}, {rng.randint(1, 3)})}}, "
         f"state_constraint=lambda s: {constraint}, check_deadlock={deadlock})"
     )
-    return HEADER + "\n".join(lines) + "\n"
+    return HEADER + "\n".join(top + lines) + "\n"
 
 
-def contract(g: Gen) -> str:
+def contract(g: Gen, top: list[str]) -> str:
     g.params = {f"p{i}": INT for i in range(g.rng.randint(1, 2))}
     g.returns = INT
     g.state = "self"
@@ -386,6 +465,7 @@ def contract(g: Gen) -> str:
     body.append(f"    return {g.expr(INT)}")
     names = ", ".join(g.params)
     return HEADER + "\n".join([
+        *top,
         f"def f({', '.join(f'{p}: int' for p in g.params)}) -> Annotated[int, Ensures(lambda {names}, result: {ens} or result >= 0)]:",
         *body,
         "",
