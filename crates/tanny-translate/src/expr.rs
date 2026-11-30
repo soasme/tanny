@@ -42,6 +42,8 @@ pub(crate) struct Cx<'a> {
     /// each branch evaluated. Elsewhere it is Python's, the right side
     /// read only when the left is false.
     pub chooses: bool,
+    /// The type a `return` gives.
+    pub returns: Type,
     pub path: std::path::PathBuf,
 }
 
@@ -174,11 +176,17 @@ impl<'p> T<'p> {
         Ok(t)
     }
 
-    /// A value a field is given is of its declared type: Python fails only
-    /// where the value is used, Manyan wherever it is.
+    /// A value stored is of its declared type: Python fails only where the
+    /// value is used, Manyan wherever it is, and a bool is not its integer.
     pub(crate) fn of_type(&self, cx: &Cx, at: &impl Ranged, declared: &Type, ty: &Type) -> Result<()> {
-        if never_equal(declared, ty) {
-            return Err(self.unsupported(cx, at, "a value not of the field's declared type"));
+        let parts = |t: &Type| match t.bare() {
+            Type::Union(ps) => ps.clone(),
+            t => vec![t.clone()],
+        };
+        let apart = |d: &Type, v: &Type| never_equal(d, v) || is_int(d) && is_bool(v) || is_bool(d) && is_int(v);
+        let declared = parts(declared);
+        if !declared.is_empty() && parts(ty).iter().any(|v| declared.iter().all(|d| apart(d, v))) {
+            return Err(self.unsupported(cx, at, "a value not of its declared type"));
         }
         Ok(())
     }
@@ -404,6 +412,7 @@ impl<'p> T<'p> {
         let (r, rt) = self.expr(cx, &b.right)?;
         let ints = |this: &Self| -> Result<(String, String)> { Ok((this.int(cx, &b.left)?, this.int(cx, &b.right)?)) };
         match b.op {
+            Operator::Add if never_equal(&lt, &rt) => Err(self.unsupported(cx, e, "a + of values of two kinds")),
             Operator::Add if is_seq(&lt) || is_seq(&rt) => Ok((format!("({l} \\o {r})"), join(lt, rt))),
             Operator::Add => {
                 let (l, r) = ints(self)?;

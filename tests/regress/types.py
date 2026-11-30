@@ -1,13 +1,17 @@
-"""Values Python cannot order, or a default not of its declared type.
+"""Values Python cannot order or add, or a value not of its declared type.
 
 Python fails where they are used (a TypeError); tanny refuses them, as
-it refuses arithmetic on them, and never hands them to Manyan.
+it refuses arithmetic on them, and never hands them to Manyan. A bool
+is an int to Python, but not to TLA⁺: one stored as an int is refused.
 
 Expected:
     halve_model: ERROR unsupported
     capped: ERROR unsupported
     mixed: ERROR unsupported
     written: ERROR unsupported
+    flagged: ERROR unsupported
+    answered: ERROR unsupported
+    joined: ERROR unsupported
 """
 
 from dataclasses import dataclass
@@ -54,3 +58,31 @@ class Written:
 
 
 written = Model(Written, check_deadlock=False)
+
+
+@spec()
+@dataclass
+class Flagged:
+    n: State[int] = 0
+
+    def set(self) -> Annotated[None, Action()]:
+        self.n = self.n + 1 if self.n < 1 else True
+
+
+def answer(n: int) -> bool:
+    return ""
+
+
+@spec()
+@dataclass
+class Joined:
+    xs: State[tuple[int, ...]] = ()
+
+    def grow(self) -> Annotated[None, Action()]:
+        if len(self.xs) < 2:
+            self.xs = len(self.xs) + (1,)
+
+
+flagged = Model(Flagged, check_deadlock=False)
+answered = Model(answer, domains={int: range(2)})
+joined = Model(Joined, check_deadlock=False)

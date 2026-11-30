@@ -186,6 +186,7 @@ impl<'p> T<'p> {
         self.functions.borrow_mut().push(name.clone());
         let cx = self.cx(None, &f.loc.path, Mode::Body("st0".into()));
         let mut cx = self.bind_params(cx, &f.params);
+        cx.returns = f.returns.clone();
         let locals = body::locals(&f.body);
         cx.assigned = locals.clone();
         let start = self.start(&cx, |_| String::new(), &locals);
@@ -223,6 +224,7 @@ impl<'p> T<'p> {
             primed: false,
             temporal: false,
             chooses: false,
+            returns: crate::expr::ANY,
             path: path.to_path_buf(),
         }
     }
@@ -293,6 +295,7 @@ impl<'p> T<'p> {
         let mut defs = Vec::new();
         for op in &spec.operators {
             let mut cx = self.bind_params(self.cx(Some(spec), &op.loc.path, Mode::Body("st0".into())), &op.params);
+            cx.returns = op.returns.clone();
             let locals = body::locals(&op.body);
             cx.assigned = locals.clone();
             let start = self.start(&cx, |v| format!("S.s_{v}"), &locals);
@@ -415,6 +418,7 @@ impl<'p> T<'p> {
         };
         // the body, run
         let mut cx = self.bind_params(self.cx(Some(spec), &a.loc.path, Mode::Body("st0".into())), &a.params);
+        cx.returns = a.returns.clone();
         let locals = body::locals(body);
         cx.assigned = locals.clone();
         let start = self.start(&cx, var, &locals);

@@ -415,10 +415,11 @@ impl<'p> T<'p> {
                 Ok((format!("[{cur} EXCEPT !.{} = {new}]", place.field()), false))
             }
             Stmt::Return(r) => {
-                let (v, _) = match &r.value {
+                let (v, ty) = match &r.value {
                     Some(v) => self.expr(cx, v)?,
                     None => ("None".into(), Type::None),
                 };
+                self.of_type(cx, s, &cx.returns, &ty)?;
                 Ok((format!("[{cur} EXCEPT !.o = \"ret\", !.ret = {v}]"), true))
             }
             Stmt::Raise(_) => Ok((format!("[{cur} EXCEPT !.o = \"raise\"]"), true)),
