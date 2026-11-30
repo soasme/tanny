@@ -1,0 +1,22 @@
+# tanny in WebAssembly (make wasm): the command line, Manyan linked in, run
+# by javascript/ on files in memory. Manyan's longjmp is WebAssembly's own.
+[target.wasm32-unknown-emscripten]
+rustflags = [
+    "-C", "link-arg=-fwasm-exceptions",
+    "-C", "link-arg=-sSUPPORT_LONGJMP=wasm",
+    "-C", "link-arg=-sMODULARIZE",
+    "-C", "link-arg=-sEXPORT_ES6",
+    "-C", "link-arg=-sEXPORT_NAME=createTanny",
+    "-C", "link-arg=-sENVIRONMENT=web,worker,node",
+    "-C", "link-arg=-sINVOKE_RUN=0",
+    "-C", "link-arg=-sEXIT_RUNTIME",
+    "-C", "link-arg=-sALLOW_MEMORY_GROWTH",
+    "-C", "link-arg=-sMAXIMUM_MEMORY=4GB",
+    "-C", "link-arg=-sSTACK_SIZE=64MB",
+    "-C", "link-arg=-sINITIAL_MEMORY=128MB",
+    "-C", "link-arg=-sFORCE_FILESYSTEM",
+    "-C", "link-arg=-sEXPORTED_RUNTIME_METHODS=callMain,FS",
+]
+
+[env]
+CFLAGS_wasm32_unknown_emscripten = "-fwasm-exceptions -sSUPPORT_LONGJMP=wasm"

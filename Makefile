@@ -20,7 +20,7 @@ COV = $(OBJ)/cov
 # the share of tanny's code regions the layers run, below which coverage fails
 FLOOR = 89
 
-.PHONY: check test lint conformance oracle tla tla-oracle fuzz bench bench-check release coverage
+.PHONY: check test lint conformance oracle tla tla-oracle fuzz bench bench-check release coverage wasm test-javascript
 
 check: lint test conformance oracle tla
 
@@ -94,3 +94,19 @@ $(TLA_JAR):
 	curl -fsSL -o $@.tmp $(TLA_URL)
 	echo "$(TLA_SHA256)  $@.tmp" | shasum -a 256 -c -
 	mv $@.tmp $@
+
+# tanny in WebAssembly, Manyan linked in, for javascript/: rustup's Rust,
+# with the wasm32-unknown-emscripten target, and emcc
+RUSTUP ?= rustup
+WASM_RUST ?= stable
+WASM_OUT = target/wasm32-unknown-emscripten/release
+
+wasm:
+	RUSTC=$$($(RUSTUP) which --toolchain $(WASM_RUST) rustc) \
+	$$($(RUSTUP) which --toolchain $(WASM_RUST) cargo) build --release --target wasm32-unknown-emscripten -p tanny
+	cp $(WASM_OUT)/tanny.js javascript/tanny.mjs
+	cp $(WASM_OUT)/tanny.wasm javascript/tanny.wasm
+
+# the same verdict in WebAssembly as tanny's own, model by model
+test-javascript: release wasm
+	node javascript/test.mjs $(TANNY)

@@ -21,3 +21,20 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - run: make check
       - run: uv run tanny check tests/temporal-typing/examples || test $? -eq 1
+
+  wasm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-emscripten
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: 7.0.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: make test-javascript

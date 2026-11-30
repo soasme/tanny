@@ -47,9 +47,13 @@ pub struct CheckArgs {
 pub struct TranslateArgs {
     /// The Python file that holds the model.
     pub path: PathBuf,
-    /// The model's name.
-    pub model: String,
+    /// The model's name; with --json, every model's when none is given.
+    #[arg(required_unless_present = "json")]
+    pub model: Option<String>,
     /// A directory searched for imports before the file's own.
     #[arg(long)]
     pub root: Vec<PathBuf>,
+    /// Give each model's TLA+, or what refused it, as JSON.
+    #[arg(long)]
+    pub json: bool,
 }

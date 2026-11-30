@@ -12,6 +12,7 @@ that claim against something tanny does not share code with.
 | TLA⁺ models | `make tla`, `make tla-oracle` | models of tanny's logic, with bugs planted that each must catch |
 | benchmark | `make bench`, `make bench-check` | its own last report, with TLC counting the states |
 | coverage | `make coverage` | which of tanny's code the layers above run at all |
+| WebAssembly | `make test-javascript` | tanny's own binary: `javascript/` gives the same verdicts, diagnostics and TLA⁺ for each example and regression |
 
 `make check` runs lint, tests, conformance, oracle and `tla`: about two
 minutes. It must pass before a push or a release.
@@ -118,15 +119,21 @@ TLC checks each of tanny's translations and must count the same states.
   `Py.tla` beside, names the expression Manyan only calls an exception.
 - **A mutant is not found.** The model no longer covers that rule: widen
   its shapes or its domains.
+- **WebAssembly differs.** The same code, built for another machine: what
+  differs is the machine's. Run `node target/wasm32-unknown-emscripten/release/tanny.js
+  check FILE` beside `tanny check FILE`; a stack that runs out is the
+  worker's (`STACK_MB` in `javascript/index.js`), a crash in Manyan its
+  longjmp, which `.cargo/config.toml` builds as WebAssembly's.
 - **The benchmark is slower.** Measure again on an idle machine; then bisect
   (`git stash`, `make bench-check`). A slower release is the user's call.
 
 ## Known gaps
 
 - The front-end is a port of temporal-typing's. On the suite's files they
-  agree, by model; on their mutants they still differ (`fuzz.py frontend
-  --runs 200`), mostly where tanny reads on past what the reference
-  refuses.
+  agree, by model, and on their mutants: `fuzz.py frontend --runs 200`,
+  seeds 1 to 120, 0 of 28,680 differ against temporal-typing's main. A
+  refined action's parameter tanny needs a domain for, the reference does
+  not; tanny refuses it as unsupported.
 - TLA⁺ compares values of one kind only, tells a bool from an integer, and
   bounds its integers (to 2³¹); Python does none of these. Comparing values
   of two kinds (1 and "1", a list and a tuple inside a value), a bool

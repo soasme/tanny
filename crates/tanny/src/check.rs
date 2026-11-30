@@ -63,13 +63,7 @@ pub fn check(args: &CheckArgs) -> ExitCode {
         }
         verdicts.push(v);
     }
-    // an error outside every model, as a file that does not compile: none of its models is read
-    let unread: Vec<&Diagnostic> = program
-        .diagnostics
-        .iter()
-        .filter(|d| d.severity == Severity::Error && d.unit.is_none())
-        .filter(|d| !program.models.iter().any(|m| program.errors_of(m).contains(d)))
-        .collect();
+    let unread = unread(&program);
     if !args.json {
         for d in &unread {
             println!("{}", diagnostic(d));
@@ -77,7 +71,8 @@ pub fn check(args: &CheckArgs) -> ExitCode {
     }
     if args.json {
         let diagnostics: Vec<String> = program.diagnostics.iter().map(diagnostic).collect();
-        let out = serde_json::json!({ "verdicts": verdicts, "diagnostics": diagnostics });
+        let unread: Vec<String> = unread.iter().map(|d| diagnostic(d)).collect();
+        let out = serde_json::json!({ "verdicts": verdicts, "diagnostics": diagnostics, "unread": unread });
         println!("{}", serde_json::to_string_pretty(&out).expect("json"));
     }
     if verdicts.iter().any(|v| v.verdict == "ERROR") || !unread.is_empty() {
@@ -91,8 +86,12 @@ pub fn check(args: &CheckArgs) -> ExitCode {
 
 pub fn translate(args: &TranslateArgs) -> ExitCode {
     let program = tanny_frontend::load(std::slice::from_ref(&args.path), &args.root);
-    let Some(model) = program.models.iter().find(|m| m.name == args.model) else {
-        eprintln!("no model {} in {}", args.model, args.path.display());
+    if args.json {
+        return translate_json(&program, args.model.as_deref());
+    }
+    let name = args.model.as_deref().expect("a model, without --json");
+    let Some(model) = program.models.iter().find(|m| m.name == name) else {
+        eprintln!("no model {name} in {}", args.path.display());
         return ExitCode::from(2);
     };
     let errors = program.errors_of(model);
@@ -115,6 +114,37 @@ pub fn translate(args: &TranslateArgs) -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+/// Each model's modules and configuration, or the error that refused it;
+/// the prelude once, and what no model holds.
+fn translate_json(program: &Program, only: Option<&str>) -> ExitCode {
+    let mut models = Vec::new();
+    for model in program.models.iter().filter(|m| only.is_none_or(|n| m.name == n)) {
+        let refused = |code: &str, path: &Path, line: usize, message: &str| serde_json::json!({ "model": model.name, "error": { "code": code, "detail": format!("{}:{line}: {message}", relative(path)) } });
+        models.push(match program.errors_of(model).first() {
+            Some(d) => refused(d.code, &d.loc.path, d.loc.line, &d.message),
+            None => match tanny_translate::translate(program, model) {
+                Ok(t) => serde_json::json!({ "model": model.name, "error": null, "modules": t.modules, "cfg": t.cfg }),
+                Err(tanny_translate::Error::User { code, loc, message }) => refused(code, &loc.path, loc.line, &message),
+            },
+        });
+    }
+    let unread: Vec<String> = unread(program).into_iter().map(diagnostic).collect();
+    let refused = models.iter().any(|m| !m["error"].is_null()) || !unread.is_empty();
+    let out = serde_json::json!({ "prelude": PRELUDE, "models": models, "unread": unread });
+    println!("{}", serde_json::to_string_pretty(&out).expect("json"));
+    if refused { ExitCode::from(2) } else { ExitCode::SUCCESS }
+}
+
+/// An error outside every model, as a file that does not compile: none of its models is read.
+fn unread(program: &Program) -> Vec<&Diagnostic> {
+    program
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity == Severity::Error && d.unit.is_none())
+        .filter(|d| !program.models.iter().any(|m| program.errors_of(m).contains(d)))
+        .collect()
 }
 
 fn relative(path: &Path) -> String {

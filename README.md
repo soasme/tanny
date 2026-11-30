@@ -133,6 +133,14 @@ Example:
 tanny translate examples/die_hard.py impl_model
 ```
 
+With `--json`, it gives every model's modules and configuration (or just
+`<MODEL>`'s), or the error that refused it, with `Py.tla` once as `prelude`
+and the errors outside every model as `unread`; it exits 2 if any is refused.
+
+```sh
+tanny translate --json examples/die_hard.py
+```
+
 ## Verdicts and Exit Codes
 
 `tanny check` assigns one verdict per model as defined in the [checker specification](https://github.com/soasme/temporal-typing/blob/main/docs/checker.md):
@@ -155,11 +163,12 @@ tanny translate examples/die_hard.py impl_model
 
 ### JSON output
 
-Passing `--json` writes a JSON object containing `verdicts` and top-level `diagnostics`:
+Passing `--json` writes a JSON object containing `verdicts`, top-level `diagnostics`, and `unread`, the errors outside every model (a file that does not compile):
 
 ```json
 {
   "diagnostics": [],
+  "unread": [],
   "verdicts": [
     {
       "detail": "884 states; deposit.amount ∈ 1..3, withdraw.amount ∈ 1..3; bounded by state_constraint",
@@ -174,6 +183,20 @@ Passing `--json` writes a JSON object containing `verdicts` and top-level `diagn
   ]
 }
 ```
+
+## In the browser
+
+`javascript/` runs tanny, Manyan linked in, as WebAssembly in a worker, on
+Python files in memory. Its verdicts and TLA⁺ are the command line's: it is
+the same program, and `make test-javascript` checks they agree.
+
+```js
+import { check, translate } from "./javascript/index.js";
+const { verdicts } = await check(source, { file: "lesson.py" });
+```
+
+`make wasm` builds it, with rustup's Rust and its `wasm32-unknown-emscripten`
+target (`rustup target add wasm32-unknown-emscripten`), and emcc.
 
 ## Architecture
 
