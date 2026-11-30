@@ -12,6 +12,8 @@ Expected:
     bool_or_int: ERROR unsupported
     bool_in_ints: ERROR unsupported
     negative: PASS
+    bool_key: ERROR unsupported
+    listed: PASS
 """
 
 from dataclasses import dataclass
@@ -30,6 +32,8 @@ PAST_TLA = 2147483648
 PAST_I64 = range(9223372036854775800, 9223372036854775807, 3)
 MIXED = (0, False)
 NEGATIVE = -2
+BOOL_KEY = {-2: 1, True: 0}  # TLA+ cannot compare -2 with TRUE to build it
+LISTED = list(range(3))
 
 
 @spec(last=Invariant(lambda s: KEYS[1] == 3 and len(KEYS) == 1))
@@ -133,6 +137,24 @@ class Negative:
         self.n = 0
 
 
+@spec(two=Invariant(lambda s: len(BOOL_KEY) == 2))
+@dataclass
+class BoolKey:
+    n: State[int] = 0
+
+    def go(self) -> Annotated[None, Action()]:
+        self.n = 0
+
+
+@spec(listed=Invariant(lambda s: LISTED == [0, 1, 2]))
+@dataclass
+class Listed:
+    n: State[int] = 0
+
+    def go(self) -> Annotated[None, Action()]:
+        self.n = 0
+
+
 last_key = Model(LastKey, check_deadlock=False)
 first_key = Model(FirstKey, check_deadlock=False)
 true_is_one = Model(TrueIsOne, check_deadlock=False)
@@ -144,3 +166,5 @@ past_i64 = Model(PastI64, check_deadlock=False)
 bool_or_int = Model(BoolOrInt, check_deadlock=False)
 bool_in_ints = Model(BoolInInts, check_deadlock=False)
 negative = Model(Negative, check_deadlock=False)
+bool_key = Model(BoolKey, check_deadlock=False)
+listed = Model(Listed, check_deadlock=False)

@@ -187,7 +187,8 @@ class Gen:
         if k == 6:
             return wrap(f"range({self.size()}, {self.size()})")
         if k == 7:
-            return wrap(e(self.pick(FSET, DICT)))  # iteration order
+            it = e(self.pick(FSET, DICT))
+            return wrap(it if self.chance(0.1) else f"sorted({it})")  # iteration order: refused bare
         if k == 8:
             return wrap(f"x for x in {e(ty)} if x {self.pick('<', '>', '!=')} {e(INT)}")
         return wrap(f"range({self.size()}, {self.size()}, {self.size()})")
@@ -260,7 +261,9 @@ class Gen:
                 out += [f"{ind}else:"] + self.body(ind + "    ", 1, loop)
             return out
         if k == 6 and self.depth == 0:
-            it = self.pick(f"range({self.size()}, {self.size()})", self.expr(self.pick(TUPLE, LIST, FSET, DICT)))
+            unordered = self.expr(self.pick(FSET, DICT))
+            it = self.pick(f"range({self.size()}, {self.size()})", self.expr(self.pick(TUPLE, LIST)),
+                           unordered if self.chance(0.1) else f"sorted({unordered})")
             var = self.pick("i", "j")
             had = self.locals.get(var)
             self.locals[var] = INT
@@ -288,9 +291,11 @@ class Gen:
                             f"({self.expr(INT) if self.chance(0.5) else ''})".replace(".extend()", ".extend([])")
                             .replace(".append()", ".append(0)").replace(f".pop({self.expr(INT)})", ".pop()")]
                 if t == SET:
-                    return [f"{ind}self.{v}.{self.pick('add', 'discard', 'remove')}({self.expr(INT)})"]
+                    return [self.pick(f"{ind}self.{v}.{self.pick('add', 'discard', 'remove')}({self.expr(INT)})",
+                                      f"{ind}self.{v}.update({self.expr(self.pick(SET, FSET, TUPLE))})", f"{ind}self.{v}.clear()")]
                 return self.pick([f"{ind}self.{v}[{self.expr(INT)}] = {self.expr(INT)}"], [f"{ind}del self.{v}[{self.expr(INT)}]"],
-                                 [f"{ind}self.{v}.pop({self.expr(INT)})"])
+                                 [f"{ind}self.{v}.pop({self.expr(INT)})"], [f"{ind}self.{v}.update({self.expr(DICT)})"],
+                                 [f"{ind}self.{v}.clear()"])
         if k == 9:
             seqs = [v for v, t in self.vars.items() if t == LIST]
             if seqs:
@@ -397,6 +402,13 @@ def spec(rng: random.Random) -> str:
     # a dataclass takes no mutable default, and no default before one without:
     # mutable variables come first, and take their value from Init
     g.vars = dict(sorted(g.vars.items(), key=lambda kv: kv[1] not in (LIST, SET, DICT)))
+    # most specifications count their steps in tick, and their random parts
+    # hold only after `delay` of them: else nearly all fail in the first state
+    delay = rng.choice((0, 1, 2, 3, 3))
+
+    def later(e: str) -> str:
+        return f"s.tick <= {delay} or {e}" if delay else e
+
     lines = []
     clauses = []
     g.state = "s"
@@ -404,16 +416,18 @@ def spec(rng: random.Random) -> str:
     if mutable:
         clauses.append(f"    init=Init(lambda s: {' and '.join(f's.{v} == {g.leaf(g.vars[v])}' for v in mutable)}),")
     for i in range(rng.randint(0, 2)):
-        clauses.append(f"    inv{i}=Invariant(lambda s: {g.expr(BOOL)}),")
+        clauses.append(f"    inv{i}=Invariant(lambda s: {later(g.expr(BOOL))}),")
     if rng.random() < 0.15:
         v = rng.choice(list(g.vars))
-        clauses.append(f"    step=ActionInvariant(lambda s: prime(s.{v}) {rng.choice(['==', '!='])} {g.expr(g.vars[v])}),")
+        clauses.append(f"    step=ActionInvariant(lambda s: {later(f'prime(s.{v}) {rng.choice(['==', '!='])} {g.expr(g.vars[v])}')}),")
     lines.append("@spec(" + ("\n" + "\n".join(clauses) + "\n" if clauses else "") + ")")
     lines.append("@dataclass")
     lines.append("class S:")
     for v, ty in g.vars.items():
         g.state = "s"
         lines.append(f"    {v}: State[{ty}]" + ("" if v in mutable else f" = {g.leaf(ty)}"))
+    if delay:
+        lines.append("    tick: State[int] = 0")
     actions = []
     for a in range(rng.randint(1, 3)):
         name = f"act{a}"
@@ -425,27 +439,36 @@ def spec(rng: random.Random) -> str:
         g.state = "s"
         clauses = []
         if rng.random() < 0.3:
-            clauses.append(f"Requires(lambda s{pnames}: {g.expr(BOOL)})")
+            clauses.append(f"Requires(lambda s{pnames}: {later(g.expr(BOOL))})")
         pred = None
         if rng.random() < 0.3:
             v = rng.choice(list(g.vars))
-            pred = f"prime(s.{v}) == {g.expr(g.vars[v])}" if rng.random() < 0.7 else g.expr(BOOL)
-        clauses.append(f"Action(lambda s{pnames}: {pred})" if pred else "Action()")
+            pred = (f"prime(s.{v}) == {g.expr(g.vars[v])}" if rng.random() < 0.7 else
+                    f"implies({g.expr(BOOL)}, unchanged({', '.join(f's.{x}' for x in rng.sample(list(g.vars), rng.randint(1, len(g.vars))))}))"
+                    if rng.random() < 0.4 else g.expr(BOOL))
+        clauses.append(f"Action(lambda s{pnames}: {later(pred)})" if pred else "Action()")
         if rng.random() < 0.15:
-            clauses.append(f"Ensures(lambda s{pnames}, result: {g.expr(BOOL)})")
+            clauses.append(f"Ensures(lambda s{pnames}, result: {later(g.expr(BOOL))})")
         if rng.random() < 0.15:
-            frame = rng.sample(list(g.vars), rng.randint(1, len(g.vars)))
+            frame = rng.sample(list(g.vars), rng.randint(1, len(g.vars))) + ["tick"] * bool(delay)
             clauses.append(f"Modifies({', '.join(repr(f) for f in frame)})")
         g.state = "self"
-        body = g.body("        ", rng.randint(1, 4))
+        if delay:  # tick last: a raise after a write to state is refused
+            body = ([f"        if self.tick > {delay}:"] + g.body("            ", rng.randint(1, 4))
+                    + ["        self.tick += 1"])
+        else:
+            body = g.body("        ", rng.randint(1, 4))
         lines.append("")
         lines.append(f"    def {name}(self{params}) -> Annotated[None, {', '.join(clauses)}]:")
         lines += body
     g.state = "s"
     g.params = {}
     g.locals = {}
-    constraint = " and ".join(f"({bounded(g, v, t)})" for v, t in g.vars.items())
+    constraint = " and ".join([f"({bounded(g, v, t)})" for v, t in g.vars.items()] + [f"s.tick <= {delay + 2}"] * bool(delay))
     deadlock = rng.choice(["False", "True"])
+    if rng.random() < 0.15:
+        v = rng.choice(list(g.vars))
+        deadlock += f", action_constraint=lambda s: {later(f'prime(s.{v}) != {g.expr(g.vars[v])}')}"
     lines.append("")
     lines.append("")
     lines.append(
@@ -477,7 +500,8 @@ def contract(g: Gen, top: list[str]) -> str:
 HEADER = '''from dataclasses import dataclass
 from typing import Annotated
 
-from temporal_typing import Action, ActionInvariant, Ensures, Init, Invariant, Model, Modifies, Requires, State, prime, spec
+from temporal_typing import (Action, ActionInvariant, Ensures, Init, Invariant, Model, Modifies, Requires, State, implies, prime, spec,
+                             unchanged)
 
 
 '''

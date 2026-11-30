@@ -1312,9 +1312,10 @@ impl Reader {
                             Value::Set(xs) | Value::List(xs) | Value::Tuple(xs) => set(xs),
                             _ => Err("frozenset of no collection".into()),
                         },
-                        ("tuple", [x]) => match v(x)? {
-                            Value::Set(xs) | Value::List(xs) | Value::Tuple(xs) => Ok(Value::Tuple(xs)),
-                            _ => Err("tuple of no collection".into()),
+                        ("tuple" | "list", [x]) => match v(x)? {
+                            Value::Set(xs) | Value::List(xs) | Value::Tuple(xs) if b == "tuple" => Ok(Value::Tuple(xs)),
+                            Value::Set(xs) | Value::List(xs) | Value::Tuple(xs) => Ok(Value::List(xs)),
+                            _ => Err(format!("{b} of no collection")),
                         },
                         ("range", _) => {
                             let ints = args
@@ -1362,22 +1363,45 @@ fn set(mut xs: Vec<Value>) -> Result<Value, String> {
     Ok(Value::Set(xs))
 }
 
-/// Refuses keys TLA⁺ tells apart that Python holds equal, as `1` and
-/// `True`: a set or dict of both would have one fewer member in Python.
+/// Refuses keys of a set or dict where a bool meets an integer: TLA⁺
+/// cannot compare them to build it, and Python holds `True == 1`.
 fn distinct<'a>(keys: impl IntoIterator<Item = &'a Value>) -> Result<(), String> {
-    fn python(v: &Value) -> Value {
+    /// What of a value TLA⁺ compares: a bool, an integer, those inside
+    /// it, a tuple's by place.
+    #[derive(PartialEq, Eq, PartialOrd, Ord)]
+    enum Shape {
+        Bool,
+        Int,
+        Tuple(Vec<Shape>),
+        Of(Vec<Shape>),
+        Other,
+    }
+    fn shape(v: &Value) -> Shape {
         match v {
-            Value::Bool(b) => Value::Int(*b as i64),
-            Value::Tuple(xs) => Value::Tuple(xs.iter().map(python).collect()),
-            v => v.clone(),
+            Value::Bool(_) => Shape::Bool,
+            Value::Int(_) => Shape::Int,
+            Value::Tuple(xs) => Shape::Tuple(xs.iter().map(shape).collect()),
+            Value::Set(xs) => shapes(xs),
+            _ => Shape::Other,
         }
     }
-    let keys: Vec<&Value> = keys.into_iter().collect();
-    let mut seen: Vec<Value> = keys.iter().map(|k| python(k)).collect();
-    seen.sort();
-    seen.dedup();
-    if seen.len() < keys.len() {
-        return Err("keys Python holds equal and TLA⁺ does not, as 1 and True".into());
+    fn shapes<'a>(xs: impl IntoIterator<Item = &'a Value>) -> Shape {
+        let mut out: Vec<Shape> = xs.into_iter().map(shape).collect();
+        out.sort();
+        out.dedup();
+        Shape::Of(out)
+    }
+    fn meets(a: &Shape, b: &Shape) -> bool {
+        match (a, b) {
+            (Shape::Bool, Shape::Int) | (Shape::Int, Shape::Bool) => true,
+            (Shape::Tuple(xs), Shape::Tuple(ys)) => xs.iter().zip(ys).any(|(x, y)| meets(x, y)),
+            (Shape::Of(xs), Shape::Of(ys)) => xs.iter().any(|x| ys.iter().any(|y| meets(x, y))),
+            _ => false,
+        }
+    }
+    let keys = shapes(keys);
+    if meets(&keys, &keys) {
+        return Err("keys of bools and integers: Python holds True == 1, and TLA⁺ cannot compare them".into());
     }
     Ok(())
 }

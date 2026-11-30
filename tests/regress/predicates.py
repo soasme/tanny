@@ -7,6 +7,8 @@ Expected:
     quantified: PASS
     no_bool: ERROR unsupported
     either_truth: ERROR unsupported
+    starred_set: PASS
+    bool_set: ERROR unsupported
 """
 
 from dataclasses import dataclass
@@ -54,6 +56,26 @@ class EitherTruth:
         self.n = self.n
 
 
+# * in a set display, as in a list's
+@spec(same=Invariant(lambda s: {*s.t, 1} == {0, 1} and {*s.t, *[2, 2]} == {0, 2} and {*{}} == set()))
+@dataclass
+class StarredSet:
+    t: State[tuple[int, ...]] = (0,)
+
+    def stay(self) -> Annotated[None, Action()]:
+        self.t = self.t
+
+
+# a bool and an integer in one set: one member in Python
+@spec(one=Invariant(lambda s: len({s.n == 0, 1}) == 1))
+@dataclass
+class BoolSet:
+    n: State[int] = 0
+
+    def stay(self) -> Annotated[None, Action()]:
+        self.n = self.n
+
+
 # bool() is not among checker.md §4.2's builtins
 @spec(truth=Invariant(lambda s: bool(s.n) or s.n == 0))
 @dataclass
@@ -69,3 +91,5 @@ truthy = Model(Truthy, check_deadlock=False)
 quantified = Model(Quantified, check_deadlock=False)
 no_bool = Model(NoBool, check_deadlock=False)
 either_truth = Model(EitherTruth, check_deadlock=False)
+starred_set = Model(StarredSet, check_deadlock=False)
+bool_set = Model(BoolSet, check_deadlock=False)

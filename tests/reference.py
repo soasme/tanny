@@ -425,13 +425,16 @@ class Checker:
                 out.append(("runtime", ""))
         return out
 
-    def in_model(self, obj: Any) -> bool:
-        c = self.m.state_constraint
-        return c is None or self.holds(c, {c.params[0]: obj})
-
-    def step_in_model(self, pre: Any, post: Any) -> bool:
-        c = self.m.action_constraint
-        return c is None or self.holds(c, {c.params[0]: pre}, post)
+    def in_model(self, obj: Any, pre: Any = None) -> bool | None:
+        """Whether the constraints keep a state, reached from ``pre``; None
+        when one fails. TLC evaluates them on each step, into a state it
+        has seen too, and a failure is a runtime error there."""
+        s, a = self.m.state_constraint, self.m.action_constraint
+        try:
+            return ((s is None or self.holds(s, {s.params[0]: obj}))
+                    and (a is None or pre is None or self.holds(a, {a.params[0]: pre}, obj)))
+        except Failed:
+            return None
 
     def assumptions(self) -> list[tuple[str, str]]:
         obj = self.instance({})
@@ -458,7 +461,10 @@ class Checker:
         for obj in self.init_states():
             events |= {(kind, name, 1) for kind, name in self.violated(obj)}
             k = self.state_key(obj)
-            if not self.in_model(obj) or k in seen:
+            kept = self.in_model(obj)
+            if kept is None:
+                events.add(("runtime", "", 1))
+            if not kept or k in seen:
                 continue
             seen[k] = 0
             frontier.append(obj)
@@ -477,11 +483,14 @@ class Checker:
                     events.add(("deadlock", "", depth))
                 for _label, post in steps:
                     events |= {(k, n, depth + 1) for k, n in self.action_violated(obj, post)}
+                    kept = self.in_model(post, obj)
+                    if kept is None:
+                        events.add(("runtime", "", depth + 1))
                     k = self.state_key(post)
                     if k in seen:
                         continue
                     events |= {(kind, name, depth + 1) for kind, name in self.violated(post)}
-                    if not self.in_model(post) or not self.step_in_model(obj, post):
+                    if not kept:
                         continue
                     seen[k] = depth
                     if len(seen) > MAX_STATES:

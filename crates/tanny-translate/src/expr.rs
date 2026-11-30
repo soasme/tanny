@@ -246,14 +246,22 @@ impl<'p> T<'p> {
             Expr::Tuple(t) => self.display(cx, &t.elts, false),
             Expr::List(l) => self.display(cx, &l.elts, true),
             Expr::Set(s) => {
-                let mut parts = Vec::new();
+                let (mut items, mut sets) = (Vec::new(), Vec::new());
                 let mut ty = ANY;
                 for x in &s.elts {
-                    let (t, xt) = self.expr(cx, x)?;
-                    ty = join(ty, xt);
-                    parts.push(t);
+                    if let Expr::Starred(st) = x {
+                        let (t, xt) = self.expr(cx, &st.value)?;
+                        ty = join(ty, elem(&xt).unwrap_or(ANY));
+                        sets.push(self.as_set(cx, &st.value, &t, &xt)?);
+                    } else {
+                        let (t, xt) = self.expr(cx, x)?;
+                        ty = join(ty, xt);
+                        items.push(t);
+                    }
                 }
-                Ok((format!("{{{}}}", parts.join(", ")), Type::Set(Box::new(ty))))
+                self.keys(cx, e, &ty)?;
+                sets.insert(0, format!("{{{}}}", items.join(", ")));
+                Ok((format!("({})", sets.join(" \\cup ")), Type::Set(Box::new(ty))))
             }
             Expr::Dict(d) => {
                 // later keys win, as @@ gives its left operand's
@@ -278,6 +286,7 @@ impl<'p> T<'p> {
                         }
                     }
                 }
+                self.keys(cx, e, &kt)?;
                 parts.reverse();
                 let text = if parts.is_empty() { "PyEmpty".to_string() } else { format!("({})", parts.join(" @@ ")) };
                 Ok((text, Type::Dict(Box::new(kt), Box::new(vt))))
@@ -355,9 +364,22 @@ impl<'p> T<'p> {
         }
     }
 
+    /// Refuses the members of a set, or keys of a dict, of `ty` when they
+    /// may be a bool and an integer: Python holds True == 1, and TLA⁺ cannot
+    /// compare them to make the set.
+    fn keys(&self, cx: &Cx, at: &Expr, ty: &Type) -> Result<()> {
+        if meets(ty, ty) {
+            return Err(self.unsupported(cx, at, "a set or dict of bools and integers: write int(b) for each bool"));
+        }
+        Ok(())
+    }
+
     pub(crate) fn as_set(&self, cx: &Cx, at: &Expr, t: &str, ty: &Type) -> Result<String> {
         match ty.bare() {
-            Type::Seq { .. } => Ok(format!("PyElems({t})")),
+            Type::Seq { elem, .. } => {
+                self.keys(cx, at, elem)?;
+                Ok(format!("PyElems({t})"))
+            }
             Type::Set(_) => Ok(t.to_string()),
             Type::Dict(..) => Ok(format!("DOMAIN {t}")),
             _ if any(ty) => Ok(t.to_string()),

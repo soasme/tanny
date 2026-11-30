@@ -430,8 +430,14 @@ impl<'p> T<'p> {
                     (Type::Set(_), "discard") => format!("PyDiscard({base}, {})", arg(0)?.0),
                     (Type::Set(_), "remove") => format!("PyRemove({base}, {})", arg(0)?.0),
                     (Type::Set(_), "clear") => "{}".into(),
-                    (Type::Set(_), "update") => format!("({base} \\cup {})", arg(0)?.0),
-                    (Type::Dict(..), "update") => format!("({} @@ {base})", arg(0)?.0),
+                    (Type::Set(_), "update") => {
+                        let (t, ty) = arg(0)?;
+                        format!("({base} \\cup {})", self.as_set(cx, &c.arguments.args[0], &t, &ty)?)
+                    }
+                    (Type::Dict(..), "update") => match arg(0)? {
+                        (t, ty) if matches!(ty.bare(), Type::Dict(..)) => format!("({t} @@ {base})"),
+                        _ => return Err(self.unsupported(cx, s, "update takes a dict here")),
+                    },
                     (Type::Dict(..), "clear") => "PyEmpty".into(),
                     (Type::Dict(..), "pop") => format!("PyDel({base}, {})", arg(0)?.0),
                     (_, m) => return Err(self.unsupported(cx, s, format!("method {m} is not supported in a body"))),

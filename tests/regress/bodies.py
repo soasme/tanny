@@ -7,6 +7,8 @@ Expected:
     raised_late: ERROR unsupported
     clear_arity: ERROR bad-arity
     stuttering: PASS
+    updated: PASS
+    updated_by_pairs: ERROR unsupported
 """
 
 from dataclasses import dataclass
@@ -80,9 +82,31 @@ class Stuttering:
             self.n += 1
 
 
+
+# set.update takes any collection; Python's dict.update takes pairs too
+@spec(init=Init(lambda s: s.xs == set()), all_in=Invariant(lambda s: s.xs <= {1, 2, 3}))
+@dataclass
+class Updated:
+    xs: State[set[int]]
+
+    def go(self) -> Annotated[None, Action()]:
+        self.xs.update((1, 2))
+        self.xs.update([3])
+
+
+@spec(init=Init(lambda s: s.d == {}))
+@dataclass
+class UpdatedByPairs:
+    d: State[dict[int, int]]
+
+    def go(self) -> Annotated[None, Action()]:
+        self.d.update([(1, 2)])
+
 endless = Model(Endless, check_deadlock=False)
 set_order = Model(SetOrder, check_deadlock=False)
 sorted_order = Model(SortedOrder, check_deadlock=False)
 raised_late = Model(RaisedLate, check_deadlock=False)
 clear_arity = Model(ClearArity, check_deadlock=False)
 stuttering = Model(Stuttering, check_deadlock=False)
+updated = Model(Updated, check_deadlock=False)
+updated_by_pairs = Model(UpdatedByPairs, check_deadlock=False)
