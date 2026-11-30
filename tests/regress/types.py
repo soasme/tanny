@@ -12,11 +12,14 @@ Expected:
     flagged: ERROR unsupported
     answered: ERROR unsupported
     joined: ERROR unsupported
+    picked: ERROR unsupported
+    added: ERROR unsupported
+    fallen: ERROR unsupported
 """
 
 from dataclasses import dataclass
 from typing import Annotated
-from temporal_typing import Action, Constant, Invariant, Model, State, Where, spec
+from temporal_typing import Action, Constant, Invariant, Model, State, Where, prime, spec
 
 Nat = Annotated[int, Where(lambda n: n >= "x")]
 
@@ -86,3 +89,31 @@ class Joined:
 flagged = Model(Flagged, check_deadlock=False)
 answered = Model(answer, domains={int: range(2)})
 joined = Model(Joined, check_deadlock=False)
+
+
+@spec()
+@dataclass
+class Picked:
+    n: State[int] = 0
+
+    def name(self) -> Annotated[None, Action(lambda s: prime(s.n) == "a")]: ...
+
+
+@spec()
+@dataclass
+class Added:
+    n: State[int] = 0
+
+    def add(self, by: bool) -> Annotated[None, Action()]:
+        if self.n < 2:
+            self.n += "a" if by else 0
+
+
+def fall(x: int) -> int:
+    if x > 0:
+        return x
+
+
+picked = Model(Picked, check_deadlock=False)
+added = Model(Added, check_deadlock=False)
+fallen = Model(fall, domains={int: range(2)})

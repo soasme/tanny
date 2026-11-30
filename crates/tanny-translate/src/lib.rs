@@ -190,7 +190,7 @@ impl<'p> T<'p> {
         let locals = body::locals(&f.body);
         cx.assigned = locals.clone();
         let start = self.start(&cx, |_| String::new(), &locals);
-        match self.block(&mut cx, &f.body, "st0") {
+        match self.lower_body(&mut cx, &f.body) {
             Ok(b) => {
                 let params: Vec<String> = f.params.iter().map(|p| format!("a_{}", p.name)).collect();
                 self.helper(routine(&name, &f.name, &params, &start, &b));
@@ -299,7 +299,7 @@ impl<'p> T<'p> {
             let locals = body::locals(&op.body);
             cx.assigned = locals.clone();
             let start = self.start(&cx, |v| format!("S.s_{v}"), &locals);
-            let b = self.block(&mut cx, &op.body, "st0")?;
+            let b = self.lower_body(&mut cx, &op.body)?;
             let params: Vec<String> = std::iter::once("S".to_string()).chain(op.params.iter().map(|p| format!("a_{}", p.name))).collect();
             defs.push(routine(&format!("P_{}", op.name), &op.name, &params, &start, &b));
         }
@@ -422,7 +422,7 @@ impl<'p> T<'p> {
         let locals = body::locals(body);
         cx.assigned = locals.clone();
         let start = self.start(&cx, var, &locals);
-        let b = self.block(&mut cx, body, "st0")?;
+        let b = self.lower_body(&mut cx, body)?;
         let run = format!("Run_{}", a.name);
         let params: Vec<String> = a.params.iter().map(|p| format!("a_{}", p.name)).collect();
         let call = if params.is_empty() { run.clone() } else { format!("{run}({})", params.join(", ")) };

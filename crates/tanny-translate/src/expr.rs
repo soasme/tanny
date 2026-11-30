@@ -162,7 +162,9 @@ impl<'p> T<'p> {
         if is_bool(&ty) {
             return Ok(format!("(IF {t} THEN 1 ELSE 0)"));
         }
-        let has_int = matches!(ty.bare(), Type::Union(ps) if ps.iter().any(is_int));
+        // int | None: a guard such as `x is not None` keeps the None out
+        let has_int =
+            matches!(ty.bare(), Type::Union(ps) if ps.iter().any(is_int) && ps.iter().all(|p| is_int(p) || matches!(p.bare(), Type::None)));
         if !(is_int(&ty) || any(&ty) || has_int) {
             return Err(self.unsupported(cx, e, "an integer is expected here"));
         }
@@ -486,6 +488,10 @@ impl<'p> T<'p> {
         let (a, b) =
             if (is_bool(&at) && is_int(&bt)) || (is_int(&at) && is_bool(&bt)) { (self.int(cx, l)?, self.int(cx, r)?) } else { (a, b) };
         Ok(match op {
+            // where == chooses a state, it binds the variable it compares
+            CmpOp::Eq | CmpOp::Is if cx.chooses && never_equal(&at, &bt) => {
+                return Err(self.unsupported(cx, r, "an == of values never equal, where it chooses a state"));
+            }
             // unequal by type, once both are evaluated, as Python does
             CmpOp::Eq | CmpOp::Is if never_equal(&at, &bt) => format!("Strict(<<{a}, {b}>>, FALSE)"),
             CmpOp::NotEq | CmpOp::IsNot if never_equal(&at, &bt) => format!("Strict(<<{a}, {b}>>, TRUE)"),
@@ -717,12 +723,12 @@ impl<'p> T<'p> {
             }
             Ok(String::new())
         };
+        if matches!(n, "prime" | "unchanged" | "enabled") && !matches!(cx.mode, Mode::Pred) {
+            return Err(self.unsupported(cx, e, format!("{n} belongs in a predicate")));
+        }
         match n {
             "prime" => {
                 arity(1)?;
-                if !matches!(cx.mode, Mode::Pred) {
-                    return Err(self.unsupported(cx, e, "prime belongs in a predicate"));
-                }
                 let mut p = cx.clone();
                 p.primed = true;
                 self.expr(&p, &args[0])
@@ -737,23 +743,18 @@ impl<'p> T<'p> {
             }
             "implies" => {
                 arity(2)?;
-                let (a, b) = if cx.temporal {
-                    (self.expr(cx, &args[0])?.0, self.expr(cx, &args[1])?.0)
-                } else {
-                    (self.truth(cx, &args[0])?, self.truth(cx, &args[1])?)
-                };
-                Ok((format!("({a} => {b})"), Type::Bool))
+                Ok((format!("({} => {})", self.truth(cx, &args[0])?, self.truth(cx, &args[1])?), Type::Bool))
             }
             "always" | "eventually" => {
                 arity(1)?;
                 temporal(self)?;
                 let op = if n == "always" { "[]" } else { "<>" };
-                Ok((format!("{op}({})", self.expr(cx, &args[0])?.0), Type::Bool))
+                Ok((format!("{op}({})", self.truth(cx, &args[0])?), Type::Bool))
             }
             "leads_to" => {
                 arity(2)?;
                 temporal(self)?;
-                Ok((format!("(({}) ~> ({}))", self.expr(cx, &args[0])?.0, self.expr(cx, &args[1])?.0), Type::Bool))
+                Ok((format!("(({}) ~> ({}))", self.truth(cx, &args[0])?, self.truth(cx, &args[1])?), Type::Bool))
             }
             "weak_fairness" | "strong_fairness" => {
                 arity(1)?;

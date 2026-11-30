@@ -135,6 +135,19 @@ pub(crate) fn raises(body: &[Stmt]) -> bool {
     })
 }
 
+/// Whether a body never reaches its end: it returns or raises on each path.
+fn ends(body: &[Stmt]) -> bool {
+    match body.last() {
+        Some(Stmt::Return(_) | Stmt::Raise(_)) => true,
+        Some(Stmt::If(i)) => {
+            ends(&i.body)
+                && i.elif_else_clauses.last().is_some_and(|c| c.test.is_none())
+                && i.elif_else_clauses.iter().all(|c| ends(&c.body))
+        }
+        _ => false,
+    }
+}
+
 /// What a body's statement changes: a local, or a state variable.
 enum Place {
     Local(String),
@@ -175,6 +188,17 @@ impl<'p> T<'p> {
         }
         fields.extend(["o |-> \"go\"".into(), "ret |-> None".into(), "line |-> 0".into()]);
         format!("[{}]", fields.join(", "))
+    }
+
+    /// A function's or action's body, run from `st0`: one that reaches its
+    /// end returns None.
+    pub(crate) fn lower_body(&self, cx: &mut Cx, body: &[Stmt]) -> Result<String> {
+        if !ends(body)
+            && let Some(s) = body.last()
+        {
+            self.of_type(cx, s, &cx.returns, &Type::None)?;
+        }
+        self.block(cx, body, "st0")
     }
 
     /// A body run from the record `st`, as an expression of the record it ends with.

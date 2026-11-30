@@ -123,6 +123,15 @@ impl Reader {
         }
         for f in 0..self.files.len() {
             for s in 0..self.files[f].body.len() {
+                // a name defined twice is its last definition, as Python binds it
+                let last = match &self.files[f].body[s] {
+                    Stmt::ClassDef(c) => matches!(self.sym(f, &c.name.id), Sym::Def(g, t) if (g, t) == (f, s)),
+                    Stmt::FunctionDef(d) => matches!(self.sym(f, &d.name.id), Sym::Def(g, t) if (g, t) == (f, s)),
+                    _ => false,
+                };
+                if !last {
+                    continue;
+                }
                 if let Stmt::ClassDef(c) = &self.files[f].body[s] {
                     let q = format!("{}.{}", self.files[f].module, c.name.id);
                     self.spec_at(f, s, &q);
