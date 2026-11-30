@@ -95,13 +95,16 @@ pub(crate) fn model_value_name(sort: &str, name: &str) -> String {
     format!("{sort}_{clean}")
 }
 
-/// How a predicate is read: a test of a state or step, Python's; one that
-/// chooses the initial states or the next, where `or` is TLA⁺'s disjunction
-/// that TLC enumerates; or a temporal formula.
+/// How a predicate is read: a test of a state or of a step, Python's; one
+/// that chooses the initial states or the next, where `or` is TLA⁺'s
+/// disjunction that TLC enumerates; or a temporal formula. A step's may
+/// prime (semantics.md §2).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Pred {
-    Test,
-    Choice,
+    State,
+    Step,
+    Init,
+    Next,
     Temporal,
 }
 
@@ -225,6 +228,7 @@ impl<'p> T<'p> {
             fresh: Vec::new(),
             primed: false,
             temporal: false,
+            step: false,
             chooses: false,
             returns: crate::expr::ANY,
             path: path.to_path_buf(),
@@ -250,7 +254,8 @@ impl<'p> T<'p> {
     ) -> Result<String> {
         let mut cx = self.cx(spec, &l.loc.path, Mode::Pred);
         cx.temporal = kind == Pred::Temporal;
-        cx.chooses = kind == Pred::Choice;
+        cx.chooses = matches!(kind, Pred::Init | Pred::Next);
+        cx.step = matches!(kind, Pred::Step | Pred::Next | Pred::Temporal);
         let rest = if state_first {
             cx.state = l.params.first().cloned();
             &l.params[1.min(l.params.len())..]
@@ -268,7 +273,7 @@ impl<'p> T<'p> {
     /// A `Where` predicate applied to a TLA⁺ value.
     fn where_on(&self, l: &tanny_frontend::Lambda, tla: &str, ty: &Type) -> Result<String> {
         let names: Vec<(String, String, Type)> = l.params.iter().map(|p| (p.clone(), tla.to_string(), ty.bare().clone())).collect();
-        self.pred(None, l, &names, Pred::Test, false)
+        self.pred(None, l, &names, Pred::State, false)
     }
 
     fn domain_set(&self, key: &str, ty: &Type) -> Result<String> {
@@ -340,7 +345,7 @@ impl<'p> T<'p> {
             }
         }
         for c in spec.clauses.iter().filter(|c| c.kind == ClauseKind::Init) {
-            init.push(self.pred(Some(spec), &c.pred, &[], Pred::Choice, true)?);
+            init.push(self.pred(Some(spec), &c.pred, &[], Pred::Init, true)?);
         }
         defs.push(format!("Init == {}", conj(&init)));
         defs.push(format!(
@@ -349,15 +354,15 @@ impl<'p> T<'p> {
         ));
         let mut fair = Vec::new();
         for c in &spec.clauses {
-            let (prefix, temporal) = match c.kind {
-                ClauseKind::Assume => ("Asm", false),
-                ClauseKind::Invariant => ("Inv", false),
-                ClauseKind::ActionInvariant => ("ActInv", false),
-                ClauseKind::Property => ("Prop", true),
-                ClauseKind::Fairness => ("Fair", true),
+            let (prefix, kind) = match c.kind {
+                ClauseKind::Assume => ("Asm", Pred::State),
+                ClauseKind::Invariant => ("Inv", Pred::State),
+                ClauseKind::ActionInvariant => ("ActInv", Pred::Step),
+                ClauseKind::Property => ("Prop", Pred::Temporal),
+                ClauseKind::Fairness => ("Fair", Pred::Temporal),
                 ClauseKind::Init => continue,
             };
-            let body = self.pred(Some(spec), &c.pred, &[], if temporal { Pred::Temporal } else { Pred::Test }, true)?;
+            let body = self.pred(Some(spec), &c.pred, &[], kind, true)?;
             match c.kind {
                 ClauseKind::Assume => defs.push(format!("ASSUME Asm_{} == {body}", c.name)),
                 // [A]_vars asks nothing of a step that changes nothing: A is
@@ -405,13 +410,13 @@ impl<'p> T<'p> {
         };
         let mut parts = Vec::new();
         for r in &a.requires {
-            parts.push(self.pred(Some(spec), r, &names, Pred::Test, true)?);
+            parts.push(self.pred(Some(spec), r, &names, Pred::State, true)?);
         }
         let unchanged = |frame: &[String]| -> Vec<String> {
             spec.variables.iter().filter(|v| !frame.contains(&v.name)).map(|v| var(&v.name)).collect()
         };
         let Some(body) = &a.body else {
-            parts.push(self.pred(Some(spec), a.pred.as_ref().expect("a transition"), &names, Pred::Choice, true)?);
+            parts.push(self.pred(Some(spec), a.pred.as_ref().expect("a transition"), &names, Pred::Next, true)?);
             let u = unchanged(&a.frame);
             if !u.is_empty() {
                 parts.push(format!("UNCHANGED <<{}>>", u.join(", ")));
@@ -461,10 +466,10 @@ impl<'p> T<'p> {
         let mut with_result = names.clone();
         with_result.push(("result".into(), "r.ret".into(), a.returns.clone()));
         if let Some(p) = &a.pred {
-            step.push(format!("Assert({}, {})", self.pred(Some(spec), p, &names, Pred::Test, true)?, tag("conformance", "predicate")));
+            step.push(format!("Assert({}, {})", self.pred(Some(spec), p, &names, Pred::Step, true)?, tag("conformance", "predicate")));
         }
         for e in &a.ensures {
-            step.push(format!("Assert({}, {})", self.pred(Some(spec), e, &with_result, Pred::Test, true)?, tag("conformance", "ensures")));
+            step.push(format!("Assert({}, {})", self.pred(Some(spec), e, &with_result, Pred::Step, true)?, tag("conformance", "ensures")));
         }
         for w in a.returns.wheres() {
             step.push(format!("Assert({}, {})", self.where_on(w, "r.ret", &a.returns)?, tag("conformance", "result")));
@@ -598,11 +603,11 @@ impl<'p> T<'p> {
             }
         }
         if let Some(l) = &model.state_constraint {
-            text.push(format!("Constraint == Strict(vars, {})", self.pred(Some(spec), l, &[], Pred::Test, true)?));
+            text.push(format!("Constraint == Strict(vars, {})", self.pred(Some(spec), l, &[], Pred::State, true)?));
             cfg.push("CONSTRAINT Constraint".into());
         }
         if let Some(l) = &model.action_constraint {
-            text.push(format!("ActionConstraint == Strict(vars, {})", self.pred(Some(spec), l, &[], Pred::Test, true)?));
+            text.push(format!("ActionConstraint == Strict(vars, {})", self.pred(Some(spec), l, &[], Pred::Step, true)?));
             cfg.push("ACTION_CONSTRAINT ActionConstraint".into());
         }
         if !model.symmetry.is_empty() {
@@ -681,7 +686,7 @@ impl<'p> T<'p> {
             f.params.iter().map(|p| (p.name.clone(), format!("arg_{}", p.name), p.ty.clone())).collect();
         let mut guard = Vec::new();
         for r in &f.requires {
-            guard.push(self.pred(None, r, &names, Pred::Test, false)?);
+            guard.push(self.pred(None, r, &names, Pred::State, false)?);
         }
         self.need_function(f);
         if let Some(e) = self.function_errors.borrow_mut().pop() {
@@ -707,7 +712,7 @@ impl<'p> T<'p> {
         with_result.push(("result".into(), "result".into(), f.returns.clone()));
         let mut ens = Vec::new();
         for e in &f.ensures {
-            ens.push(self.pred(None, e, &with_result, Pred::Test, false)?);
+            ens.push(self.pred(None, e, &with_result, Pred::State, false)?);
         }
         for w in f.returns.wheres() {
             ens.push(self.where_on(w, "result", &f.returns)?);

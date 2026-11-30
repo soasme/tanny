@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import temporal_typing
 from temporal_typing import ModelValue
 from temporal_typing.frontend import load
 from temporal_typing.frontend.ir import FunctionValue, ModelValueRef
@@ -119,14 +120,18 @@ def import_file(path: Path) -> Any:
 
 
 class Primes(ast.NodeTransformer):
-    """``prime(s.x)`` as ``__post__.x``; ``unchanged(s.x, ...)`` as equality."""
+    """``prime(s.x)`` as ``__post__.x``; ``unchanged(s.x, ...)`` as equality:
+    temporal_typing's operators by what the module's names are bound to."""
 
-    def __init__(self, state: str) -> None:
+    def __init__(self, state: str, names: dict[str, Any]) -> None:
         self.state = state
+        self.names = names
 
     def is_call(self, node: ast.expr, name: str) -> bool:
         f = node.func if isinstance(node, ast.Call) else None
-        return isinstance(f, ast.Name) and f.id == name or isinstance(f, ast.Attribute) and f.attr == name
+        if isinstance(f, ast.Name):
+            return self.names.get(f.id) is getattr(temporal_typing, name, None)
+        return isinstance(f, ast.Attribute) and f.attr == name
 
     def var(self, node: ast.expr) -> str:
         if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == self.state:
@@ -176,13 +181,13 @@ class Program:
         globals_ = self.globals(pred.module)
         if isinstance(node, ast.Lambda):
             state = node.args.args[0].arg if node.args.args else ""
-            node = Primes(state).visit(node)
+            node = Primes(state, globals_).visit(node)
             node.args.args.append(ast.arg("__post__"))
             node.args.defaults = []
             expr = ast.fix_missing_locations(ast.Expression(node))
             return eval(compile(expr, str(self.path), "eval"), globals_)
         state = node.args.args[0].arg if node.args.args else ""
-        node = Primes(state).visit(node)
+        node = Primes(state, globals_).visit(node)
         node.args.args.append(ast.arg("__post__"))
         node.name = "__predicate__"
         node.decorator_list = []
@@ -572,10 +577,11 @@ def ghosts(c: Checker, a: Any, pre: Any, post: Any, names: dict[str, Any]) -> No
             continue
         if key(getattr(post, g)) != key(getattr(pre, g)):
             continue  # the body wrote it
-        lam = ast.Expression(Primes(state).visit(ast.Lambda(copy.deepcopy(node.args), copy.deepcopy(e.comparators[0]))))
+        scope = c.p.globals(a.predicate.module)
+        lam = ast.Expression(Primes(state, scope).visit(ast.Lambda(copy.deepcopy(node.args), copy.deepcopy(e.comparators[0]))))
         lam.body.args.args.append(ast.arg("__post__"))
         lam = ast.fix_missing_locations(lam)
-        f = eval(compile(lam, "<ghost>", "eval"), c.p.globals(a.predicate.module))
+        f = eval(compile(lam, "<ghost>", "eval"), scope)
         object.__setattr__(post, g, run(call, f, {state: pre, **names}, post))
 
 

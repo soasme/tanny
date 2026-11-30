@@ -24,6 +24,9 @@ pub struct Program {
     /// model can hold, as `N = 3`, or why tanny computes none: what a body or
     /// predicate there may read.
     pub globals: Vec<(PathBuf, String, Result<Value, String>)>,
+    /// Each module's names for temporal_typing's members, as `prime` or
+    /// `u` of `import unchanged as u`: (file, name, member).
+    pub lib: Vec<(PathBuf, String, String)>,
 }
 
 impl Program {
@@ -38,6 +41,11 @@ impl Program {
 
     pub fn global(&self, path: &Path, name: &str) -> Option<&Result<Value, String>> {
         self.globals.iter().find(|g| g.0 == path && g.1 == name).map(|g| &g.2)
+    }
+
+    /// The member of temporal_typing a module's name is, if it is one.
+    pub fn lib(&self, path: &Path, name: &str) -> Option<&str> {
+        self.lib.iter().find(|l| l.0 == path && l.1 == name).map(|l| l.2.as_str())
     }
 
     pub fn spec(&self, qualname: &str) -> Option<&Spec> {

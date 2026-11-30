@@ -38,6 +38,8 @@ pub(crate) struct Cx<'a> {
     pub primed: bool,
     /// Where `always`, `eventually`, fairness and `leads_to` may stand.
     pub temporal: bool,
+    /// Where `prime` and `unchanged` may: a predicate of a step.
+    pub step: bool,
     /// Where an `or` chooses among initial or next states: TLA⁺'s `\/`,
     /// each branch evaluated. Elsewhere it is Python's, the right side
     /// read only when the left is false.
@@ -99,6 +101,9 @@ fn meets(a: &Type, b: &Type) -> bool {
         })
     })
 }
+
+/// temporal_typing's operators a predicate calls.
+const LIB: [&str; 9] = ["prime", "unchanged", "enabled", "implies", "always", "eventually", "leads_to", "weak_fairness", "strong_fairness"];
 
 /// A type checked loosely: `Any` reads as whatever is asked of it.
 pub(crate) const ANY: Type = Type::Union(Vec::new());
@@ -699,6 +704,18 @@ impl<'p> T<'p> {
                 if cx.bound.iter().any(|b| b.0 == n) {
                     return Err(self.unsupported(cx, e, format!("{n} is not callable")));
                 }
+                // temporal_typing's operators by the names a module gives them
+                let n = match self.program.lib(&cx.path, n) {
+                    Some(member) => member,
+                    None if LIB.contains(&n) => {
+                        return Err(crate::Error::User {
+                            code: "unknown-name",
+                            loc: self.program.locate(&cx.path, e.range().start().to_usize()),
+                            message: format!("name {n} is not defined"),
+                        });
+                    }
+                    None => n,
+                };
                 self.builtin(cx, e, n, args)
             }
             Expr::Attribute(a) if self.is_state(cx, &a.value) => {
@@ -776,6 +793,13 @@ impl<'p> T<'p> {
         };
         if matches!(n, "prime" | "unchanged" | "enabled") && !matches!(cx.mode, Mode::Pred) {
             return Err(self.unsupported(cx, e, format!("{n} belongs in a predicate")));
+        }
+        if matches!(n, "prime" | "unchanged") && !cx.step {
+            return Err(crate::Error::User {
+                code: "level-error",
+                loc: self.program.locate(&cx.path, e.range().start().to_usize()),
+                message: format!("{n} belongs in an Action, ActionInvariant, Ensures or action_constraint"),
+            });
         }
         match n {
             "prime" => {

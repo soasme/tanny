@@ -158,6 +158,15 @@ impl Reader {
                 }
             }
             self.program.globals.extend(globals);
+            for s in &self.files[f].body {
+                let Stmt::ImportFrom(imp) = s else { continue };
+                for alias in &imp.names {
+                    let name = alias.asname.as_ref().unwrap_or(&alias.name).id.as_str();
+                    if let Sym::Lib(member) = self.sym(f, name) {
+                        self.program.lib.push((self.files[f].path.clone(), name.to_string(), member));
+                    }
+                }
+            }
         }
         let mut specs: Vec<Spec> = std::mem::take(&mut self.specs).into_values().flatten().collect();
         specs.sort_by(|a, b| a.loc.cmp(&b.loc));
