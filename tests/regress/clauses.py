@@ -7,6 +7,7 @@ Expected:
     described: ERROR bad-clause
     called: ERROR bad-clause
     inherited: ERROR duplicate-clause
+    metadata: ERROR misplaced-clause
     undecorated: PASS
 """
 
@@ -63,6 +64,15 @@ class Inherited(Base):
     pass
 
 
+@spec()
+@dataclass
+class Metadata:
+    n: State[int] = 0
+
+    def go(self) -> Annotated[None, Requires(len("x")), State(lambda s: True)]:  # no metadata a type takes
+        pass
+
+
 @dataclass
 class Undecorated:  # no @spec, yet its fields are State: a specification
     n: State[int] = 0
@@ -75,4 +85,5 @@ no_action = Model(NoAction, check_deadlock=False)
 described = Model(Described, check_deadlock=False)
 called = Model(Called, check_deadlock=False)
 inherited = Model(Inherited, check_deadlock=False)
+metadata = Model(Metadata, check_deadlock=False)
 undecorated = Model(Undecorated, check_deadlock=False)

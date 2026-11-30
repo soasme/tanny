@@ -93,6 +93,25 @@ fn is_docstring_or_ellipsis(s: &Stmt) -> bool {
     }
 }
 
+/// Where Python reports a parse error. A block not indented is reported
+/// at the token that is not, or the file's last line, where ruff has the
+/// statement whose block it is.
+fn parse_error_at(parsed: &ruff_python_parser::Parsed<ast::ModModule>, e: &ruff_python_parser::ParseError, source: &str) -> TextSize {
+    use ruff_python_ast::token::TokenKind as K;
+    if !e.error.to_string().starts_with("Expected an indented block") {
+        return e.location.start();
+    }
+    let mut after = parsed.tokens().iter().skip_while(|t| t.start() < e.location.start()).skip_while(|t| t.kind() != K::Newline);
+    match after.find(|t| !matches!(t.kind(), K::Newline | K::NonLogicalNewline | K::Comment | K::Indent | K::Dedent)) {
+        Some(t) => t.start(),
+        None => TextSize::of(source.trim_end()),
+    }
+}
+
+/// The clauses an annotation may hold: a method's, a type's, a class's.
+const CLAUSES: &[&str] =
+    &["Action", "Requires", "Ensures", "Modifies", "Where", "Assume", "Init", "Invariant", "ActionInvariant", "Property", "Fairness"];
+
 /// The methods that change their object, as temporal-typing's front-end has them.
 const MUTATORS: &[&str] = &[
     "append",
@@ -257,10 +276,14 @@ impl Reader {
             return;
         }
         // what the parser or only the compiler rejects: the module is not read
-        let parsed = ruff_python_parser::parse_module(&source).map_err(|e| (e.location.start(), e.error.to_string())).and_then(|p| {
-            let body: Vec<Stmt> = p.into_syntax().body.into_iter().collect();
-            crate::syntax::syntax_error(&body, &source).map_or(Ok(body), Err)
-        });
+        let parsed = ruff_python_parser::parse_unchecked_source(&source, ruff_python_ast::PySourceType::Python);
+        let parsed = match parsed.errors().first() {
+            Some(e) => Err((parse_error_at(&parsed, e, &source), e.error.to_string())),
+            None => {
+                let body: Vec<Stmt> = parsed.into_syntax().body.into_iter().collect();
+                crate::syntax::syntax_error(&body, &source).map_or(Ok(body), Err)
+            }
+        };
         let (body, undefined) = match parsed {
             Ok(mut body) => {
                 let undefined = crate::undefined::undefined(&body);
@@ -888,8 +911,11 @@ impl Reader {
                     let Expr::Name(n) = &*a.target else { continue };
                     let loc = self.loc(file, a.range.start());
                     let Some((role, inner, at)) = self.role(file, &a.annotation) else { continue };
-                    if self.role(at, &inner).is_some() {
-                        self.diag("role-conflict", loc, format!("{} has two roles", n.id), unit.clone());
+                    if let Some((role, inner, _)) = self.role(at, &inner) {
+                        match inner {
+                            Expr::Tuple(_) => self.diag("unsupported", loc, format!("{role:?} takes one type: {role:?}[T]"), unit.clone()),
+                            _ => self.diag("role-conflict", loc, format!("{} has two roles", n.id), unit.clone()),
+                        }
                         continue;
                     }
                     let ty = match self.ty(at, &inner) {
@@ -1085,7 +1111,17 @@ impl Reader {
             _ => None,
         };
         // an annotation of temporal_typing's that does not read is a plain
-        // method's, its clauses unread
+        // method's, its clauses unread: metadata no clause, or a type
+        let other = clauses.iter().find_map(|c| {
+            let (m, _) = self.lib_call(file, c)?;
+            let clause = CLAUSES.contains(&m.as_str());
+            (!clause).then(|| (self.loc(file, c.range().start()), m))
+        });
+        if let Some((at, m)) = other {
+            self.diag("misplaced-clause", at, format!("{m}(...) is not metadata a type takes"), unit);
+            self.mutator(spec, d, loc);
+            return;
+        }
         let returns = self.ty(file, pure.unwrap_or(ret));
         if let Err(m) = &returns
             && (pure.is_some() || clauses.iter().any(|c| self.lib_call(file, c).is_some()))
@@ -1099,11 +1135,17 @@ impl Reader {
         let mut where_ret = Vec::new();
         // the clauses only an action takes, each where it is written
         let mut metas: Vec<(String, Loc)> = Vec::new();
+        let acts = pure.is_none()
+            && (clauses.iter().any(|c| self.lib_call(file, c).is_some_and(|(m, _)| m == "Action"))
+                || spec.actions.iter().any(|a| a.name == name));
         for c in clauses {
             let Some((m, call)) = self.lib_call(file, c) else { continue };
             let given = !call.arguments.is_empty(); // Action() has no predicate
             if ["Requires", "Ensures", "Modifies"].contains(&m.as_str()) {
                 metas.push((m.clone(), self.loc(file, c.range().start())));
+                if !acts {
+                    continue; // misplaced, its predicate unread
+                }
             }
             match m.as_str() {
                 "Action" => action = Some(given.then(|| self.predicate(file, call, &unit)).flatten()),
