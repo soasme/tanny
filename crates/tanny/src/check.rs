@@ -290,9 +290,16 @@ fn tagged(v: &mut Verdict, m: &[String]) {
 }
 
 fn internal(v: &mut Verdict, o: &manyan::Outcome) {
+    let error = first_error(&o.output);
     v.verdict = "ERROR";
+    // Python's integers have no bound; TLA⁺'s do
+    if error.contains("Overflow when computing") {
+        v.kind = Some("unsupported".into());
+        v.detail = format!("an integer past what TLA⁺ holds: {error}");
+        return;
+    }
     v.kind = Some("internal".into());
-    v.detail = format!("Manyan rejected tanny's translation ({:?}): {}; this is tanny's bug", o.status, first_error(&o.output));
+    v.detail = format!("Manyan rejected tanny's translation ({:?}): {error}; this is tanny's bug", o.status);
 }
 
 fn first_error(output: &str) -> String {

@@ -8,6 +8,7 @@ Expected:
     nested: PASS
     constant_invariant: PASS
     defaulted: PASS
+    overflowed: ERROR unsupported
 """
 
 from dataclasses import dataclass
@@ -91,3 +92,17 @@ class Defaulted:
 
 
 defaulted = Model(Defaulted, check_deadlock=False)
+
+
+# Python's integers have no bound; TLA+'s do, and tanny says so
+@spec()
+@dataclass
+class Overflowed:
+    n: State[int] = 2
+
+    def square(self) -> Annotated[None, Action()]:
+        if self.n < 10**12:
+            self.n = self.n * self.n
+
+
+overflowed = Model(Overflowed, check_deadlock=False)
