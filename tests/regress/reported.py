@@ -12,6 +12,7 @@ Expected:
     action_value: ERROR unsupported
     contracted: ERROR misplaced-clause
     respecified: ERROR duplicate-clause
+    bare: ERROR bad-clause
 """
 
 from dataclasses import dataclass
@@ -112,6 +113,16 @@ class Respecified:
         self.n = 0
 
 
+@spec(init=Init(lambda s: s.n == 0))
+@spec  # bare, so not applied: no duplicate
+@dataclass
+class Bare:
+    n: State[int] = 0
+
+    def go(self) -> Annotated[None, Action()]:
+        self.n = 0
+
+
 uncontracted = Model(double, domains={int: range(3)})
 twice = Model(Twice, check_deadlock=False)
 selfless = Model(Selfless, check_deadlock=False)
@@ -122,3 +133,4 @@ identical = Model(Identical, check_deadlock=False)
 action_value = Model(ActionValue, check_deadlock=False)
 contracted = Model(halve, domains={int: range(3)})
 respecified = Model(Respecified, check_deadlock=False)
+bare = Model(Bare, check_deadlock=False)

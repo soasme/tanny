@@ -928,14 +928,15 @@ impl Reader {
                 _ => continue,
             };
             let loc = self.loc(file, d.expression.range().start());
-            if decorated {
-                self.diag("duplicate-clause", loc.clone(), format!("@spec is applied to {} twice", c.name.id), unit.clone());
-            }
             decorated = true;
-            match call {
-                Some(call) => calls.push(call.clone()),
-                None => self.diag("bad-clause", loc, "@spec takes the clauses: @spec(name=Clause(...))".into(), unit.clone()),
+            let Some(call) = call else {
+                self.diag("bad-clause", loc, "@spec takes the clauses: @spec(name=Clause(...))".into(), unit.clone());
+                continue;
+            };
+            if !calls.is_empty() {
+                self.diag("duplicate-clause", loc, format!("@spec is applied to {} twice", c.name.id), unit.clone());
             }
+            calls.push(call.clone());
         }
         let mut spec = Spec {
             name: c.name.id.to_string(),
@@ -1323,8 +1324,9 @@ impl Reader {
         };
         if let Some((code, at, message)) = unread {
             self.diag(code, at, message, unit.clone());
-            if pure.is_none() {
-                self.unread_method(file, spec, d, loc, &unit); // Pure[...] is an operator still, refused
+            // Pure[T] is an operator still, whatever T; Pure[T, U] is not Pure
+            if !pure.is_some_and(|t| !matches!(t, Expr::Tuple(_))) {
+                self.unread_method(file, spec, d, loc, &unit);
             }
             return;
         }
@@ -1836,7 +1838,10 @@ impl Reader {
             Unit::Contract(q) => {
                 let f = self.program.function(q).cloned().expect("read");
                 for p in &f.params {
-                    self.domain(&mut model, &by_type, &format!("{}.{}", f.name, p.name), &p.ty, &unit, &mut used);
+                    let key = format!("{}.{}", f.name, p.name);
+                    if let Err(t) = self.domain(&mut model, &by_type, &key, &p.ty, &unit, &mut used) {
+                        self.diag("missing-domain", model.loc.clone(), format!("{key} has no domain: give one for {t}"), unit.clone());
+                    }
                 }
             }
             Unit::Spec(q) => {
@@ -1917,7 +1922,12 @@ impl Reader {
                             continue;
                         }
                         for p in &a.params {
-                            self.domain(&mut model, &by_type, &format!("{}.{}.{}", s.name, a.name, p.name), &p.ty, &unit, &mut used);
+                            let key = format!("{}.{}.{}", s.name, a.name, p.name);
+                            let Err(t) = self.domain(&mut model, &by_type, &key, &p.ty, &unit, &mut used) else { continue };
+                            // temporal-typing needs none for what a spec refines; tanny quantifies over one
+                            let (code, how) =
+                                if own { ("missing-domain", "") } else { ("unsupported", "tanny checks the refinement over one; ") };
+                            self.diag(code, model.loc.clone(), format!("{key} has no domain: {how}give one for {t}"), unit.clone());
                         }
                     }
                     for r in &s.refinements {
@@ -1986,14 +1996,14 @@ impl Reader {
         ty: &Type,
         unit: &Option<String>,
         used: &mut Vec<String>,
-    ) {
-        match type_domain(ty, by_type, used) {
-            Ok(values) if values.is_empty() => {
+    ) -> Result<(), String> {
+        match type_domain(ty, by_type, used)? {
+            values if values.is_empty() => {
                 self.diag("vacuous", model.loc.clone(), format!("the domain of {key} is empty"), unit.clone());
             }
-            Ok(values) => model.domains.push((key.to_string(), values)),
-            Err(t) => self.diag("missing-domain", model.loc.clone(), format!("{key} has no domain: give one for {t}"), unit.clone()),
+            values => model.domains.push((key.to_string(), values)),
         }
+        Ok(())
     }
 
     /// The value an expression a model gives has, without running it.
