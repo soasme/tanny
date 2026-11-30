@@ -1,6 +1,7 @@
 """Write crates/tanny-frontend/src/names.rs: the names a module tanny does
 not read gives, as temporal-typing's front-end has them (its _load.py), so
-that `from typing import Nope` is the unknown-name it reports.
+that `from typing import Nope` is the unknown-name it reports; and the names
+a module reads without binding them, builtins and its own (its _names.py).
 
     uv run python scripts/names.py
 
@@ -11,7 +12,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-from temporal_typing.frontend import _load
+import builtins
+
+from temporal_typing.frontend import _load, _names
 
 ROOT = Path(__file__).resolve().parent.parent
 modules = {"temporal_typing": _load.LIBRARY_NAMES, **_load.STD_NAMES}
@@ -25,6 +28,10 @@ out = [
 for module, names in sorted(modules.items()):
     out.append(f'    ("{module}", &[{", ".join(chr(34) + n + chr(34) for n in sorted(names))}]),')
 out.append("];")
+out.append("")
+out.append("/// The names a module reads that it need not bind: builtins and its own.")
+given = sorted(set(dir(builtins)) | _names.MODULE_NAMES)
+out.append(f'pub(crate) const GIVEN: &[&str] = &[{", ".join(chr(34) + n + chr(34) for n in given)}];')
 path = ROOT / "crates/tanny-frontend/src/names.rs"
 path.write_text("\n".join(out) + "\n")
 subprocess.run(["rustfmt", "--edition", "2024", str(path)], check=True)

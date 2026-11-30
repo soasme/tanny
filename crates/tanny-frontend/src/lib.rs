@@ -5,6 +5,7 @@
 pub mod ir;
 mod names;
 mod read;
+mod undefined;
 
 use std::path::{Path, PathBuf};
 

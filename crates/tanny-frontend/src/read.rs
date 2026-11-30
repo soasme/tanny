@@ -254,20 +254,25 @@ impl Reader {
             self.diag("duplicate-module", Loc { path: path.into(), line: 1, column: 1 }, message, None);
             return;
         }
-        let body = match ruff_python_parser::parse_module(&source) {
+        let (body, undefined) = match ruff_python_parser::parse_module(&source) {
             Ok(parsed) => {
                 let mut body: Vec<Stmt> = parsed.into_syntax().body.into_iter().collect();
+                let undefined = crate::undefined::undefined(&body);
                 unquote(&source, &mut body);
-                body
+                (body, undefined)
             }
             Err(e) => {
                 let lc = index.line_column(e.location.start(), &source);
                 let loc = Loc { path: path.into(), line: lc.line.get(), column: lc.column.get() };
                 self.diag("syntax-error", loc, e.error.to_string(), None);
-                Vec::new()
+                (Vec::new(), Vec::new())
             }
         };
         self.files.push(File { path: path.into(), module, source, index, body, given });
+        for (at, message) in undefined {
+            let loc = self.loc(self.files.len() - 1, at);
+            self.diag("unknown-name", loc, message, None);
+        }
     }
 
     fn find_module(&self, file: usize, module: &str, level: u32) -> Option<PathBuf> {
