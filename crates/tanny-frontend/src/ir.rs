@@ -271,6 +271,8 @@ pub struct Spec {
     pub qualname: String,
     pub constants: Vec<Field>,
     pub variables: Vec<Field>,
+    /// Variables whose type does not read: refused, yet declared.
+    pub unread: Vec<String>,
     pub clauses: Vec<Clause>,
     pub actions: Vec<Action>,
     pub operators: Vec<Operator>,

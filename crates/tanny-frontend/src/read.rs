@@ -56,6 +56,8 @@ pub(crate) struct Reader {
     /// once: `T2 = Union[T1, T1]` reads T1 once, not twice at each level.
     types: RefCell<HashMap<(usize, usize), Result<Type, String>>>,
     values: RefCell<HashMap<(usize, usize), Result<Value, String>>>,
+    /// A plain class is read as a type tanny does not check, not refused: see `opaque_ty`.
+    opaque: std::cell::Cell<bool>,
 }
 
 /// The most values a value a model gives may hold, as temporal-typing has it.
@@ -144,6 +146,7 @@ impl Reader {
             bases: HashMap::new(),
             types: RefCell::default(),
             values: RefCell::default(),
+            opaque: Default::default(),
         }
     }
 
@@ -611,6 +614,15 @@ impl Reader {
         self.ty_depth(file, e, 0)
     }
 
+    /// The type a plain class in `e` would give, as a variable of a type
+    /// tanny does not check: a field so typed is refused, yet still known.
+    fn opaque_ty(&self, file: usize, e: &Expr) -> Result<Type, String> {
+        self.opaque.set(true);
+        let t = self.ty(file, e);
+        self.opaque.set(false);
+        t
+    }
+
     fn ty_depth(&self, file: usize, e: &Expr, depth: usize) -> Result<Type, String> {
         if depth > 64 {
             return Err("a type nested too deeply".into());
@@ -632,6 +644,9 @@ impl Reader {
                     _ => Err(format!("{b} is not a type a checker can check")),
                 },
                 Sym::Def(f, s) => {
+                    if self.opaque.get() && self.class_def(f, s).is_some() && !self.is_model_value_class(f, s) {
+                        return Ok(Type::Var(n.id.to_string()));
+                    }
                     if let Some(t) = self.types.borrow().get(&(f, s)) {
                         return t.clone();
                     }
@@ -831,6 +846,7 @@ impl Reader {
             actions: Vec::new(),
             operators: Vec::new(),
             refinements: Vec::new(),
+            unread: Vec::new(),
             bases: Vec::new(),
             loc: self.loc(file, c.name.range.start()),
         };
@@ -871,42 +887,34 @@ impl Reader {
             for kw in &call.arguments.keywords {
                 let Some(name) = kw.arg.as_ref().map(|a| a.id.to_string()) else { continue };
                 let loc = self.loc(file, kw.range.start());
+                let Some((m, c)) = self.lib_call(file, &kw.value) else {
+                    self.diag("bad-clause", loc, format!("{name} is not a clause"), unit.clone());
+                    continue;
+                };
+                let kind = match m.as_str() {
+                    "Assume" => ClauseKind::Assume,
+                    "Init" => ClauseKind::Init,
+                    "Invariant" => ClauseKind::Invariant,
+                    "ActionInvariant" => ClauseKind::ActionInvariant,
+                    "Property" => ClauseKind::Property,
+                    "Fairness" => ClauseKind::Fairness,
+                    other => {
+                        self.diag("misplaced-clause", loc, format!("{other} is not a class clause"), unit.clone());
+                        continue;
+                    }
+                };
                 if spec.clauses.iter().any(|c| c.name == name) {
                     let message = format!("the clause {name} has the name of one {} inherits", spec.name);
                     self.diag("duplicate-clause", loc, message, unit.clone());
                     continue;
                 }
-                let kind = match self.lib_call(file, &kw.value) {
-                    Some((m, c)) => {
-                        let kind = match m.as_str() {
-                            "Assume" => ClauseKind::Assume,
-                            "Init" => ClauseKind::Init,
-                            "Invariant" => ClauseKind::Invariant,
-                            "ActionInvariant" => ClauseKind::ActionInvariant,
-                            "Property" => ClauseKind::Property,
-                            "Fairness" => ClauseKind::Fairness,
-                            other => {
-                                self.diag("misplaced-clause", loc, format!("{other} is not a class clause"), unit.clone());
-                                continue;
-                            }
-                        };
-                        let l = self.predicate(file, c, &unit);
-                        // a clause still, by its name, as a model lists it
-                        if let Some(l) = l.as_ref().filter(|l| l.params.len() != 1) {
-                            let message = format!("clause {name} takes the state, one parameter");
-                            self.diag("bad-binding", l.loc.clone(), message, unit.clone());
-                        }
-                        l.map(|l| (kind, l))
-                    }
-                    None => {
-                        self.diag("bad-clause", loc, format!("{name} is not a clause"), unit.clone());
-                        None
-                    }
-                };
-                if let Some((kind, pred)) = kind {
-                    spec.clauses.retain(|c| c.name != name);
-                    spec.clauses.push(Clause { name, kind, pred });
+                let Some(pred) = self.predicate(file, c, &unit) else { continue };
+                // a clause still, by its name, as a model lists it
+                if pred.params.len() != 1 {
+                    let message = format!("clause {name} takes the state, one parameter");
+                    self.diag("bad-binding", pred.loc.clone(), message, unit.clone());
                 }
+                spec.clauses.push(Clause { name, kind, pred });
             }
         }
         let mut methods: Vec<ast::StmtFunctionDef> = Vec::new();
@@ -915,7 +923,7 @@ impl Reader {
                 Stmt::AnnAssign(a) => {
                     let Expr::Name(n) = &*a.target else { continue };
                     let loc = self.loc(file, a.range.start());
-                    let Some((role, inner, at)) = self.role(file, &a.annotation) else {
+                    let Some((role, mut inner, mut at)) = self.role(file, &a.annotation) else {
                         // a subscript of what is no name names nothing
                         if let Expr::Subscript(s) = &*a.annotation
                             && !matches!(&*s.value, Expr::Name(_) | Expr::Attribute(_))
@@ -926,6 +934,10 @@ impl Reader {
                         }
                         continue;
                     };
+                    // a role said twice is said once: State[State[int]] is State[int]
+                    while let Some((_, i, f)) = self.role(at, &inner).filter(|r| r.0 == role && !matches!(r.1, Expr::Tuple(_))) {
+                        (inner, at) = (i, f);
+                    }
                     if let Some((role, inner, _)) = self.role(at, &inner) {
                         match inner {
                             Expr::Tuple(_) => self.diag("unsupported", loc, format!("{role:?} takes one type: {role:?}[T]"), unit.clone()),
@@ -937,13 +949,14 @@ impl Reader {
                         Ok(t) => t,
                         Err(m) => {
                             self.diag("unsupported", loc.clone(), format!("{}: {m}", n.id), unit.clone());
-                            // a plain class is still the field's type, refused: what reads or writes it is read on
-                            let Expr::Name(c) = &inner else { continue };
-                            let Sym::Def(f, s) = self.sym(at, &c.id) else { continue };
-                            if self.class_def(f, s).is_none() {
+                            // a plain class in it is still a type, refused: what reads or writes the field is read on
+                            let Ok(t) = self.opaque_ty(at, &inner) else {
+                                if role != Role::Constant {
+                                    spec.unread.push(n.id.to_string());
+                                }
                                 continue;
-                            }
-                            Type::Var(c.id.to_string()) // what it holds is not checked
+                            };
+                            t
                         }
                     };
                     let default = a.value.as_deref().and_then(|v| self.default(file, v));
@@ -951,6 +964,13 @@ impl Reader {
                     spec.constants.retain(|f| f.name != field.name);
                     spec.variables.retain(|f| f.name != field.name);
                     if role == Role::Constant { spec.constants.push(field) } else { spec.variables.push(field) }
+                }
+                // an async method is no action nor operator, and read no further
+                Stmt::FunctionDef(d) if d.is_async => {
+                    if d.returns.as_deref().is_some_and(|r| self.mentions_lib(file, r)) {
+                        let message = format!("{} is async; an action or operator is a plain def", d.name.id);
+                        self.diag("unsupported", self.loc(file, d.name.range.start()), message, unit.clone());
+                    }
                 }
                 // a method defined twice is its last definition, as Python binds it
                 Stmt::FunctionDef(d) => match methods.iter_mut().find(|m| m.name.id == d.name.id) {
@@ -989,13 +1009,16 @@ impl Reader {
             };
         }
         // a Protocol is an interface: what implements it gives the initial values
-        let protocol = c.arguments.iter().flat_map(|a| a.args.iter()).any(|b| self.typing(file, b).as_deref() == Some("Protocol"));
+        let protocol = c.arguments.iter().flat_map(|a| a.args.iter()).any(|b| {
+            let head = if let Expr::Subscript(s) = b { &*s.value } else { b }; // Protocol[T] too
+            self.typing(file, head).as_deref() == Some("Protocol")
+        });
         for v in spec.variables.iter().filter(|_| !protocol) {
             let has_init = v.default.is_some()
-                || spec
-                    .clauses
-                    .iter()
-                    .any(|c| c.kind == ClauseKind::Init && c.pred.body.as_ref().is_ok_and(|b| mentions(b, &c.pred.params[0], &v.name)));
+                || spec.clauses.iter().any(|c| {
+                    c.kind == ClauseKind::Init
+                        && c.pred.params.first().is_some_and(|p| c.pred.body.as_ref().is_ok_and(|b| mentions(b, p, &v.name)))
+                });
             if !has_init {
                 self.diag("no-init", v.loc.clone(), format!("variable {} has no initial value", v.name), unit.clone());
             }
@@ -1211,6 +1234,8 @@ impl Reader {
         }
         // an override keeps its base's clauses: one Action, one Modifies along the MRO
         let base = spec.actions.iter().find(|a| a.name == name).cloned();
+        // a stub over a base's body is a body still: one that does nothing, as Python runs it
+        let body = body.or_else(|| base.as_ref().and_then(|b| b.body.as_ref()).map(|_| d.body.iter().cloned().collect()));
         if let Some(b) = &base {
             if action.is_some() {
                 self.diag("duplicate-clause", loc.clone(), format!("{name} has more than one Action"), unit.clone());
@@ -1233,6 +1258,10 @@ impl Reader {
             Ok(t) => Type::Alias { name: String::new(), base: Box::new(t), wheres: where_ret },
             Err(m) => {
                 self.diag("unsupported", loc, format!("{name}: {m}"), unit);
+                // an override is called with its own parameters, not its base's
+                if let Some(a) = spec.actions.iter_mut().find(|a| a.name == name) {
+                    a.params = params;
+                }
                 return;
             }
         };
@@ -1284,7 +1313,8 @@ impl Reader {
         if name.starts_with('_') {
             return;
         }
-        if let Some(v) = fields_written(&d.body, state.name()).into_iter().find(|f| spec.variables.iter().any(|v| &v.name == f)) {
+        let declared = |f: &String| spec.variables.iter().any(|v| &v.name == f) || spec.unread.contains(f);
+        if let Some(v) = fields_written(&d.body, state.name()).into_iter().find(declared) {
             let message = format!("{name} changes {v} but is no action: no check covers it");
             self.warn("unannotated-mutator", loc, message, Some(spec.qualname.clone()));
         }
@@ -1319,6 +1349,9 @@ impl Reader {
                 "Where" => wheres.extend(self.predicate(file, call, &unit)),
                 _ => {}
             }
+        }
+        if requires.is_empty() && ensures.is_empty() && d.parameters.iter().any(|p| p.annotation().is_none()) {
+            return None; // no contract: an untyped parameter is no error, only what tanny cannot call
         }
         let loc = self.loc(file, d.name.range.start()); // the def line, as Python has it, not a decorator's
         let params = self.params(file, &d, false, &unit);

@@ -23,34 +23,22 @@ pub(crate) fn undefined(body: &[Stmt]) -> Vec<(TextSize, String)> {
     let bound: HashSet<&str> =
         w.scopes[0].bound.iter().chain(w.scopes.iter().flat_map(|s| s.global.intersection(&s.bound))).map(String::as_str).collect();
     let mut out = Vec::new();
-    let mut missing: HashSet<&str> = HashSet::new();
+    let mut missing: HashMap<&str, TextSize> = HashMap::new(); // where the module first reads each
     let mut handled: HashSet<&str> = HashSet::new();
-    let mut local: HashSet<TextSize> = HashSet::new(); // reads of a function's or comprehension's own name
     for (i, s) in w.scopes.iter().enumerate() {
         for (name, at) in &s.reads {
-            if !w.global(i, name) {
-                local.insert(*at);
-                continue;
-            }
-            if bound.contains(name.as_str()) || GIVEN.contains(&name.as_str()) {
+            if !w.global(i, name) || bound.contains(name.as_str()) || GIVEN.contains(&name.as_str()) {
                 continue;
             }
             if w.in_class_comprehension(i) {
                 out.push((*at, format!("'{name}' is not defined: a comprehension in a class body does not see the class's names")));
                 handled.insert(name);
             } else {
-                missing.insert(name);
+                missing.entry(name).and_modify(|a| *a = (*a).min(*at)).or_insert(*at);
             }
         }
     }
-    let mut names = Names { all: true, out: Vec::new() };
-    names.visit_body(body);
-    for name in missing.difference(&handled) {
-        // where the module first reads it, annotations and all
-        let reads = names.out.iter().filter(|n| n.ctx == ExprContext::Load && n.id == *name && !local.contains(&n.start()));
-        let at = reads.map(|n| n.start()).min().unwrap_or_default();
-        out.push((at, format!("'{name}' is not defined")));
-    }
+    out.extend(missing.into_iter().filter(|(n, _)| !handled.contains(n)).map(|(n, at)| (at, format!("'{n}' is not defined"))));
     out.extend(before_binding(body, &bound, lazy));
     out
 }
@@ -81,7 +69,7 @@ impl Scope {
 struct Scopes {
     scopes: Vec<Scope>,
     at: usize,
-    /// `from __future__ import annotations`: no annotation is read.
+    /// `from __future__ import annotations`: no annotation is run.
     lazy: bool,
 }
 
@@ -135,10 +123,17 @@ impl Scopes {
         for d in p.iter_non_variadic_params().filter_map(|x| x.default.as_deref()) {
             self.visit_expr(d);
         }
-        if annotated && !self.lazy {
+        if annotated {
             for a in p.iter().filter_map(|x| x.annotation()) {
-                self.visit_expr(a);
+                self.annotation(a, !self.lazy);
             }
+        }
+    }
+
+    /// An annotation, read only if it is run.
+    fn annotation(&mut self, e: &Expr, run: bool) {
+        if run {
+            self.visit_expr(e);
         }
     }
 
@@ -172,8 +167,8 @@ impl<'a> Visitor<'a> for Scopes {
                     self.visit_decorator(dec);
                 }
                 self.parameters(&d.parameters, true);
-                if let Some(r) = d.returns.as_deref().filter(|_| !self.lazy) {
-                    self.visit_expr(r);
+                if let Some(r) = d.returns.as_deref() {
+                    self.annotation(r, !self.lazy);
                 }
                 self.bind(&d.name);
                 let back = self.enter(Kind::Function);
@@ -213,9 +208,7 @@ impl<'a> Visitor<'a> for Scopes {
                     self.visit_expr(v);
                 }
                 // a function's own annotations are never run
-                if !self.lazy && self.scopes[self.at].kind != Kind::Function {
-                    self.visit_expr(&a.annotation);
-                }
+                self.annotation(&a.annotation, !self.lazy && self.scopes[self.at].kind != Kind::Function);
                 self.visit_expr(&a.target);
             }
             _ => visitor::walk_stmt(self, stmt),
