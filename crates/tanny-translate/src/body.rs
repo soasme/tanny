@@ -327,7 +327,7 @@ impl<'p> T<'p> {
         let line = || self.program.locate(&cx.path, s.range().start().to_usize()).line;
         match s {
             Stmt::Pass(_) => Ok((cur.to_string(), false)),
-            Stmt::Expr(e) if matches!(&*e.value, Expr::StringLiteral(_) | Expr::EllipsisLiteral(_)) => Ok((cur.to_string(), false)),
+            Stmt::Expr(e) if matches!(&*e.value, Expr::StringLiteral(_)) => Ok((cur.to_string(), false)),
             Stmt::Assign(a) => {
                 let [target] = a.targets.as_slice() else { return Err(self.unsupported(cx, s, "chained assignment is not supported")) };
                 // a tuple assigned from a tuple display: every value first, then every target
