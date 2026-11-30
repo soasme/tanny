@@ -253,6 +253,13 @@ impl<'p> T<'p> {
                         message: format!("{name} is a constant"),
                     });
                 }
+                if spec.actions.iter().any(|a| a.name == name) || spec.operators.iter().any(|o| o.name == name) {
+                    return Err(Error::User {
+                        code: "bad-write",
+                        loc: self.program.locate(&cx.path, e.range().start().to_usize()),
+                        message: format!("{name} is not a variable; it cannot be assigned"),
+                    });
+                }
                 if !spec.variables.iter().any(|v| v.name == name) {
                     return Err(Error::User {
                         code: "unknown-name",
@@ -367,6 +374,9 @@ impl<'p> T<'p> {
                 None => Ok((cur.to_string(), false)),
             },
             Stmt::AugAssign(a) => {
+                if let Expr::Attribute(_) = &*a.target {
+                    self.place(cx, &a.target)?; // what is assigned, before it is read
+                }
                 let op = Expr::BinOp(ast::ExprBinOp {
                     node_index: Default::default(),
                     range: a.range,

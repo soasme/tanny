@@ -1409,7 +1409,6 @@ impl Reader {
         let mut explicit: (Option<Names>, Option<Names>, Option<Names>) = (None, None, None);
         let mut constant_locs: Names = Vec::new();
         let mut constants_at = loc.clone(); // where a constant not bound is reported
-        let mut empty_symmetry: Names = Vec::new(); // reported if a constant's
         let mut domain_locs: Vec<(String, Loc)> = Vec::new();
         self.named_only(file, &call, "Model(**fields) is not supported; name each field", &unit);
         for kw in &call.arguments.keywords {
@@ -1459,21 +1458,32 @@ impl Reader {
                         let at = self.loc(file, k.range.start());
                         let k = k.value.to_str().to_string();
                         constant_locs.push((k.clone(), at));
-                        let (v, sym) = match self.lib_call(file, &item.value) {
-                            Some((m, c)) if m == "Symmetry" => (c.arguments.args.first().map(|a| self.value(file, a)), true),
-                            _ => (Some(self.value(file, &item.value)), false),
+                        // Symmetry(xs): the set of model values xs, Symmetry() an empty one
+                        let symmetry = self.lib_call(file, &item.value).filter(|(m, _)| m == "Symmetry").map(|(_, c)| c);
+                        let v = match symmetry.map(|c| &*c.arguments.args) {
+                            None => self.value(file, &item.value),
+                            Some([]) => Ok(Value::Set(Vec::new())),
+                            Some([a]) => self.value(file, a),
+                            Some(_) => Ok(Value::None),
                         };
-                        match v {
-                            Some(Ok(v)) => {
-                                if sym {
-                                    model.symmetry.push(k.clone());
-                                }
-                                model.constants.push((k, v));
+                        let v = match v {
+                            Ok(Value::Set(xs) | Value::List(xs) | Value::Tuple(xs))
+                                if symmetry.is_some() && xs.iter().all(|x| matches!(x, Value::Model { .. })) =>
+                            {
+                                model.symmetry.push(k.clone());
+                                Value::Set(xs)
                             }
-                            // no value: unsupported; bad-domain is a value not of its type
-                            Some(Err(m)) => self.diag("unsupported", kloc.clone(), format!("constant {k}: {m}"), unit.clone()),
-                            None => empty_symmetry.push((k, kloc.clone())),
-                        }
+                            Ok(_) if symmetry.is_some() => {
+                                self.diag("bad-domain", kloc.clone(), "Symmetry holds model values".into(), unit.clone());
+                                continue;
+                            }
+                            Ok(v) => v,
+                            Err(m) => {
+                                self.diag("unsupported", kloc.clone(), format!("constant {k}: {m}"), unit.clone());
+                                continue;
+                            }
+                        };
+                        model.constants.push((k, v));
                     }
                 }
                 "domains" => {
@@ -1587,9 +1597,6 @@ impl Reader {
                 has(explicit.1.as_deref().unwrap_or_default(), "invariant", self, &invariants);
                 has(explicit.2.as_deref().unwrap_or_default(), "property", self, &properties);
                 has(&constant_locs, "constant", self, &constants);
-                for (k, at) in empty_symmetry.iter().filter(|(k, _)| constants.contains(k)) {
-                    self.diag("bad-domain", at.clone(), format!("constant {k}: Symmetry takes a set"), unit.clone());
-                }
                 for (k, v) in &model.constants {
                     let Some(c) = spec.constants.iter().find(|c| &c.name == k) else { continue };
                     if !c.ty.holds(v) {
