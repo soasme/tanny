@@ -258,6 +258,14 @@ impl Reader {
         self.program.diagnostics.push(Diagnostic { code, severity: Severity::Error, loc, message, unit });
     }
 
+    /// Refuses `**` among a call's arguments: what it names is not read.
+    fn named_only(&mut self, file: usize, call: &ast::ExprCall, message: &str, unit: &Option<String>) {
+        for kw in call.arguments.keywords.iter().filter(|k| k.arg.is_none()) {
+            let loc = self.loc(file, kw.value.range().start());
+            self.diag("unsupported", loc, message.into(), unit.clone());
+        }
+    }
+
     fn warn(&mut self, code: &'static str, loc: Loc, message: String, unit: Option<String>) {
         self.program.diagnostics.push(Diagnostic { code, severity: Severity::Warning, loc, message, unit });
     }
@@ -599,6 +607,7 @@ impl Reader {
                 let loc = self.loc(file, call.range().start());
                 self.diag("bad-clause", loc, "@spec takes its clauses by name".into(), unit.clone());
             }
+            self.named_only(file, call, "@spec(**clauses) is not supported; name each clause", &unit);
             for kw in &call.arguments.keywords {
                 let Some(name) = kw.arg.as_ref().map(|a| a.id.to_string()) else { continue };
                 let loc = self.loc(file, kw.range.start());
@@ -791,16 +800,21 @@ impl Reader {
                 self.diag("bad-clause", loc, format!("{name} refines no specification"), unit);
                 return;
             };
-            let mapping = d.body.iter().find_map(|s| match s {
-                Stmt::Return(r) => r.value.as_deref().and_then(|v| self.lib_call(file, v)).filter(|(m, _)| m == "Refines").map(|(_, c)| {
-                    c.arguments.keywords.iter().filter_map(|k| Some((k.arg.as_ref()?.id.to_string(), k.value.clone()))).collect::<Vec<_>>()
-                }),
+            let refines = d.body.iter().find_map(|s| match s {
+                Stmt::Return(r) => r.value.as_deref().and_then(|v| self.lib_call(file, v)).filter(|(m, _)| m == "Refines").map(|(_, c)| c),
                 _ => None,
             });
-            let Some(mapping) = mapping else {
+            let Some(refines) = refines else {
                 self.diag("bad-clause", loc, format!("{name} returns no Refines(...) mapping"), unit);
                 return;
             };
+            self.named_only(file, refines, "Refines(**mapping) is not supported; name each variable", &unit);
+            let mapping = refines
+                .arguments
+                .keywords
+                .iter()
+                .filter_map(|k| Some((k.arg.as_ref()?.id.to_string(), k.value.clone())))
+                .collect::<Vec<_>>();
             spec.refinements.retain(|r| r.target != target);
             spec.refinements.push(Refinement { target, mapping, loc });
             return;
@@ -1053,6 +1067,7 @@ impl Reader {
         };
         model.unit = Some(u.clone());
         let mut explicit = (None, None, None);
+        self.named_only(file, &call, "Model(**fields) is not supported; name each field", &unit);
         for kw in &call.arguments.keywords {
             let Some(arg) = kw.arg.as_ref().map(|a| a.id.to_string()) else { continue };
             let kloc = self.loc(file, kw.range.start());

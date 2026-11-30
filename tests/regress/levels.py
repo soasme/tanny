@@ -1,10 +1,11 @@
-"""Each clause's level (semantics.md §2), and temporal_typing's operators
-by the names a module binds them to.
+"""Each clause's level (semantics.md §2), temporal_typing's operators by
+the names a module binds them to, and its calls' arguments by name.
 
 Expected:
     primed_invariant: ERROR level-error
     unchanged_contract: ERROR level-error
     aliased: PASS
+    unpacked: ERROR unsupported
 """
 
 from dataclasses import dataclass
@@ -40,3 +41,4 @@ class Aliased:
 primed_invariant = Model(PrimedInvariant, check_deadlock=False)
 unchanged_contract = Model(same, domains={int: range(0, 2)})
 aliased = Model(Aliased, check_deadlock=False)
+unpacked = Model(Aliased, **{"check_deadlock": False})  # ** names nothing a reader sees

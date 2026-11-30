@@ -245,11 +245,20 @@ def frontend(args) -> int:
     return 1 if bad else 0
 
 
+def finishes(exe: str, path: Path) -> bool:
+    try:
+        subprocess.run([exe, "check", "--json", str(path)], capture_output=True, timeout=TIMEOUT, cwd=path.parent)
+        return True
+    except subprocess.TimeoutExpired:
+        return False
+
+
 def crash(args) -> int:
     rng = random.Random(args.seed)
     files = [f for f in corpus() if "Model(" in f.read_text()]
     tally: Counter[str] = Counter()
     bad = 0
+    endless: dict[Path, bool] = {}  # an original with no verdict in time: alone, a file may be unbounded
     with tempfile.TemporaryDirectory() as tmp:
         for i in range(args.runs):
             original = rng.choice(files)
@@ -259,6 +268,11 @@ def crash(args) -> int:
                 run = subprocess.run([args.tanny, "check", "--json", str(path)], capture_output=True, text=True,
                                      timeout=TIMEOUT, cwd=path.parent)
             except subprocess.TimeoutExpired:
+                if original not in endless:
+                    endless[original] = not finishes(args.tanny, staged(Path(tmp), original, original.read_text()))
+                if endless[original]:
+                    tally["no verdict, nor of the original"] += 1
+                    continue
                 why = f"no verdict in {TIMEOUT}s"
             else:
                 why = None
