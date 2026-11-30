@@ -11,6 +11,7 @@ that claim against something tanny does not share code with.
 | fuzz | `make fuzz RUNS=5000 SEED=n` | the oracle on random specifications, and mutants that must not crash |
 | TLA⁺ models | `make tla`, `make tla-oracle` | models of tanny's logic, with bugs planted that each must catch |
 | benchmark | `make bench`, `make bench-check` | its own last report, with TLC counting the states |
+| coverage | `make coverage` | which of tanny's code the layers above run at all |
 
 `make check` runs lint, tests, conformance, oracle and `tla`: about two
 minutes. It must pass before a push or a release.
@@ -35,18 +36,34 @@ property, fairness, refinement, symmetry, more than 20000 states) it says.
 `tests/fuzz.py` compares tanny with it:
 
 - `diff`: random specifications from `tests/generate.py`, typed, with
-  bodies of every statement tanny takes. tanny and Python must agree: a PASS
-  on as many states, a FAIL of the kind, name and trace length the
-  reference finds first. tanny may refuse (an ERROR a user can read), never
-  give an internal error or another verdict.
+  bodies of every statement tanny takes and module constants (a dict key
+  twice, `True` among `1`s, a name bound again). Most count their steps in
+  `tick`, and their random parts hold only after one to three of them:
+  else nearly every one fails in its first state, and no step is compared.
+  tanny and Python must agree: a PASS on as many states, a FAIL of the
+  kind, name and trace length the reference finds first. tanny may refuse
+  (an ERROR a user can read), never give an internal error or another
+  verdict.
 - `replay FILE...`: the same, for each model of saved files: what
   `make oracle` does for `tests/regress`.
 - `crash`: mutants of the suite's files; tanny exits 0, 1 or 2 within 60s,
-  with no internal error.
+  with no internal error. A mutant of a file that has no verdict in time
+  itself (alone, `duplicate/a` is an unbounded counter) is not counted.
 - `frontend`: tanny's diagnostics against temporal-typing's front-end, by
   line and code. The two differ (see below); this mode measures by how much.
 
 A case that differs is saved to `.obj/fuzz/`, with why, for `replay`.
+
+## Coverage
+
+`make coverage` builds tanny for llvm-cov (rustc's LLVM: Homebrew's
+`llvm`, or `LLVM=dir/`), runs conformance, the oracle and the front-end's
+mutants with it, and reports each file's regions run; `.obj/cov/lines.txt`
+marks each line by how often, 0 for never. A line no layer runs is Python
+tanny translates and nothing compares with Python: there the fuzzer found
+`any((1, 0))`, `set.update` of a tuple and `{*xs}`. Give the generator the
+construct, or a model in `tests/regress/`; a branch nothing can reach is
+deleted.
 
 ## TLA⁺ models
 
@@ -82,7 +99,8 @@ TLC checks each of tanny's translations and must count the same states.
   (it has been: list defaults, a progress line read as a count). Then add
   the shrunk case to `tests/regress/` with its `Expected:` verdict.
 - **An internal error.** Always tanny's bug: Manyan refused what tanny
-  wrote. `tanny translate FILE MODEL` gives the TLA⁺.
+  wrote. `tanny translate FILE MODEL` gives the TLA⁺; TLC on it, with
+  `Py.tla` beside, names the expression Manyan only calls an exception.
 - **A mutant is not found.** The model no longer covers that rule: widen
   its shapes or its domains.
 - **The benchmark is slower.** Measure again on an idle machine; then bisect
@@ -94,8 +112,9 @@ TLC checks each of tanny's translations and must count the same states.
   on about half the fuzzed files (`fuzz.py frontend`): mostly which of two
   diagnostics comes first, and constructs tanny refuses that the reference
   reads. A refusal is an ERROR, never a wrong verdict.
-- TLA⁺ tells a bool from an integer, and bounds its integers; Python does
-  neither. A bool stored where an int is declared, and an integer past
+- TLA⁺ tells a bool from an integer, and bounds its integers (to 2³¹);
+  Python does neither. A bool stored where an int is declared, compared
+  with one, or in a set or dict's keys with one, and an integer past
   Manyan's range, are refused.
 - A while loop is followed for `Turns` (1000) turns, then reported.
 - Manyan (0.19.1 and 0.20.1) slows by a thousand times on nested loops
