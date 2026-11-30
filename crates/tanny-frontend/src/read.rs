@@ -144,21 +144,17 @@ impl Reader {
             }
         }
         for f in 0..self.files.len() {
-            let bound = |n: &str| {
-                self.files[f]
-                    .body
-                    .iter()
-                    .filter(|s| matches!(s, Stmt::Assign(a) if a.targets.iter().any(|t| matches!(t, Expr::Name(x) if x.id.as_str() == n))))
-                    .count()
-            };
-            let mut globals = Vec::new();
+            let mut globals: Vec<(PathBuf, String, Result<Value, String>)> = Vec::new();
             for s in &self.files[f].body {
-                if let Stmt::Assign(a) = s
-                    && let [Expr::Name(n)] = a.targets.as_slice()
-                    && bound(&n.id) == 1
-                    && let Ok(v) = self.value(f, &a.value)
+                let target = match s {
+                    Stmt::Assign(a) if a.targets.len() == 1 => &a.targets[0],
+                    Stmt::AnnAssign(a) if a.value.is_some() => &*a.target,
+                    _ => continue,
+                };
+                if let Expr::Name(n) = target
+                    && !globals.iter().any(|g| g.1 == n.id.as_str())
                 {
-                    globals.push((self.files[f].path.clone(), n.id.to_string(), v));
+                    globals.push((self.files[f].path.clone(), n.id.to_string(), self.named(f, &n.id, 0)));
                 }
             }
             self.program.globals.extend(globals);
@@ -1247,6 +1243,31 @@ impl Reader {
         Ok(value)
     }
 
+    /// The value of a module's name: its last binding's, as Python's once
+    /// the module has run, unless a statement the reader does not follow
+    /// binds it too.
+    fn named(&self, file: usize, name: &str, depth: usize) -> Result<Value, String> {
+        let Sym::Def(f, s) = self.sym(file, name) else {
+            return Err(format!("{name} is no value a model can give"));
+        };
+        if let Some(x) = self.values.borrow().get(&(f, s)) {
+            return x.clone();
+        }
+        let body = &self.files[f].body;
+        let (targets, value): (Vec<&Expr>, _) = match &body[s] {
+            Stmt::Assign(a) => (a.targets.iter().collect(), Some(&*a.value)),
+            Stmt::AnnAssign(a) => (vec![&*a.target], a.value.as_deref()),
+            _ => (vec![], None),
+        };
+        let x = match value {
+            _ if targets.iter().any(|t| rebound(body, t)) => Err(format!("{name} is bound again, as by +=, for or a tuple")),
+            Some(v) => self.value_depth(f, v, depth),
+            None => Err(format!("{name} is no value")),
+        };
+        self.values.borrow_mut().insert((f, s), x.clone());
+        x
+    }
+
     fn compute(&self, file: usize, e: &Expr, depth: usize) -> Result<Value, String> {
         let v = |e: &Expr| self.value_depth(file, e, depth + 1);
         let all = |es: &[Expr]| es.iter().map(v).collect::<Result<Vec<_>, _>>();
@@ -1264,39 +1285,31 @@ impl Reader {
             Expr::StringLiteral(s) => Ok(Value::Str(s.value.to_str().to_string())),
             Expr::Tuple(t) => Ok(Value::Tuple(all(&t.elts)?)),
             Expr::List(l) => Ok(Value::List(all(&l.elts)?)),
-            Expr::Set(s) => Ok(set(all(&s.elts)?)),
+            Expr::Set(s) => set(all(&s.elts)?),
             Expr::Dict(d) => {
-                let mut kvs = Vec::new();
+                let mut kvs: Vec<(Value, Value)> = Vec::new();
                 for item in &d.items {
-                    let k = item.key.as_ref().ok_or("** in a constant")?;
-                    kvs.push((v(k)?, v(&item.value)?));
+                    let k = v(item.key.as_ref().ok_or("** in a constant")?)?;
+                    let x = v(&item.value)?;
+                    // Python keeps a key's last value
+                    match kvs.iter_mut().find(|(k2, _)| *k2 == k) {
+                        Some(kv) => kv.1 = x,
+                        None => kvs.push((k, x)),
+                    }
                 }
+                distinct(kvs.iter().map(|(k, _)| k))?;
                 kvs.sort();
                 Ok(Value::Dict(kvs))
             }
-            Expr::Name(n) => match self.sym(file, &n.id) {
-                Sym::Def(f, s) => {
-                    if let Some(x) = self.values.borrow().get(&(f, s)) {
-                        return x.clone();
-                    }
-                    let x = match &self.files[f].body[s] {
-                        Stmt::Assign(a) => self.value_depth(f, &a.value.clone(), depth + 1),
-                        Stmt::AnnAssign(a) if a.value.is_some() => self.value_depth(f, a.value.as_ref().unwrap(), depth + 1),
-                        _ => Err(format!("{} is no value", n.id)),
-                    };
-                    self.values.borrow_mut().insert((f, s), x.clone());
-                    x
-                }
-                _ => Err(format!("{} is no value a model can give", n.id)),
-            },
+            Expr::Name(n) => self.named(file, &n.id, depth + 1),
             Expr::Call(c) => {
                 let args = &c.arguments.args;
                 let Expr::Name(n) = &*c.func else { return Err("a call a model cannot give".into()) };
                 match self.sym(file, &n.id) {
                     Sym::Builtin(b) => match (b.as_str(), args.as_ref()) {
-                        ("frozenset" | "set", []) => Ok(Value::Set(vec![])),
+                        ("frozenset" | "set", []) => set(vec![]),
                         ("frozenset" | "set", [x]) => match v(x)? {
-                            Value::Set(xs) | Value::List(xs) | Value::Tuple(xs) => Ok(set(xs)),
+                            Value::Set(xs) | Value::List(xs) | Value::Tuple(xs) => set(xs),
                             _ => Err("frozenset of no collection".into()),
                         },
                         ("tuple", [x]) => match v(x)? {
@@ -1318,13 +1331,13 @@ impl Reader {
                                 _ => return Err("range of this form".into()),
                             };
                             let mut out = Vec::new();
-                            let mut i = lo;
-                            while (step > 0 && i < hi) || (step < 0 && i > hi) {
-                                out.push(Value::Int(i));
-                                if out.len() > 1_000_000 {
-                                    return Err("more than a million values".into());
+                            let mut i = Some(lo);
+                            while let Some(x) = i.filter(|&x| (step > 0 && x < hi) || (step < 0 && x > hi)) {
+                                out.push(Value::Int(x));
+                                if out.len() > MAX_VALUES {
+                                    return Err(format!("more than {MAX_VALUES} values"));
                                 }
-                                i += step;
+                                i = x.checked_add(step);
                             }
                             Ok(Value::List(out))
                         }
@@ -1342,10 +1355,31 @@ impl Reader {
     }
 }
 
-fn set(mut xs: Vec<Value>) -> Value {
+fn set(mut xs: Vec<Value>) -> Result<Value, String> {
     xs.sort();
     xs.dedup();
-    Value::Set(xs)
+    distinct(&xs)?;
+    Ok(Value::Set(xs))
+}
+
+/// Refuses keys TLA⁺ tells apart that Python holds equal, as `1` and
+/// `True`: a set or dict of both would have one fewer member in Python.
+fn distinct<'a>(keys: impl IntoIterator<Item = &'a Value>) -> Result<(), String> {
+    fn python(v: &Value) -> Value {
+        match v {
+            Value::Bool(b) => Value::Int(*b as i64),
+            Value::Tuple(xs) => Value::Tuple(xs.iter().map(python).collect()),
+            v => v.clone(),
+        }
+    }
+    let keys: Vec<&Value> = keys.into_iter().collect();
+    let mut seen: Vec<Value> = keys.iter().map(|k| python(k)).collect();
+    seen.sort();
+    seen.dedup();
+    if seen.len() < keys.len() {
+        return Err("keys Python holds equal and TLA⁺ does not, as 1 and True".into());
+    }
+    Ok(())
 }
 
 /// A union as typing makes it: flat, each member once, and one member
@@ -1434,6 +1468,39 @@ fn primes(l: &Lambda) -> Vec<String> {
         }
     });
     out
+}
+
+/// Whether a module binds the name `target` other than as `sym` reads it:
+/// by `+=`, a tuple, `for`, `del`, or under an `if` or a loop.
+fn rebound(body: &[Stmt], target: &Expr) -> bool {
+    use ruff_python_ast::visitor::{Visitor, walk_expr, walk_stmt};
+    struct V<'n>(&'n str, bool);
+    impl<'a> Visitor<'a> for V<'_> {
+        fn visit_stmt(&mut self, s: &'a Stmt) {
+            if !matches!(s, Stmt::FunctionDef(_) | Stmt::ClassDef(_)) {
+                walk_stmt(self, s)
+            }
+        }
+        fn visit_expr(&mut self, e: &'a Expr) {
+            if let Expr::Name(n) = e
+                && n.id.as_str() == self.0
+                && !n.ctx.is_load()
+            {
+                self.1 = true
+            }
+            walk_expr(self, e)
+        }
+    }
+    let Expr::Name(name) = target else { return false };
+    let mut v = V(name.id.as_str(), false);
+    for s in body {
+        match s {
+            Stmt::Assign(a) if a.targets.iter().all(|t| matches!(t, Expr::Name(_))) => v.visit_expr(&a.value),
+            Stmt::AnnAssign(a) if matches!(&*a.target, Expr::Name(_)) => a.value.iter().for_each(|x| v.visit_expr(x)),
+            s => v.visit_stmt(s),
+        }
+    }
+    v.1
 }
 
 /// Whether `s.name` occurs in an expression over the state `s`.

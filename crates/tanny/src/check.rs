@@ -294,7 +294,7 @@ fn rejected(v: &mut Verdict, o: &manyan::Outcome) {
     let error = first_error(&o.output);
     v.verdict = "ERROR";
     // Python's integers have no bound; TLA⁺'s do
-    if error.contains("Overflow when computing") {
+    if error.contains("Overflow when computing") || error.contains("can't handle a number this big") {
         v.kind = Some("unsupported".into());
         v.detail = format!("an integer past what TLA⁺ holds: {error}");
         return;

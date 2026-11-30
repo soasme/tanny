@@ -83,6 +83,22 @@ fn is_bool(t: &Type) -> bool {
 fn is_int(t: &Type) -> bool {
     matches!(t.bare(), Type::Int)
 }
+/// Whether comparing values of two types may compare a bool with an
+/// integer, there or inside them.
+fn meets(a: &Type, b: &Type) -> bool {
+    let parts = |t: &Type| match t.bare() {
+        Type::Union(ps) => ps.clone(),
+        t => vec![t.clone()],
+    };
+    parts(a).iter().any(|x| {
+        parts(b).iter().any(|y| match (x.bare(), y.bare()) {
+            (Type::Int, Type::Bool) | (Type::Bool, Type::Int) => true,
+            (Type::Seq { elem: x, .. } | Type::Set(x), Type::Seq { elem: y, .. } | Type::Set(y)) => meets(x, y),
+            (Type::Dict(k1, v1), Type::Dict(k2, v2)) => meets(k1, k2) || meets(v1, v2),
+            _ => false,
+        })
+    })
+}
 
 /// A type checked loosely: `Any` reads as whatever is asked of it.
 pub(crate) const ANY: Type = Type::Union(Vec::new());
@@ -353,10 +369,12 @@ impl<'p> T<'p> {
         {
             return Ok((format!("PyLocal({st}.l_{n})"), ty.clone()));
         }
-        if !cx.assigned.iter().any(|a| a == n)
-            && let Some(v) = self.program.global(&cx.path, n)
-        {
-            return Ok((crate::tla_value(v), value_type(v)));
+        if !cx.assigned.iter().any(|a| a == n) {
+            match self.program.global(&cx.path, n) {
+                Some(Ok(v)) => return Ok((crate::tla_value(v), value_type(v))),
+                Some(Err(why)) => return Err(self.unsupported(cx, e, format!("{n} is no value tanny computes: {why}"))),
+                None => {}
+            }
         }
         Err(crate::Error::User {
             code: "unknown-name",
@@ -485,8 +503,13 @@ impl<'p> T<'p> {
     fn compare1(&self, cx: &Cx, l: &Expr, op: CmpOp, r: &Expr) -> Result<String> {
         let (a, at) = self.expr(cx, l)?;
         let (b, bt) = self.expr(cx, r)?;
-        let (a, b) =
-            if (is_bool(&at) && is_int(&bt)) || (is_int(&at) && is_bool(&bt)) { (self.int(cx, l)?, self.int(cx, r)?) } else { (a, b) };
+        let scalars = (is_bool(&at) && is_int(&bt)) || (is_int(&at) && is_bool(&bt));
+        let (a, b) = if scalars { (self.int(cx, l)?, self.int(cx, r)?) } else { (a, b) };
+        // Python holds True == 1 and TLA⁺ cannot compare them
+        let other = if matches!(op, CmpOp::In | CmpOp::NotIn) { elem(&bt).unwrap_or(ANY) } else { bt.clone() };
+        if !scalars && meets(&at, &other) {
+            return Err(self.unsupported(cx, r, "a comparison of bools with integers: write int(b) for each bool"));
+        }
         Ok(match op {
             // where == chooses a state, it binds the variable it compares
             CmpOp::Eq | CmpOp::Is if cx.chooses && never_equal(&at, &bt) => {

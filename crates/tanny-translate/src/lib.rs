@@ -152,6 +152,7 @@ pub fn translate(program: &Program, model: &Model) -> Result<Translation> {
         }
     }
     for (_, _, v) in &program.globals {
+        let Ok(v) = v else { continue };
         model_values_in(v, &mut mv);
     }
     *t.model_values.borrow_mut() = mv;

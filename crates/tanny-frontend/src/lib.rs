@@ -20,9 +20,10 @@ pub struct Program {
     pub modules: Vec<(PathBuf, String, String)>,
     /// The `ModelValue` subclasses, by name.
     pub sorts: Vec<String>,
-    /// Each module's names bound once at its top level, to a value a model
-    /// can hold: what a body or predicate there may read, as `N = 3`.
-    pub globals: Vec<(PathBuf, String, Value)>,
+    /// Each module's names bound at its top level by `=`, to a value a
+    /// model can hold, as `N = 3`, or why tanny computes none: what a body or
+    /// predicate there may read.
+    pub globals: Vec<(PathBuf, String, Result<Value, String>)>,
 }
 
 impl Program {
@@ -35,7 +36,7 @@ impl Program {
         Loc { path: path.to_path_buf(), line, column }
     }
 
-    pub fn global(&self, path: &Path, name: &str) -> Option<&Value> {
+    pub fn global(&self, path: &Path, name: &str) -> Option<&Result<Value, String>> {
         self.globals.iter().find(|g| g.0 == path && g.1 == name).map(|g| &g.2)
     }
 
