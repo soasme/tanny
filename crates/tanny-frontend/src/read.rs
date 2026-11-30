@@ -936,8 +936,14 @@ impl Reader {
                     let ty = match self.ty(at, &inner) {
                         Ok(t) => t,
                         Err(m) => {
-                            self.diag("unsupported", loc, format!("{}: {m}", n.id), unit.clone());
-                            continue;
+                            self.diag("unsupported", loc.clone(), format!("{}: {m}", n.id), unit.clone());
+                            // a plain class is still the field's type, refused: what reads or writes it is read on
+                            let Expr::Name(c) = &inner else { continue };
+                            let Sym::Def(f, s) = self.sym(at, &c.id) else { continue };
+                            if self.class_def(f, s).is_none() {
+                                continue;
+                            }
+                            Type::Var(c.id.to_string()) // what it holds is not checked
                         }
                     };
                     let default = a.value.as_deref().and_then(|v| self.default(file, v));
@@ -1241,8 +1247,8 @@ impl Reader {
             }
         }
         if body.is_none() && pred.is_none() {
-            self.diag("no-transition", loc, format!("{name} has neither a body nor a predicate"), unit);
-            return;
+            // kept, refused: an override or a model still sees the action
+            self.diag("no-transition", loc.clone(), format!("{name} has neither a body nor a predicate"), unit.clone());
         }
         if let Some(body) = &body {
             let mut raises = Vec::new();
