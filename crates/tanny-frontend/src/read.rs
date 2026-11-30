@@ -11,6 +11,9 @@ use ruff_text_size::{Ranged, TextSize};
 use crate::ir::*;
 use crate::{Program, model_unit};
 
+/// Names a model lists, each where it is written.
+type Names = Vec<(String, Loc)>;
+
 struct File {
     path: PathBuf,
     module: String,
@@ -28,9 +31,10 @@ enum Sym {
     Lib(String),
     /// A member of `typing` or `typing_extensions`.
     Typing(String),
-    /// `temporal_typing`, `typing` or another module itself.
+    /// `temporal_typing`, `typing` or a module tanny reads, itself.
     LibModule,
     TypingModule,
+    Module(usize),
     /// A class, function or assignment at module level: the file and
     /// statement.
     Def(usize, usize),
@@ -46,6 +50,8 @@ pub(crate) struct Reader {
     files: Vec<File>,
     program: Program,
     specs: HashMap<String, Option<Spec>>,
+    /// Classes without @spec read for what they declare, as bases.
+    bases: HashMap<String, Option<Spec>>,
     /// Each module-level name's type and value, by file and statement, read
     /// once: `T2 = Union[T1, T1]` reads T1 once, not twice at each level.
     types: RefCell<HashMap<(usize, usize), Result<Type, String>>>,
@@ -72,6 +78,14 @@ fn size(v: &Value) -> usize {
     total
 }
 
+/// A function's body after its docstring.
+fn docstring_dropped(body: &[Stmt]) -> &[Stmt] {
+    match body {
+        [Stmt::Expr(e), rest @ ..] if matches!(&*e.value, Expr::StringLiteral(_)) => rest,
+        _ => body,
+    }
+}
+
 fn is_docstring_or_ellipsis(s: &Stmt) -> bool {
     match s {
         Stmt::Expr(e) => matches!(&*e.value, Expr::EllipsisLiteral(_) | Expr::StringLiteral(_)),
@@ -79,7 +93,25 @@ fn is_docstring_or_ellipsis(s: &Stmt) -> bool {
     }
 }
 
-const MUTATORS: &[&str] = &["append", "extend", "insert", "pop", "remove", "clear", "add", "discard", "update", "setdefault", "popitem"];
+/// The methods that change their object, as temporal-typing's front-end has them.
+const MUTATORS: &[&str] = &[
+    "append",
+    "extend",
+    "insert",
+    "pop",
+    "remove",
+    "clear",
+    "sort",
+    "reverse",
+    "add",
+    "discard",
+    "update",
+    "difference_update",
+    "intersection_update",
+    "symmetric_difference_update",
+    "popitem",
+    "setdefault",
+];
 
 impl Reader {
     pub(crate) fn new(roots: &[PathBuf]) -> Self {
@@ -88,6 +120,7 @@ impl Reader {
             files: Vec::new(),
             program: Program::default(),
             specs: HashMap::new(),
+            bases: HashMap::new(),
             types: RefCell::default(),
             values: RefCell::default(),
         }
@@ -106,12 +139,18 @@ impl Reader {
         // the modules the given files import, as far as the search roots hold them
         let mut i = 0;
         while i < self.files.len() {
+            // a module, and each name it gives that may be a submodule
             let imports: Vec<(String, u32)> = self.files[i]
                 .body
                 .iter()
-                .filter_map(|s| match s {
-                    Stmt::ImportFrom(f) => Some((f.module.as_ref().map(|m| m.id.to_string()).unwrap_or_default(), f.level)),
-                    _ => None,
+                .flat_map(|s| match s {
+                    Stmt::ImportFrom(f) => {
+                        let m = f.module.as_ref().map(|m| m.id.to_string()).unwrap_or_default();
+                        let subs = f.names.iter().map(|a| (dotted(&m, &a.name.id), f.level)).collect::<Vec<_>>();
+                        [vec![(m, f.level)], subs].concat()
+                    }
+                    Stmt::Import(f) => f.names.iter().map(|a| (a.name.id.to_string(), 0)).collect(),
+                    _ => Vec::new(),
                 })
                 .collect();
             for (module, level) in imports {
@@ -120,6 +159,9 @@ impl Reader {
                 }
             }
             i += 1;
+        }
+        for f in 0..self.files.len() {
+            self.check_imports(f);
         }
         for f in 0..self.files.len() {
             for s in 0..self.files[f].body.len() {
@@ -213,7 +255,11 @@ impl Reader {
             return;
         }
         let body = match ruff_python_parser::parse_module(&source) {
-            Ok(parsed) => parsed.into_syntax().body.into_iter().collect(),
+            Ok(parsed) => {
+                let mut body: Vec<Stmt> = parsed.into_syntax().body.into_iter().collect();
+                unquote(&source, &mut body);
+                body
+            }
             Err(e) => {
                 let lc = index.line_column(e.location.start(), &source);
                 let loc = Loc { path: path.into(), line: lc.line.get(), column: lc.column.get() };
@@ -255,7 +301,14 @@ impl Reader {
     }
 
     fn diag(&mut self, code: &'static str, loc: Loc, message: String, unit: Option<String>) {
-        self.program.diagnostics.push(Diagnostic { code, severity: Severity::Error, loc, message, unit });
+        self.report(Diagnostic { code, severity: Severity::Error, loc, message, unit });
+    }
+
+    /// A diagnostic, once: a spec read as itself and as a base finds its faults twice.
+    fn report(&mut self, d: Diagnostic) {
+        if !self.program.diagnostics.contains(&d) {
+            self.program.diagnostics.push(d);
+        }
     }
 
     /// Refuses `**` among a call's arguments: what it names is not read.
@@ -267,7 +320,7 @@ impl Reader {
     }
 
     fn warn(&mut self, code: &'static str, loc: Loc, message: String, unit: Option<String>) {
-        self.program.diagnostics.push(Diagnostic { code, severity: Severity::Warning, loc, message, unit });
+        self.report(Diagnostic { code, severity: Severity::Warning, loc, message, unit });
     }
 
     // == Names ==
@@ -317,12 +370,19 @@ impl Reader {
                 Stmt::AnnAssign(a) if matches!(&*a.target, Expr::Name(n) if n.id.as_str() == name) => found = Some(Sym::Def(file, i)),
                 Stmt::Import(imp) => {
                     for alias in &imp.names {
-                        let bound = alias.asname.as_ref().unwrap_or(&alias.name).id.as_str();
-                        if bound == name {
-                            found = Some(match alias.name.id.as_str() {
+                        // import a.b binds a; import a.b as c binds a.b
+                        let module = match &alias.asname {
+                            Some(_) => alias.name.id.as_str(),
+                            None => alias.name.id.split('.').next().unwrap_or_default(),
+                        };
+                        if alias.asname.as_ref().unwrap_or(&alias.name).id.as_str().split('.').next() == Some(name) {
+                            found = Some(match module {
                                 "temporal_typing" => Sym::LibModule,
                                 "typing" | "typing_extensions" => Sym::TypingModule,
-                                _ => Sym::Builtin(String::new()),
+                                _ => match self.find_module(file, module, 0).and_then(|p| self.file_of(&p)) {
+                                    Some(f) => Sym::Module(f),
+                                    None => Sym::Builtin(String::new()),
+                                },
                             });
                         }
                     }
@@ -341,7 +401,14 @@ impl Reader {
                             "__future__" | "dataclasses" | "enum" | "collections" | "abc" if imp.level == 0 => Sym::Builtin(member),
                             _ => match self.find_module(file, module, imp.level) {
                                 Some(path) => match self.file_of(&path) {
-                                    Some(other) => self.sym_depth(other, &member, depth + 1),
+                                    Some(other) => match self.sym_depth(other, &member, depth + 1) {
+                                        // from . import lib: a submodule
+                                        Sym::Unknown => self
+                                            .find_module(file, &dotted(module, &member), imp.level)
+                                            .and_then(|p| self.file_of(&p))
+                                            .map_or(Sym::Unknown, Sym::Module),
+                                        s => s,
+                                    },
                                     None => Sym::Unresolved(module.to_string()),
                                 },
                                 None => Sym::Unresolved(module.to_string()),
@@ -359,6 +426,57 @@ impl Reader {
             }
             _ => Sym::Unknown,
         })
+    }
+
+    /// Each name `from m import name` imports is one `m` gives, as
+    /// temporal-typing's front-end has it; a relative import stays in its package.
+    fn check_imports(&mut self, file: usize) {
+        let mut found = Vec::new();
+        for s in &self.files[file].body {
+            let Stmt::ImportFrom(imp) = s else { continue };
+            let module = imp.module.as_ref().map_or("", |m| m.id.as_str());
+            if imp.level as usize > package_depth(&self.files[file].path) + 1 {
+                found.push((imp.range.start(), "unresolved-import", "this relative import goes above the top package".to_string()));
+                continue;
+            }
+            let given = crate::names::NAMES.iter().find(|(m, _)| imp.level == 0 && *m == module).map(|(_, names)| *names);
+            let local = self.find_module(file, module, imp.level).and_then(|p| self.file_of(&p));
+            for a in imp.names.iter().filter(|a| a.name.id.as_str() != "*") {
+                let name = a.name.id.as_str();
+                let missing = match (given, local) {
+                    (Some(names), _) => !names.contains(&name),
+                    (None, Some(g)) => {
+                        matches!(self.sym(g, name), Sym::Unknown | Sym::Builtin(_))
+                            && self.find_module(file, &dotted(module, name), imp.level).is_none()
+                    }
+                    (None, None) => false, // unresolved: reported where it is used
+                };
+                if missing {
+                    let what = if given.is_some() { "has" } else { "defines" };
+                    let m = local.map_or(module.to_string(), |g| self.files[g].module.clone());
+                    found.push((a.range.start(), "unknown-name", format!("{m} {what} no '{name}'")));
+                }
+            }
+        }
+        for (at, code, message) in found {
+            let loc = self.loc(file, at);
+            self.diag(code, loc, message, None);
+        }
+    }
+
+    /// What a name, or a module's member `m.name`, is bound to.
+    fn resolve(&self, file: usize, e: &Expr) -> Sym {
+        match e {
+            Expr::Name(n) => self.sym(file, &n.id),
+            Expr::Attribute(a) => match self.resolve(file, &a.value) {
+                Sym::Module(f) => self.sym(f, &a.attr.id),
+                Sym::LibModule => Sym::Lib(a.attr.id.to_string()),
+                Sym::TypingModule => Sym::Typing(a.attr.id.to_string()),
+                Sym::Unresolved(m) => Sym::Unresolved(m),
+                _ => Sym::Unknown,
+            },
+            _ => Sym::Unknown,
+        }
     }
 
     fn file_of(&self, path: &Path) -> Option<usize> {
@@ -528,14 +646,29 @@ impl Reader {
         })
     }
 
+    /// A predicate: a lambda, or a module-level function.
     fn lambda(&self, file: usize, e: &Expr) -> Option<Lambda> {
         match e {
             Expr::Lambda(l) => Some(Lambda {
                 params: l.parameters.iter().flat_map(|p| p.iter_non_variadic_params()).map(|p| p.parameter.name.id.to_string()).collect(),
-                body: (*l.body).clone(),
+                body: Ok((*l.body).clone()),
                 loc: self.loc(file, l.range.start()),
                 description: None,
             }),
+            Expr::Name(_) | Expr::Attribute(_) => {
+                let Sym::Def(f, s) = self.resolve(file, e) else { return None };
+                let Stmt::FunctionDef(d) = &self.files[f].body[s] else { return None };
+                let body = match docstring_dropped(&d.body) {
+                    [Stmt::Return(ast::StmtReturn { value: Some(v), .. })] => Ok((**v).clone()),
+                    _ => Err(format!("the predicate function {} is one return statement", d.name.id)),
+                };
+                Some(Lambda {
+                    params: d.parameters.iter_non_variadic_params().map(|p| p.parameter.name.id.to_string()).collect(),
+                    body,
+                    loc: self.loc(f, d.range.start()),
+                    description: None,
+                })
+            }
             _ => None,
         }
     }
@@ -547,12 +680,27 @@ impl Reader {
             return s.clone();
         }
         self.specs.insert(qualname.to_string(), None); // a cycle of bases reads as no specification
-        let spec = self.read_spec(file, stmt, qualname);
+        let spec = self.read_spec(file, stmt, qualname, true);
         self.specs.insert(qualname.to_string(), spec.clone());
         spec
     }
 
-    fn read_spec(&mut self, file: usize, stmt: usize, qualname: &str) -> Option<Spec> {
+    /// A base's declarations: a specification's, or a class's without
+    /// @spec whose annotations name temporal_typing, a Protocol's.
+    fn base_at(&mut self, file: usize, stmt: usize, qualname: &str) -> Option<Spec> {
+        if let Some(spec) = self.spec_at(file, stmt, qualname) {
+            return Some(spec);
+        }
+        if let Some(b) = self.bases.get(qualname) {
+            return b.clone();
+        }
+        self.bases.insert(qualname.to_string(), None);
+        let base = self.read_spec(file, stmt, qualname, false);
+        self.bases.insert(qualname.to_string(), base.clone());
+        base
+    }
+
+    fn read_spec(&mut self, file: usize, stmt: usize, qualname: &str, decorated: bool) -> Option<Spec> {
         let c = self.class_def(file, stmt)?.clone();
         let unit = Some(qualname.to_string());
         let mut decorator = None;
@@ -563,7 +711,7 @@ impl Reader {
                 _ => {}
             }
         }
-        let decorator = decorator?;
+        let decorator = if decorated { decorator? } else { decorator.unwrap_or(None) };
         let mut spec = Spec {
             name: c.name.id.to_string(),
             qualname: qualname.to_string(),
@@ -573,6 +721,7 @@ impl Reader {
             actions: Vec::new(),
             operators: Vec::new(),
             refinements: Vec::new(),
+            bases: Vec::new(),
             loc: self.loc(file, c.range.start()),
         };
         // bases first, in Python's order
@@ -585,7 +734,8 @@ impl Reader {
                 match self.sym(file, &n.id) {
                     Sym::Def(f, s) if self.class_def(f, s).is_some() => {
                         let q = format!("{}.{}", self.files[f].module, n.id);
-                        if let Some(b) = self.spec_at(f, s, &q) {
+                        if let Some(b) = self.base_at(f, s, &q) {
+                            spec.bases.push(q);
                             merge(&mut spec, b);
                         }
                     }
@@ -659,12 +809,12 @@ impl Reader {
                 Stmt::AnnAssign(a) => {
                     let Expr::Name(n) = &*a.target else { continue };
                     let loc = self.loc(file, a.range.start());
-                    let Some((role, inner)) = self.role(file, &a.annotation) else { continue };
-                    if self.role(file, inner).is_some() {
+                    let Some((role, inner, at)) = self.role(file, &a.annotation) else { continue };
+                    if self.role(at, &inner).is_some() {
                         self.diag("role-conflict", loc, format!("{} has two roles", n.id), unit.clone());
                         continue;
                     }
-                    let ty = match self.ty(file, inner) {
+                    let ty = match self.ty(at, &inner) {
                         Ok(t) => t,
                         Err(m) => {
                             self.diag("unsupported", loc, format!("{}: {m}", n.id), unit.clone());
@@ -709,9 +859,14 @@ impl Reader {
                 (None, None) => primed,
             };
         }
-        for v in &spec.variables {
+        // a Protocol is an interface: what implements it gives the initial values
+        let protocol = c.arguments.iter().flat_map(|a| a.args.iter()).any(|b| self.typing(file, b).as_deref() == Some("Protocol"));
+        for v in spec.variables.iter().filter(|_| !protocol) {
             let has_init = v.default.is_some()
-                || spec.clauses.iter().any(|c| c.kind == ClauseKind::Init && mentions(&c.pred.body, &c.pred.params[0], &v.name));
+                || spec
+                    .clauses
+                    .iter()
+                    .any(|c| c.kind == ClauseKind::Init && c.pred.body.as_ref().is_ok_and(|b| mentions(b, &c.pred.params[0], &v.name)));
             if !has_init {
                 self.diag("no-init", v.loc.clone(), format!("variable {} has no initial value", v.name), unit.clone());
             }
@@ -720,15 +875,32 @@ impl Reader {
     }
 
     /// `State[T]`, `Constant[T]` or `Ghost[T]`: the role and `T`.
-    fn role<'e>(&self, file: usize, e: &'e Expr) -> Option<(Role, &'e Expr)> {
-        let Expr::Subscript(s) = e else { return None };
-        let role = match self.lib(file, &s.value)?.as_str() {
-            "State" => Role::State,
-            "Constant" => Role::Constant,
-            "Ghost" => Role::Ghost,
-            _ => return None,
-        };
-        Some((role, &s.slice))
+    /// A field's role and the type it holds, in the file that writes it:
+    /// `State[int]`, or a module-level alias of one, `Count = State[int]`.
+    fn role(&self, file: usize, e: &Expr) -> Option<(Role, Expr, usize)> {
+        self.role_depth(file, e, 0)
+    }
+
+    fn role_depth(&self, file: usize, e: &Expr, depth: usize) -> Option<(Role, Expr, usize)> {
+        match e {
+            Expr::Subscript(s) => {
+                let role = match self.lib(file, &s.value)?.as_str() {
+                    "State" => Role::State,
+                    "Constant" => Role::Constant,
+                    "Ghost" => Role::Ghost,
+                    _ => return None,
+                };
+                Some((role, (*s.slice).clone(), file))
+            }
+            Expr::Name(_) | Expr::Attribute(_) if depth < 32 => match self.resolve(file, e) {
+                Sym::Def(f, st) => match &self.files[f].body[st] {
+                    Stmt::Assign(a) => self.role_depth(f, &a.value, depth + 1),
+                    _ => None,
+                },
+                _ => None,
+            },
+            _ => None,
+        }
     }
 
     fn params(&mut self, file: usize, d: &ast::StmtFunctionDef, skip_self: bool, unit: &Option<String>) -> Option<Vec<Param>> {
@@ -797,7 +969,7 @@ impl Reader {
                 _ => None,
             };
             let Some(target) = target else {
-                self.diag("bad-clause", loc, format!("{name} refines no specification"), unit);
+                self.diag("unknown-name", loc, format!("{name} refines no specification"), unit);
                 return;
             };
             let refines = d.body.iter().find_map(|s| match s {
@@ -877,7 +1049,17 @@ impl Reader {
             spec.operators.push(Operator { name, params, body: d.body.iter().cloned().collect(), returns, property: is_property, loc });
             return;
         }
-        let Some(pred) = action else {
+        // an override keeps its base's clauses: one Action, one Modifies along the MRO
+        let base = spec.actions.iter().find(|a| a.name == name).cloned();
+        if let Some(b) = &base {
+            if action.is_some() {
+                self.diag("duplicate-clause", loc.clone(), format!("{name} has more than one Action"), unit.clone());
+            }
+            if modifies.is_some() && b.modifies.is_some() {
+                self.diag("duplicate-clause", loc.clone(), format!("{name} has Modifies twice"), unit.clone());
+            }
+        }
+        let Some(pred) = action.or_else(|| base.as_ref().map(|b| b.pred.clone())) else {
             if !requires.is_empty() || !ensures.is_empty() {
                 self.diag("misplaced-clause", loc, format!("{name} has clauses but no Action"), unit);
             } else {
@@ -916,16 +1098,16 @@ impl Reader {
                 self.diag("unsupported", self.loc(file, at), message, unit.clone());
             }
         }
-        // an override keeps its base's clauses
-        let base = spec.actions.iter().position(|a| a.name == name);
-        let base = base.map(|i| spec.actions.remove(i));
+        spec.actions.retain(|a| a.name != name);
+        let (inherited_requires, inherited_ensures, inherited_modifies) =
+            base.map_or((Vec::new(), Vec::new(), None), |b| (b.requires, b.ensures, b.modifies));
         let action = Action {
             name,
             params,
-            requires: if requires.is_empty() { base.as_ref().map(|b| b.requires.clone()).unwrap_or_default() } else { requires },
-            pred: pred.or_else(|| base.as_ref().and_then(|b| b.pred.clone())),
-            ensures: if ensures.is_empty() { base.as_ref().map(|b| b.ensures.clone()).unwrap_or_default() } else { ensures },
-            modifies: modifies.or_else(|| base.as_ref().and_then(|b| b.modifies.clone())),
+            requires: [inherited_requires, requires].concat(),
+            pred,
+            ensures: [inherited_ensures, ensures].concat(),
+            modifies: modifies.or(inherited_modifies),
             body,
             returns,
             frame: Vec::new(),
@@ -1011,11 +1193,9 @@ impl Reader {
     fn model(&mut self, file: usize, stmt: usize) {
         let Stmt::Assign(a) = &self.files[file].body[stmt] else { return };
         let [Expr::Name(target)] = a.targets.as_slice() else { return };
-        let Some((m, call)) = self.lib_call(file, &a.value) else { return };
-        if m != "Model" {
-            return;
-        }
-        let call = call.clone();
+        let Some(call) = self.model_call(file, &a.value, 0) else { return };
+        // a domain given here, not by the model replace(...) starts from
+        let own_domains = matches!(&*a.value, Expr::Call(c) if c.arguments.keywords.iter().any(|k| k.arg.as_ref().is_some_and(|a| a.id.as_str() == "domains")));
         let name = target.id.to_string();
         let loc = self.loc(file, a.range.start());
         let unit = Some(model_unit(&name, &self.files[file].path));
@@ -1035,9 +1215,14 @@ impl Reader {
         };
         let subject = call.arguments.args.first().or_else(|| call.arguments.find_keyword("spec").map(|k| &k.value));
         let unit_of = match subject {
-            Some(Expr::Name(n)) => match self.sym(file, &n.id) {
+            Some(e) => match self.resolve(file, e) {
                 Sym::Def(f, s) => {
-                    let q = format!("{}.{}", self.files[f].module, n.id);
+                    let named = match &self.files[f].body[s] {
+                        Stmt::ClassDef(c) => c.name.id.to_string(),
+                        Stmt::FunctionDef(d) => d.name.id.to_string(),
+                        _ => String::new(),
+                    };
+                    let q = format!("{}.{named}", self.files[f].module);
                     if self.class_def(f, s).is_some() {
                         self.spec_at(f, s, &q).map(|_| Unit::Spec(q))
                     } else if self.program.function(&q).is_some() {
@@ -1050,7 +1235,7 @@ impl Reader {
                     self.diag(
                         "unresolved-import",
                         loc.clone(),
-                        format!("{} is imported from {m}, which no search root holds", n.id),
+                        format!("{} is imported from {m}, which no search root holds", spelled(e)),
                         unit.clone(),
                     );
                     self.program.models.push(model);
@@ -1058,7 +1243,7 @@ impl Reader {
                 }
                 _ => None,
             },
-            _ => None,
+            None => None,
         };
         let Some(u) = unit_of else {
             self.diag("bad-model", loc, format!("model {name} is of no specification or contract"), unit);
@@ -1066,26 +1251,44 @@ impl Reader {
             return;
         };
         model.unit = Some(u.clone());
-        let mut explicit = (None, None, None);
+        let mut explicit: (Option<Names>, Option<Names>, Option<Names>) = (None, None, None);
+        let mut constant_locs: Names = Vec::new();
+        let mut domain_locs: Vec<(String, Loc)> = Vec::new();
         self.named_only(file, &call, "Model(**fields) is not supported; name each field", &unit);
         for kw in &call.arguments.keywords {
             let Some(arg) = kw.arg.as_ref().map(|a| a.id.to_string()) else { continue };
             let kloc = self.loc(file, kw.range.start());
+            if matches!(u, Unit::Contract(_)) && arg != "domains" {
+                self.diag("bad-model", kloc, format!("a contract's model takes domains only, not {arg}"), unit.clone());
+                continue;
+            }
             match arg.as_str() {
                 "actions" | "invariants" | "properties" => {
-                    let names = match self.value(file, &kw.value) {
-                        Ok(Value::List(xs) | Value::Tuple(xs) | Value::Set(xs)) => xs
-                            .into_iter()
-                            .filter_map(|x| match x {
-                                Value::Str(s) => Some(s),
-                                _ => None,
-                            })
-                            .collect::<Vec<_>>(),
-                        _ => {
-                            self.diag("bad-model", kloc, format!("{arg} is a list of names"), unit.clone());
+                    // each name where it is written, when the list is
+                    let written: Vec<(Value, Loc)> = match &kw.value {
+                        Expr::List(l) => {
+                            l.elts.iter().map(|e| (self.value(file, e).unwrap_or(Value::None), self.loc(file, e.range().start()))).collect()
+                        }
+                        Expr::Tuple(t) => {
+                            t.elts.iter().map(|e| (self.value(file, e).unwrap_or(Value::None), self.loc(file, e.range().start()))).collect()
+                        }
+                        e => match self.value(file, e) {
+                            Ok(Value::List(xs) | Value::Tuple(xs) | Value::Set(xs)) => xs.into_iter().map(|x| (x, kloc.clone())).collect(),
+                            _ => {
+                                self.diag("bad-model", kloc, format!("{arg} is a list of names"), unit.clone());
+                                continue;
+                            }
+                        },
+                    };
+                    let mut names: Vec<(String, Loc)> = Vec::new();
+                    for (v, at) in written {
+                        let Value::Str(n) = v else { continue };
+                        if names.iter().any(|(m, _)| m == &n) {
+                            self.diag("duplicate-clause", at, format!("{arg} names {n} twice"), unit.clone());
                             continue;
                         }
-                    };
+                        names.push((n, at));
+                    }
                     match arg.as_str() {
                         "actions" => explicit.0 = Some(names),
                         "invariants" => explicit.1 = Some(names),
@@ -1102,7 +1305,9 @@ impl Reader {
                             self.diag("bad-model", kloc.clone(), "constants are keyed by name".into(), unit.clone());
                             continue;
                         };
+                        let at = self.loc(file, k.range.start());
                         let k = k.value.to_str().to_string();
+                        constant_locs.push((k.clone(), at));
                         let (v, sym) = match self.lib_call(file, &item.value) {
                             Some((m, c)) if m == "Symmetry" => (c.arguments.args.first().map(|a| self.value(file, a)), true),
                             _ => (Some(self.value(file, &item.value)), false),
@@ -1114,7 +1319,8 @@ impl Reader {
                                 }
                                 model.constants.push((k, v));
                             }
-                            Some(Err(m)) => self.diag("bad-domain", kloc.clone(), format!("constant {k}: {m}"), unit.clone()),
+                            // no value: unsupported; bad-domain is a value not of its type
+                            Some(Err(m)) => self.diag("unsupported", kloc.clone(), format!("constant {k}: {m}"), unit.clone()),
                             None => self.diag("bad-domain", kloc.clone(), format!("constant {k}: Symmetry takes a set"), unit.clone()),
                         }
                     }
@@ -1133,6 +1339,10 @@ impl Reader {
                                 continue;
                             }
                         };
+                        if own_domains {
+                            domain_locs
+                                .push((key.clone(), self.loc(file, item.key.as_ref().map_or(item.value.range(), |k| k.range()).start())));
+                        }
                         match self.value(file, &item.value) {
                             Ok(Value::List(xs) | Value::Tuple(xs) | Value::Set(xs)) => model.domains.push((key, xs)),
                             Ok(_) => self.diag(
@@ -1141,7 +1351,7 @@ impl Reader {
                                 format!("the domain of {key} is not a finite collection"),
                                 unit.clone(),
                             ),
-                            Err(m) => self.diag("bad-domain", kloc.clone(), format!("the domain of {key}: {m}"), unit.clone()),
+                            Err(m) => self.diag("unsupported", kloc.clone(), format!("the domain of {key}: {m}"), unit.clone()),
                         }
                     }
                 }
@@ -1164,22 +1374,24 @@ impl Reader {
             }
         }
         let by_type = std::mem::take(&mut model.domains);
+        let mut used = Vec::new();
         match &u {
             Unit::Contract(q) => {
                 let f = self.program.function(q).cloned().expect("read");
                 for p in &f.params {
-                    self.domain(&mut model, &by_type, &format!("{}.{}", f.name, p.name), &p.ty, &unit);
+                    self.domain(&mut model, &by_type, &format!("{}.{}", f.name, p.name), &p.ty, &unit, &mut used);
                 }
             }
             Unit::Spec(q) => {
                 let spec = self.specs[q].clone().expect("read");
-                let has = |names: &[String], what: &str, this: &mut Self, all: &[String]| {
-                    for n in names {
+                let has = |names: &[(String, Loc)], what: &str, this: &mut Self, all: &[String]| {
+                    for (n, at) in names {
                         if !all.contains(n) {
-                            this.diag("unknown-name", loc.clone(), format!("{} has no {what} {n}", spec.name), unit.clone());
+                            this.diag("unknown-name", at.clone(), format!("{} has no {what} {n}", spec.name), unit.clone());
                         }
                     }
                 };
+                let names = |e: &Option<Vec<(String, Loc)>>| e.as_ref().map(|ns| ns.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>());
                 let actions: Vec<String> = spec.actions.iter().map(|a| a.name.clone()).collect();
                 let invariants: Vec<String> = spec
                     .clauses
@@ -1190,13 +1402,13 @@ impl Reader {
                 let properties: Vec<String> =
                     spec.clauses.iter().filter(|c| c.kind == ClauseKind::Property).map(|c| c.name.clone()).collect();
                 let constants: Vec<String> = spec.constants.iter().map(|c| c.name.clone()).collect();
-                model.actions = explicit.0.clone().unwrap_or(actions.clone());
-                model.invariants = explicit.1.clone().unwrap_or(invariants.clone());
-                model.properties = explicit.2.clone().unwrap_or(properties.clone());
-                has(&model.actions.clone(), "action", self, &actions);
-                has(&model.invariants.clone(), "invariant", self, &invariants);
-                has(&model.properties.clone(), "property", self, &properties);
-                has(&model.constants.iter().map(|c| c.0.clone()).collect::<Vec<_>>(), "constant", self, &constants);
+                model.actions = names(&explicit.0).unwrap_or(actions.clone());
+                model.invariants = names(&explicit.1).unwrap_or(invariants.clone());
+                model.properties = names(&explicit.2).unwrap_or(properties.clone());
+                has(explicit.0.as_deref().unwrap_or_default(), "action", self, &actions);
+                has(explicit.1.as_deref().unwrap_or_default(), "invariant", self, &invariants);
+                has(explicit.2.as_deref().unwrap_or_default(), "property", self, &properties);
+                has(&constant_locs, "constant", self, &constants);
                 for c in &spec.constants {
                     if c.default.is_none() && !model.constants.iter().any(|(k, _)| k == &c.name) {
                         self.diag("unbound-constant", loc.clone(), format!("constant {} is not bound in constants", c.name), unit.clone());
@@ -1217,7 +1429,7 @@ impl Reader {
                             continue;
                         }
                         for p in &a.params {
-                            self.domain(&mut model, &by_type, &format!("{}.{}.{}", s.name, a.name, p.name), &p.ty, &unit);
+                            self.domain(&mut model, &by_type, &format!("{}.{}.{}", s.name, a.name, p.name), &p.ty, &unit, &mut used);
                         }
                     }
                     for r in &s.refinements {
@@ -1237,12 +1449,56 @@ impl Reader {
                 }
             }
         }
+        // what a spec it cannot read uses is not known: that spec is refused
+        let (Unit::Spec(q) | Unit::Contract(q)) = &u;
+        let read = !self.program.diagnostics.iter().any(|d| d.severity == Severity::Error && d.unit.as_ref() == Some(q));
+        for (key, at) in domain_locs.into_iter().filter(|_| read) {
+            if !used.contains(&key) {
+                self.warn("unused-domain", at, format!("no parameter the model {name} checks has the type {key}"), unit.clone());
+            }
+        }
         self.program.models.push(model);
     }
 
+    /// The `Model(...)` call `e` is, through `dataclasses.replace(model, ...)`,
+    /// with the keywords of each replace over those it replaces.
+    fn model_call(&self, file: usize, e: &Expr, depth: usize) -> Option<ast::ExprCall> {
+        let Expr::Call(c) = e else { return None };
+        if self.lib(file, &c.func).as_deref() == Some("Model") {
+            return Some(c.clone());
+        }
+        let replace = matches!(self.resolve(file, &c.func), Sym::Builtin(b) if b == "replace")
+            || matches!(&*c.func, Expr::Attribute(a) if a.attr.id.as_str() == "replace" && matches!(&*a.value, Expr::Name(n) if n.id.as_str() == "dataclasses"));
+        if !replace || depth > 32 {
+            return None;
+        }
+        let Sym::Def(f, s) = self.resolve(file, c.arguments.args.first()?) else { return None };
+        let Stmt::Assign(a) = &self.files[f].body[s] else { return None };
+        let mut inner = self.model_call(f, &a.value, depth + 1)?;
+        let named = |k: &ast::Keyword| k.arg.as_ref().map(|a| a.id.to_string());
+        let mut keywords: Vec<ast::Keyword> = inner
+            .arguments
+            .keywords
+            .iter()
+            .filter(|k| named(k).is_none() || !c.arguments.keywords.iter().any(|o| named(o) == named(k)))
+            .cloned()
+            .collect();
+        keywords.extend(c.arguments.keywords.iter().cloned());
+        inner.arguments.keywords = keywords.into();
+        Some(inner)
+    }
+
     /// A parameter's domain, from the model's domains by type (checker.md §6).
-    fn domain(&mut self, model: &mut Model, by_type: &[(String, Vec<Value>)], key: &str, ty: &Type, unit: &Option<String>) {
-        match type_domain(ty, by_type) {
+    fn domain(
+        &mut self,
+        model: &mut Model,
+        by_type: &[(String, Vec<Value>)],
+        key: &str,
+        ty: &Type,
+        unit: &Option<String>,
+        used: &mut Vec<String>,
+    ) {
+        match type_domain(ty, by_type, used) {
             Ok(values) if values.is_empty() => {
                 self.diag("vacuous", model.loc.clone(), format!("the domain of {key} is empty"), unit.clone());
             }
@@ -1337,8 +1593,10 @@ impl Reader {
                             _ => Err("frozenset of no collection".into()),
                         },
                         ("tuple" | "list", [x]) => match v(x)? {
-                            Value::Set(xs) | Value::List(xs) | Value::Tuple(xs) if b == "tuple" => Ok(Value::Tuple(xs)),
-                            Value::Set(xs) | Value::List(xs) | Value::Tuple(xs) => Ok(Value::List(xs)),
+                            // Python's order is its hashes', TLA⁺ has none: sorted(...) is one
+                            Value::Set(_) => Err(format!("{b} of a set is in an order Python's hashes give")),
+                            Value::List(xs) | Value::Tuple(xs) if b == "tuple" => Ok(Value::Tuple(xs)),
+                            Value::List(xs) | Value::Tuple(xs) => Ok(Value::List(xs)),
                             _ => Err(format!("{b} of no collection")),
                         },
                         ("range", _) => {
@@ -1468,12 +1726,19 @@ fn literal(e: &Expr) -> Result<Value, String> {
 /// The values of a type, from the model's domains by the type's names
 /// (its aliases as written, then the type under them), or from the type
 /// itself; else the name to give one for.
-fn type_domain(ty: &Type, by_type: &[(String, Vec<Value>)]) -> Result<Vec<Value>, String> {
-    let lookup = |k: &str| by_type.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+/// The domain of `ty` from the model's, by type; each key looked up is `used`.
+fn type_domain(ty: &Type, by_type: &[(String, Vec<Value>)], used: &mut Vec<String>) -> Result<Vec<Value>, String> {
+    let mut lookup = |k: &str| {
+        let found = by_type.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+        if found.is_some() {
+            used.push(k.to_string());
+        }
+        found
+    };
     match ty {
         Type::Alias { name, base, .. } => match (!name.is_empty()).then(|| lookup(name)).flatten() {
             Some(v) => Ok(v),
-            None => type_domain(base, by_type).map_err(|e| if name.is_empty() { e } else { name.clone() }),
+            None => type_domain(base, by_type, used).map_err(|e| if name.is_empty() { e } else { name.clone() }),
         },
         Type::Int => lookup("int").ok_or_else(|| "int".into()),
         Type::Str => lookup("str").ok_or_else(|| "str".into()),
@@ -1484,7 +1749,7 @@ fn type_domain(ty: &Type, by_type: &[(String, Vec<Value>)]) -> Result<Vec<Value>
         Type::Union(ps) => {
             let mut out = Vec::new();
             for p in ps {
-                out.extend(type_domain(p, by_type)?);
+                out.extend(type_domain(p, by_type, used)?);
             }
             Ok(out)
         }
@@ -1499,13 +1764,15 @@ fn merge(spec: &mut Spec, base: Spec) {
     spec.actions.extend(base.actions);
     spec.operators.extend(base.operators);
     spec.refinements.extend(base.refinements);
+    spec.bases.extend(base.bases);
 }
 
 /// The variables `prime(s.x)` names in a predicate.
 fn primes(l: &Lambda) -> Vec<String> {
     let mut out = Vec::new();
     let state = l.params.first().cloned().unwrap_or_default();
-    walk_expr(&l.body, &mut |e| {
+    let Ok(body) = &l.body else { return out };
+    walk_expr(body, &mut |e| {
         if let Expr::Call(c) = e
             && matches!(&*c.func, Expr::Name(n) if n.id.as_str() == "prime")
             && let Some(Expr::Attribute(a)) = c.arguments.args.first()
@@ -1716,6 +1983,17 @@ fn package_root(dir: &Path) -> PathBuf {
 }
 
 /// A file's dotted name, as Python knows it.
+/// How many packages hold the module at `path`: `.` is the innermost.
+fn package_depth(path: &Path) -> usize {
+    let mut n = 0;
+    let mut d = path.parent();
+    while let Some(dir) = d.filter(|d| d.join("__init__.py").is_file()) {
+        n += 1;
+        d = dir.parent();
+    }
+    n
+}
+
 fn module_name(path: &Path) -> String {
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string();
     let mut parts = if stem == "__init__" { vec![] } else { vec![stem] };
@@ -1744,4 +2022,49 @@ fn within_tla(v: Value) -> Result<Value, String> {
         }
     }
     if ok(&v) { Ok(v) } else { Err("it holds an integer past TLA⁺'s 32 bits".into()) }
+}
+
+/// `module.member`, `member` where the module is the package itself (`from . import m`).
+fn dotted(module: &str, member: &str) -> String {
+    if module.is_empty() { member.to_string() } else { format!("{module}.{member}") }
+}
+
+/// A name, or `m.name`, as written.
+fn spelled(e: &Expr) -> String {
+    match e {
+        Expr::Name(n) => n.id.to_string(),
+        Expr::Attribute(a) => format!("{}.{}", spelled(&a.value), a.attr.id),
+        _ => "it".into(),
+    }
+}
+
+/// Each annotation written as a string, `-> "Annotated[None, Action()]"`,
+/// as the expression it holds, at its place in the source.
+fn unquote(source: &str, body: &mut [Stmt]) {
+    let parse = |e: &mut Expr| {
+        if let Expr::StringLiteral(s) = e
+            && let Some(lit) = s.as_single_part_string()
+            && let Ok(parsed) = ruff_python_parser::parse_string_annotation(source, lit)
+        {
+            *e = *parsed.into_syntax().body;
+        }
+    };
+    for stmt in body {
+        match stmt {
+            Stmt::AnnAssign(a) => parse(&mut a.annotation),
+            Stmt::ClassDef(c) => unquote(source, &mut c.body),
+            Stmt::FunctionDef(d) => {
+                if let Some(r) = d.returns.as_deref_mut() {
+                    parse(r);
+                }
+                let ps = &mut *d.parameters;
+                for p in ps.posonlyargs.iter_mut().chain(ps.args.iter_mut()).chain(ps.kwonlyargs.iter_mut()) {
+                    if let Some(a) = p.parameter.annotation.as_deref_mut() {
+                        parse(a);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
 }

@@ -369,6 +369,15 @@ impl<'p> T<'p> {
         }
     }
 
+    /// Refuses ordering the items of `ty` unless they are ints: TLA⁺ orders
+    /// nothing else, and Python's order of strs, bools and tuples is its own.
+    pub(crate) fn ordered(&self, cx: &Cx, at: &impl Ranged, ty: &Type) -> Result<()> {
+        if !elem(ty).is_some_and(|e| is_int(&e)) {
+            return Err(self.unsupported(cx, at, "an order of values not ints: only ints are ordered here"));
+        }
+        Ok(())
+    }
+
     /// Refuses comparing values of two types where a bool may meet an
     /// integer: Python holds True == 1, and TLA⁺ cannot compare them. Each
     /// `=` tanny writes, `in`, `count`, a dict's key, is such a comparison.
@@ -874,6 +883,7 @@ impl<'p> T<'p> {
             "min" | "max" => match args {
                 [x] => {
                     let (t, ty) = self.expr(cx, x)?;
+                    self.ordered(cx, x, &ty)?;
                     let set = self.as_set(cx, x, &t, &ty)?;
                     Ok((format!("Py{}Set({set})", if n == "min" { "Min" } else { "Max" }), elem(&ty).unwrap_or(Type::Int)))
                 }
@@ -953,6 +963,7 @@ impl<'p> T<'p> {
             "sorted" => {
                 arity(1)?;
                 let (t, ty) = self.expr(cx, &args[0])?;
+                self.ordered(cx, &args[0], &ty)?;
                 let text = match ty.bare() {
                     Type::Seq { .. } => format!("PySortSeq({t})"),
                     _ => format!("PySorted({})", self.as_set(cx, &args[0], &t, &ty)?),

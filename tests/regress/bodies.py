@@ -5,7 +5,7 @@ Expected:
     set_order: ERROR unsupported
     sorted_order: PASS
     raised_late: ERROR unsupported
-    clear_arity: ERROR bad-arity
+    clear_arity: ERROR unsupported
     stuttering: PASS
     updated: PASS
     updated_by_pairs: ERROR unsupported

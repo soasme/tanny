@@ -406,16 +406,14 @@ impl<'p> T<'p> {
                 self.changes(cx, &place, s)?;
                 let (base, bt) = self.expr(cx, &a.value)?;
                 let takes = match a.attr.id.as_str() {
-                    "clear" => 0,
+                    "clear" | "sort" | "reverse" => 0,
                     "pop" if matches!(bt.bare(), Type::Seq { .. }) => 0,
                     _ => 1,
                 };
-                if c.arguments.args.len() != takes {
-                    return Err(Error::User {
-                        code: "bad-arity",
-                        loc: self.program.locate(&cx.path, s.range().start().to_usize()),
-                        message: format!("{} takes {takes} argument{} here", a.attr.id, if takes == 1 { "" } else { "s" }),
-                    });
+                // Python may take more (pop(i), sort(key=...)): what tanny does not is unsupported
+                if c.arguments.args.len() != takes || !c.arguments.keywords.is_empty() {
+                    let s_ = if takes == 1 { "" } else { "s" };
+                    return Err(self.unsupported(cx, s, format!("{} takes {takes} argument{s_} here", a.attr.id)));
                 }
                 let arg = |i: usize| -> Result<(String, Type)> {
                     match c.arguments.args.get(i) {
@@ -431,6 +429,11 @@ impl<'p> T<'p> {
                     }
                     (Type::Seq { .. }, "pop") => format!("PyPop({base})"),
                     (Type::Seq { .. }, "clear") => "<<>>".into(),
+                    (Type::Seq { .. }, "sort") => {
+                        self.ordered(cx, s, &bt)?;
+                        format!("PySortSeq({base})")
+                    }
+                    (Type::Seq { .. }, "reverse") => format!("PyReversed({base})"),
                     (Type::Set(x), m @ ("add" | "discard" | "remove")) => {
                         let (v, vt) = arg(0)?;
                         self.comparable(cx, s, x, &vt)?;

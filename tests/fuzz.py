@@ -14,9 +14,13 @@ reference checks (an ERROR a user can read), never give an internal error
 or another verdict.
 
 `frontend` reads files with tanny and with temporal-typing's front-end,
-the reference of checker.md §1, and they must give the same diagnostics,
-by line, code and severity: the suite's files, the front-end's own
-fixtures, mutants of them, and random specifications.
+the reference of checker.md §1: the suite's files, the front-end's own
+fixtures, mutants of them, and random specifications. tanny reads a body
+as it translates the model, and stops at its first error, so they agree by
+model: one the front-end refuses, tanny refuses with one of its errors, by
+line and code; one it does not, tanny refuses only as `unsupported`, a
+subset of Python the checker may narrow. Besides, the errors tanny's own
+front-end gives are the front-end's, and its warnings the same.
 
 `crash` mutates the suite's and examples' files and checks them: tanny
 must exit 0, 1 or 2 within its time, never panic, and never give an
@@ -178,9 +182,63 @@ def staged(tmp: Path, original: Path, text: str) -> Path:
     return path
 
 
-def diagnostics_python(path: Path) -> set[tuple[str, int, str, str]]:
+Diagnostic = tuple[str, int, str, str]  # file, line, code, severity
+
+
+def diagnostics_python(path: Path) -> tuple[set[Diagnostic], dict[str, tuple[set[Diagnostic], set[Diagnostic]]]]:
+    """The front-end's diagnostics, and each model's errors and warnings."""
     program = load([str(path)])
-    return {(Path(d.location.path).name, d.location.line, d.code, d.severity) for d in program.diagnostics}
+    mark = lambda d: (Path(d.location.path).name, d.location.line, d.code, d.severity)  # noqa: E731
+    models = {
+        m.name: ({mark(d) for d in program.errors_of(m)}, {mark(d) for d in program.diagnostics_of(m) if d.severity == "warning"})
+        for m in program.models
+    }
+    return {mark(d) for d in program.diagnostics}, models
+
+
+def refusal_tanny(exe: str, path: Path, model: str) -> Diagnostic | str | None:
+    """The error tanny refuses ``model`` with, None if it translates it, or what went wrong."""
+    try:
+        run = subprocess.run([exe, "translate", str(path), model], capture_output=True, text=True,
+                             timeout=READ_TIMEOUT, cwd=path.parent)
+    except subprocess.TimeoutExpired:
+        return f"no translation in {READ_TIMEOUT}s"
+    if run.returncode == 0:
+        return None
+    first = run.stderr.strip().splitlines()[0] if run.returncode == 2 and run.stderr.strip() else ""
+    loc, _, rest = first.partition(": ")
+    parts = loc.split(":")
+    if len(parts) < 2 or not parts[1].isdigit() or not rest:
+        return f"exit {run.returncode}: {run.stderr[-1000:]}"
+    return (Path(parts[0]).name, int(parts[1]), rest.split(" ", 1)[0], "error")
+
+
+def disagree(exe: str, path: Path) -> list[str]:
+    """How tanny and the front-end disagree on ``path``: nothing, if they agree."""
+    want, models = diagnostics_python(path)
+    got = diagnostics_tanny(exe, path)
+    if isinstance(got, str):
+        return [f"tanny {got}"]
+    out = []
+    errors = {d for d in got if d[3] == "error" and d[2] != "unsupported"}
+    if errors - want:
+        out.append(f"only tanny: {sorted(errors - want)}")
+    moot: set[Diagnostic] = set()  # a model tanny refuses: what it warns of it need not
+    for name, (refused, warnings) in sorted(models.items()):
+        r = refusal_tanny(exe, path, name)
+        if isinstance(r, str):
+            out.append(f"{name}: tanny {r}")
+            continue
+        if r is not None:
+            moot |= warnings
+        if refused and r not in refused and (r is None or r[2] != "unsupported"):
+            out.append(f"{name}: refused by {sorted(refused)}, tanny {'translates it' if r is None else r}")
+        elif not refused and r is not None and r[2] != "unsupported":
+            out.append(f"{name}: tanny refuses it, {r}; temporal-typing does not")
+    warn = lambda ds: {d for d in ds if d[3] == "warning"} - moot  # noqa: E731
+    if warn(got) != warn(want):
+        out.append(f"warnings: tanny {sorted(warn(got))}, temporal-typing {sorted(warn(want))}")
+    return out
 
 
 def diagnostics_tanny(exe: str, path: Path) -> set[tuple[str, int, str, str]] | str:
@@ -207,7 +265,7 @@ def frontend(args) -> int:
     tally: Counter[str] = Counter()
     bad = 0
     with tempfile.TemporaryDirectory() as tmp:
-        for i in range(args.runs):
+        for i in range(len(files) + args.runs):  # each file as it is, then mutants and random ones
             if i < len(files):
                 original, text = files[i], files[i].read_text()
             elif i % 2:
@@ -220,19 +278,14 @@ def frontend(args) -> int:
                 original.parent.mkdir(exist_ok=True)
                 original.write_text(text)
             path = staged(Path(tmp), original, text)
-            want = diagnostics_python(path)
-            got = diagnostics_tanny(args.tanny, path)
-            if got == want:
-                tally["same" + (" (no diagnostic)" if not want else "")] += 1
+            differ = disagree(args.tanny, path)
+            if not differ:
+                tally["agree"] += 1
                 continue
             bad += 1
-            if isinstance(got, str):
-                why = f"tanny {got}"
-            else:
-                why = "; ".join([f"only temporal-typing: {sorted(want - got)}"] * bool(want - got)
-                                + [f"only tanny: {sorted(got - want)}"] * bool(got - want))
-            for code in {c for _, _, c, _ in want ^ got} if not isinstance(got, str) else {"crash"}:
-                tally[f"differ: {code}"] += 1
+            why = "\n".join(differ)
+            for d in differ:
+                tally[f"differ: {d.split(':', 1)[0] if d.startswith(('only', 'warnings')) else d.split(', ', 1)[0].split(': ', 1)[-1][:40]}"] += 1
             OUT.mkdir(parents=True, exist_ok=True)
             saved = OUT / f"frontend-{args.seed}-{i}.py"
             saved.write_text(text + "\n# from " + str(original.relative_to(ROOT) if original.is_relative_to(ROOT) else "generate.py")
@@ -241,7 +294,7 @@ def frontend(args) -> int:
                 print(f"DIFF {saved.relative_to(ROOT)}: {why[:400]}", flush=True)
     for k, n in sorted(tally.items(), key=lambda kv: -kv[1]):
         print(f"{n:6d}  {k}")
-    print(f"{args.runs} files, {bad} differ")
+    print(f"{len(files) + args.runs} files, {bad} differ")
     return 1 if bad else 0
 
 

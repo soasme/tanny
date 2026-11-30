@@ -267,7 +267,8 @@ impl<'p> T<'p> {
                 cx = cx.bind(p, tla.clone(), ty.clone());
             }
         }
-        if cx.temporal { self.expr(&cx, &l.body).map(|r| r.0) } else { self.truth(&cx, &l.body) }
+        let body = l.body.as_ref().map_err(|m| Error::User { code: "unsupported", loc: l.loc.clone(), message: m.clone() })?;
+        if cx.temporal { self.expr(&cx, body).map(|r| r.0) } else { self.truth(&cx, body) }
     }
 
     /// A `Where` predicate applied to a TLA⁺ value.
@@ -335,10 +336,10 @@ impl<'p> T<'p> {
             init.push("v_ = 0".to_string());
         }
         for v in &spec.variables {
-            let mentioned = spec
-                .clauses
-                .iter()
-                .any(|c| c.kind == ClauseKind::Init && mentions(&c.pred.body, c.pred.params.first().map_or("", |s| s), &v.name));
+            let mentioned = spec.clauses.iter().any(|c| {
+                c.kind == ClauseKind::Init
+                    && c.pred.body.as_ref().is_ok_and(|b| mentions(b, c.pred.params.first().map_or("", |s| s), &v.name))
+            });
             if !mentioned && let Some(d) = &v.default {
                 let cx = self.cx(Some(spec), &v.loc.path, Mode::Pred);
                 init.push(format!("{} = {}", var(&v.name), self.default(&cx, d, &v.ty)?));
@@ -804,7 +805,8 @@ fn mentions(e: &Expr, state: &str, name: &str) -> bool {
 fn ghost_definitions<'a>(spec: &Spec, a: &'a Action) -> Vec<(String, &'a Expr)> {
     let Some(p) = &a.pred else { return Vec::new() };
     let state = p.params.first().map_or("", |s| s.as_str());
-    let mut conjuncts = vec![&p.body];
+    let Ok(body) = &p.body else { return Vec::new() };
+    let mut conjuncts = vec![body];
     let mut out = Vec::new();
     while let Some(e) = conjuncts.pop() {
         match e {

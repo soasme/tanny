@@ -3,6 +3,7 @@
 //! contract and model, with the diagnostics of §9.
 
 pub mod ir;
+mod names;
 mod read;
 
 use std::path::{Path, PathBuf};
@@ -70,6 +71,7 @@ impl Program {
             }
             if let Some(spec) = self.spec(&q) {
                 todo.extend(spec.refinements.iter().map(|r| r.target.clone()));
+                todo.extend(spec.bases.iter().cloned());
             }
             units.push(q);
         }

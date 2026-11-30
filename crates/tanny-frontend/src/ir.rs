@@ -25,7 +25,7 @@ pub enum Severity {
     Warning,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Diagnostic {
     pub code: &'static str,
     pub severity: Severity,
@@ -155,7 +155,9 @@ impl std::fmt::Display for Value {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Lambda {
     pub params: Vec<String>,
-    pub body: Expr,
+    /// The lambda's body, or a module-level function's one `return`; what
+    /// makes a function no predicate, said where a model uses it.
+    pub body: Result<Expr, String>,
     pub loc: Loc,
     /// The description a clause gives, as `Where(p, "positive")`.
     pub description: Option<String>,
@@ -250,6 +252,8 @@ pub struct Spec {
     pub actions: Vec<Action>,
     pub operators: Vec<Operator>,
     pub refinements: Vec<Refinement>,
+    /// The classes it has declarations of, by qualified name: its bases', too.
+    pub bases: Vec<String>,
     pub loc: Loc,
 }
 

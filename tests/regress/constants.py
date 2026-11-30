@@ -14,6 +14,7 @@ Expected:
     negative: PASS
     bool_key: ERROR unsupported
     listed: PASS
+    hashed: ERROR unsupported
 """
 
 from dataclasses import dataclass
@@ -34,6 +35,7 @@ MIXED = (0, False)
 NEGATIVE = -2
 BOOL_KEY = {-2: 1, True: 0}  # TLA+ cannot compare -2 with TRUE to build it
 LISTED = list(range(3))
+HASHED = list(frozenset({10, 9, 3}))  # [9, 10, 3] in CPython: its hashes' order
 
 
 @spec(last=Invariant(lambda s: KEYS[1] == 3 and len(KEYS) == 1))
@@ -155,6 +157,15 @@ class Listed:
         self.n = 0
 
 
+@spec(first=Invariant(lambda s: HASHED[0] == 9))
+@dataclass
+class Hashed:
+    n: State[int] = 0
+
+    def go(self) -> Annotated[None, Action()]:
+        self.n = 0
+
+
 last_key = Model(LastKey, check_deadlock=False)
 first_key = Model(FirstKey, check_deadlock=False)
 true_is_one = Model(TrueIsOne, check_deadlock=False)
@@ -168,3 +179,4 @@ bool_in_ints = Model(BoolInInts, check_deadlock=False)
 negative = Model(Negative, check_deadlock=False)
 bool_key = Model(BoolKey, check_deadlock=False)
 listed = Model(Listed, check_deadlock=False)
+hashed = Model(Hashed, check_deadlock=False)
