@@ -8,12 +8,16 @@ Expected:
     no_value: ERROR unsupported
     old_style: ERROR misplaced-clause
     no_metadata: ERROR unsupported
+    identical: ERROR unsupported
+    action_value: ERROR unsupported
+    contracted: ERROR misplaced-clause
+    respecified: ERROR duplicate-clause
 """
 
 from dataclasses import dataclass
 from typing import Annotated
 
-from temporal_typing import Action, Init, Model, State, spec
+from temporal_typing import Action, Ensures, Init, Model, Requires, State, spec
 
 
 def double(n: int) -> int:  # no Requires or Ensures: nothing to check
@@ -72,9 +76,49 @@ class NoMetadata:
         self.n = 0
 
 
+@spec()
+@dataclass
+class Identical:
+    n: State[int] = 0
+
+    def go(self) -> Annotated[None, Action()]:
+        if self.n is not 1:  # noqa: F632  is compares with None, True or False only
+            self.n = 1
+
+
+@spec()
+@dataclass
+class ActionValue:
+    n: State[int] = 0
+
+    def inc(self) -> Annotated[None, Action()]:
+        self.n = 0
+
+    def go(self) -> Annotated[None, Action()]:
+        self.n = self.inc // 2  # an action is no value
+
+
+def halve(n: int) -> Annotated[int, Requires(lambda n: n % 2 == 0), Action(lambda n, result: result * 2 == n)]:
+    return n // 2  # Action is no function's clause
+
+
+@spec(init=Init(lambda s: s.n == 0))
+@spec(init=Init())  # the lower one first, then replaced
+@dataclass
+class Respecified:
+    n: State[int] = 0
+
+    def go(self) -> Annotated[None, Action()]:
+        self.n = 0
+
+
 uncontracted = Model(double, domains={int: range(3)})
 twice = Model(Twice, check_deadlock=False)
 selfless = Model(Selfless, check_deadlock=False)
 no_value = Model(NoValue, check_deadlock=False)
 old_style = Model(OldStyle, check_deadlock=False)
 no_metadata = Model(NoMetadata, check_deadlock=False)
+identical = Model(Identical, check_deadlock=False)
+action_value = Model(ActionValue, check_deadlock=False)
+contracted = Model(halve, domains={int: range(3)})
+respecified = Model(Respecified, check_deadlock=False)

@@ -188,6 +188,7 @@ impl Reader {
         }
         for f in 0..self.files.len() {
             self.check_imports(f);
+            self.check_decorators(f);
         }
         for f in 0..self.files.len() {
             for s in 0..self.files[f].body.len() {
@@ -471,6 +472,44 @@ impl Reader {
 
     /// Each name `from m import name` imports is one `m` gives, as
     /// temporal-typing's front-end has it; a relative import stays in its package.
+    /// Refuses a name of temporal_typing used as a decorator: only @spec
+    /// is one, and only of a class; every definition, however nested.
+    fn check_decorators(&mut self, file: usize) {
+        use ruff_python_ast::statement_visitor::{StatementVisitor, walk_stmt};
+        struct Defs(Vec<(Vec<ast::Decorator>, bool)>);
+        impl<'a> StatementVisitor<'a> for Defs {
+            fn visit_stmt(&mut self, s: &'a Stmt) {
+                match s {
+                    Stmt::ClassDef(c) => self.0.push((c.decorator_list.to_vec(), true)),
+                    Stmt::FunctionDef(d) => self.0.push((d.decorator_list.to_vec(), false)),
+                    _ => {}
+                }
+                walk_stmt(self, s);
+            }
+        }
+        let mut defs = Defs(Vec::new());
+        defs.visit_body(&self.files[file].body);
+        let mut found = Vec::new();
+        for (decorators, class) in defs.0 {
+            for d in &decorators {
+                let named = match &d.expression {
+                    Expr::Call(c) => &*c.func,
+                    e => e,
+                };
+                let Some(m) = self.lib(file, named).filter(|m| crate::names::exported("temporal_typing", m)) else { continue };
+                if m == "spec" && class {
+                    continue;
+                }
+                let why = if m == "spec" { "@spec decorates a class only".into() } else { format!("{m} is not a decorator") };
+                found.push((d.expression.range().start(), why));
+            }
+        }
+        for (at, why) in found {
+            let loc = self.loc(file, at);
+            self.diag("misplaced-clause", loc, why, None);
+        }
+    }
+
     fn check_imports(&mut self, file: usize) {
         let mut found = Vec::new();
         for s in &self.files[file].body {
@@ -573,6 +612,19 @@ impl Reader {
                 Stmt::FunctionDef(d) => d.returns.as_deref().is_some_and(|r| self.mentions_lib(file, r)),
                 _ => false,
             })
+    }
+
+    /// The type of the alias at `stmt`, `Annotated[T, Where(...)]`, when
+    /// only a Where of it does not read: one its front-end reports and drops.
+    fn where_fails(&self, file: usize, stmt: usize) -> Option<Type> {
+        let Stmt::Assign(a) = &self.files[file].body[stmt] else { return None };
+        let Expr::Subscript(s) = &*a.value else { return None };
+        let Expr::Tuple(t) = &*s.slice else { return None };
+        if self.typing(file, &s.value).as_deref() != Some("Annotated") {
+            return None;
+        }
+        let base = self.ty(file, &t.elts[0]).ok()?;
+        t.elts[1..].iter().any(|e| matches!(self.where_(file, e), Some(Err(_)))).then_some(base)
     }
 
     /// A class clause called in an annotation, Init(...) or the like.
@@ -866,16 +918,25 @@ impl Reader {
     fn read_spec(&mut self, file: usize, stmt: usize, qualname: &str) -> Option<Spec> {
         let c = self.class_def(file, stmt)?.clone();
         let unit = Some(qualname.to_string());
-        let mut decorator = None;
-        for d in &c.decorator_list {
-            match &d.expression {
-                Expr::Call(call) if self.lib(file, &call.func).as_deref() == Some("spec") => decorator = Some(Some(call.clone())),
-                e if self.lib(file, e).as_deref() == Some("spec") => decorator = Some(None),
-                _ => {}
+        // each @spec, the lowest first, as Python applies them
+        let mut calls: Vec<ast::ExprCall> = Vec::new();
+        let mut decorated = false;
+        for d in c.decorator_list.iter().rev() {
+            let call = match &d.expression {
+                Expr::Call(call) if self.lib(file, &call.func).as_deref() == Some("spec") => Some(call),
+                e if self.lib(file, e).as_deref() == Some("spec") => None,
+                _ => continue,
+            };
+            let loc = self.loc(file, d.expression.range().start());
+            if decorated {
+                self.diag("duplicate-clause", loc.clone(), format!("@spec is applied to {} twice", c.name.id), unit.clone());
+            }
+            decorated = true;
+            match call {
+                Some(call) => calls.push(call.clone()),
+                None => self.diag("bad-clause", loc, "@spec takes the clauses: @spec(name=Clause(...))".into(), unit.clone()),
             }
         }
-        let decorated = decorator.is_some();
-        let decorator = decorator.unwrap_or(None);
         let mut spec = Spec {
             name: c.name.id.to_string(),
             qualname: qualname.to_string(),
@@ -919,13 +980,21 @@ impl Reader {
                 }
             }
         }
-        if let Some(call) = &decorator {
+        // a clause of an upper @spec replaces a lower one's of its name
+        let mut keywords: Vec<ast::Keyword> = Vec::new();
+        for call in &calls {
             if !call.arguments.args.is_empty() {
                 let loc = self.loc(file, call.range().start());
                 self.diag("bad-clause", loc, "@spec takes its clauses by name".into(), unit.clone());
             }
             self.named_only(file, call, "@spec(**clauses) is not supported; name each clause", &unit);
-            for kw in &call.arguments.keywords {
+            for kw in call.arguments.keywords.iter() {
+                keywords.retain(|k| k.arg.is_none() || k.arg.as_ref().map(|a| a.id.as_str()) != kw.arg.as_ref().map(|a| a.id.as_str()));
+                keywords.push(kw.clone());
+            }
+        }
+        {
+            for kw in &keywords {
                 let Some(name) = kw.arg.as_ref().map(|a| a.id.to_string()) else { continue };
                 let loc = self.loc(file, kw.range.start());
                 // a name temporal_typing has not, tt.missing(...), is no clause of it
@@ -1151,8 +1220,8 @@ impl Reader {
             && self.mentions_lib(file, returns)
         {
             let message = format!("'{}' is not defined", &self.files[file].source[s.value.range()]);
-            self.diag("unknown-name", self.loc(file, s.value.range().start()), message, unit);
-            self.mutator(spec, d, loc);
+            self.diag("unknown-name", self.loc(file, s.value.range().start()), message, unit.clone());
+            self.unread_method(file, spec, d, loc, &unit);
             return;
         }
         // Refines[A]
@@ -1223,18 +1292,22 @@ impl Reader {
         // method's, its clauses unread: a type, then metadata no clause
         let ours = self.mentions_lib(file, returns);
         let mut returns = self.ty(file, pure.unwrap_or(ret));
-        // an alias that does not read is refused, and the method read on
+        // an alias whose Where does not read is refused, and the method read on with its type
         if let (Err(m), Expr::Name(n)) = (&returns, pure.unwrap_or(ret))
             && let Sym::Def(f, s) = self.sym(file, &n.id)
-            && matches!(self.files[f].body[s], Stmt::Assign(_))
+            && let Some(base) = self.where_fails(f, s)
         {
             self.diag("unsupported", loc.clone(), format!("{name}: {m}"), unit.clone());
-            returns = Ok(Type::None);
+            returns = Ok(base);
         }
         let unread = match &returns {
             Err(m) if ours => Some(match pure.unwrap_or(ret) {
-                e if let Some((clause, _)) = self.lib_call(file, e) => {
+                e if let Some((clause, _)) = self.lib_call(file, e).filter(|(m, _)| CLAUSES.contains(&m.as_str())) => {
                     ("misplaced-clause", loc.clone(), format!("{clause}(...) goes in Annotated: Annotated[T, {clause}(...)]"))
+                }
+                Expr::Call(c) if !matches!(self.resolve(file, &c.func), Sym::Unknown) => {
+                    let written = &self.files[file].source[pure.unwrap_or(ret).range()];
+                    ("unsupported", loc.clone(), format!("{written} is a call, not a type"))
                 }
                 // what is no type's name names nothing
                 Expr::NumberLiteral(_) | Expr::BooleanLiteral(_) | Expr::BytesLiteral(_) | Expr::Call(_) => {
@@ -1249,8 +1322,10 @@ impl Reader {
             }),
         };
         if let Some((code, at, message)) = unread {
-            self.diag(code, at, message, unit);
-            self.mutator(spec, d, loc);
+            self.diag(code, at, message, unit.clone());
+            if pure.is_none() {
+                self.unread_method(file, spec, d, loc, &unit); // Pure[...] is an operator still, refused
+            }
             return;
         }
         let mut action = None;
@@ -1402,6 +1477,17 @@ impl Reader {
     }
 
     /// A public method, no action, that changes a variable itself: no check covers it.
+    /// A method whose annotation does not read: a plain one, or an
+    /// override of an action, called with its own parameters, not its base's.
+    fn unread_method(&mut self, file: usize, spec: &mut Spec, d: &ast::StmtFunctionDef, loc: Loc, unit: &Option<String>) {
+        self.mutator(spec, d, loc);
+        let name = d.name.id.as_str();
+        if spec.actions.iter().any(|a| a.name == name) {
+            let params = self.params(file, d, true, unit);
+            spec.actions.iter_mut().filter(|a| a.name == name).for_each(|a| a.params = params.clone());
+        }
+    }
+
     fn mutator(&mut self, spec: &Spec, d: &ast::StmtFunctionDef, loc: Loc) {
         let name = d.name.id.as_str();
         let Some(state) = d.parameters.posonlyargs.iter().chain(&d.parameters.args).next() else { return };
@@ -1446,12 +1532,21 @@ impl Reader {
             }
         };
         let (mut requires, mut ensures, mut wheres) = (Vec::new(), Vec::new(), Vec::new());
+        let contract = clauses.iter().any(|c| self.lib_call(file, c).is_some_and(|(m, _)| m == "Requires" || m == "Ensures"));
         for c in clauses {
             let Some((m, call)) = self.lib_call(file, c) else { continue };
             match m.as_str() {
                 "Requires" => requires.extend(self.predicate(file, call, &unit)),
                 "Ensures" => ensures.extend(self.predicate(file, call, &unit)),
                 "Where" => wheres.extend(self.predicate(file, call, &unit)),
+                other if CLAUSES.contains(&other) => {
+                    let why = match (contract, CLASS_CLAUSES.contains(&other)) {
+                        (true, _) => format!("a function takes Requires and Ensures, not {other}"),
+                        (false, true) => format!("{other} goes in the class's @spec, not on a function"),
+                        (false, false) => format!("{other} goes on an action method, not on a function"),
+                    };
+                    self.diag("misplaced-clause", self.loc(file, c.range().start()), why, unit.clone());
+                }
                 _ => {}
             }
         }
@@ -1586,7 +1681,8 @@ impl Reader {
         model.unit = Some(u.clone());
         let mut explicit: (Option<Names>, Option<Names>, Option<Names>) = (None, None, None);
         let mut constant_locs: Names = Vec::new();
-        let mut constants_at = loc.clone(); // where a constant not bound is reported
+        // where a constant not bound is reported: the Model(...) call, that of the model replace(...) starts from
+        let mut constants_at = self.loc(file, call.range().start());
         let mut constants_read = true;
         let mut domain_locs: Vec<(String, Loc)> = Vec::new();
         self.named_only(file, &call, "Model(**fields) is not supported; name each field", &unit);

@@ -506,6 +506,12 @@ impl<'p> T<'p> {
             self.callable(cx, e, name, &op.body)?;
             return Ok((format!("P_{name}({})", self.state_record(cx)), op.returns.clone()));
         }
+        if spec.actions.iter().any(|a| a.name == name) {
+            return Err(self.unsupported(cx, e, format!("{name} is an action, not a value")));
+        }
+        if spec.operators.iter().any(|o| o.name == name) {
+            return Err(self.unsupported(cx, e, format!("{name} is an operator; call it, as in {name}()")));
+        }
         Err(crate::Error::User {
             code: "unknown-name",
             loc: self.program.locate(&cx.path, e.range().start().to_usize()),
@@ -606,6 +612,11 @@ impl<'p> T<'p> {
     }
 
     fn compare1(&self, cx: &Cx, l: &Expr, op: CmpOp, r: &Expr) -> Result<String> {
+        // identity is equality only for the singletons
+        let singleton = |e: &Expr| matches!(e, Expr::NoneLiteral(_) | Expr::BooleanLiteral(_));
+        if matches!(op, CmpOp::Is | CmpOp::IsNot) && !singleton(l) && !singleton(r) {
+            return Err(self.unsupported(cx, r, "is compares with None, True or False only; use =="));
+        }
         let (a, at) = self.expr(cx, l)?;
         let (b, bt) = self.expr(cx, r)?;
         let scalars = (is_bool(&at) && is_int(&bt)) || (is_int(&at) && is_bool(&bt));
