@@ -944,8 +944,8 @@ impl<'p> T<'p> {
             ),
             (Type::Dict(_, val), "get") => {
                 let k = arg(0)?.0;
-                let d = if args.len() > 1 { arg(1)?.0 } else { "None".into() };
-                (format!("PyGet({v}, {k}, {d})"), (**val).clone())
+                let (d, dt) = if args.len() > 1 { arg(1)? } else { ("None".into(), Type::None) };
+                (format!("PyGet({v}, {k}, {d})"), join((**val).clone(), dt))
             }
             (Type::Seq { .. }, "index") => (format!("PyIndex({v}, {})", arg(0)?.0), Type::Int),
             (Type::Seq { .. }, "count") => (format!("PyCount({v}, {})", arg(0)?.0), Type::Int),

@@ -7,6 +7,7 @@ Expected:
     negative_power: ERROR unsupported
     nested: PASS
     constant_invariant: PASS
+    defaulted: PASS
 """
 
 from dataclasses import dataclass
@@ -77,3 +78,16 @@ powers = Model(Powers, check_deadlock=False)
 negative_power = Model(NegativePower, check_deadlock=False)
 nested = Model(Nested, check_deadlock=False)
 constant_invariant = Model(ConstantInvariant, check_deadlock=False)
+
+
+# get gives the default's type too: 2 is never the set {1}
+@spec(apart=Invariant(lambda s: {}.get(0, 2) != {1}))
+@dataclass
+class Defaulted:
+    n: State[int] = 0
+
+    def go(self) -> Annotated[None, Action()]:
+        self.n = self.n
+
+
+defaulted = Model(Defaulted, check_deadlock=False)
