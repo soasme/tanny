@@ -51,8 +51,9 @@ by the task and do not require repeated confirmation.
 ## Release
 
 1. `make check` passes.
-2. `make fuzz RUNS=3000 SEED=<new>`: 0 differ, no crash or internal error
+2. `make fuzz RUNS=10000 SEED=<new>`: 0 differ, no crash or internal error
    that is not a timeout of a mutant built to be large.
+   `make coverage` passes its floor.
 3. `make tla-oracle`: Manyan and TLC agree, every mutant is found.
 4. `make bench-check` on the machine of `docs/benchmark.md`: 0 worse. A
    slower release, or new specs in `bench/`, is the maintainer's call; then
