@@ -530,6 +530,32 @@ impl Reader {
         }
     }
 
+    /// Whether a class is a specification without @spec: a field has a
+    /// role, or a method's annotation names temporal_typing.
+    fn declares(&self, file: usize, c: &ast::StmtClassDef) -> bool {
+        use ruff_python_ast::visitor::{Visitor, walk_expr};
+        struct Names<'r> {
+            reader: &'r Reader,
+            file: usize,
+            found: bool,
+        }
+        impl<'a> Visitor<'a> for Names<'_> {
+            fn visit_expr(&mut self, e: &'a Expr) {
+                self.found |= matches!(e, Expr::Name(_) | Expr::Attribute(_)) && self.reader.lib(self.file, e).is_some();
+                walk_expr(self, e);
+            }
+        }
+        c.body.iter().any(|s| match s {
+            Stmt::AnnAssign(a) => self.role(file, &a.annotation).is_some(),
+            Stmt::FunctionDef(d) => d.returns.as_deref().is_some_and(|r| {
+                let mut names = Names { reader: self, file, found: false };
+                names.visit_expr(r);
+                names.found
+            }),
+            _ => false,
+        })
+    }
+
     fn class_def(&self, file: usize, stmt: usize) -> Option<&ast::StmtClassDef> {
         match &self.files[file].body[stmt] {
             Stmt::ClassDef(c) => Some(c),
@@ -639,20 +665,60 @@ impl Reader {
 
     fn where_(&self, file: usize, e: &Expr) -> Option<Lambda> {
         let (m, c) = self.lib_call(file, e)?;
-        (m == "Where").then(|| self.lambda_arg(file, c)).flatten()
+        (m == "Where").then(|| self.lambda_arg(file, c).ok()).flatten()
     }
 
-    /// A clause's predicate and description: `Clause(lambda ..., "description")`.
-    fn lambda_arg(&self, file: usize, c: &ast::ExprCall) -> Option<Lambda> {
-        let first = c.arguments.args.first()?;
-        let description = c.arguments.args.get(1).and_then(|d| match d {
-            Expr::StringLiteral(s) => Some(s.value.to_str().to_string()),
-            _ => None,
-        });
-        self.lambda(file, first).map(|mut l| {
-            l.description = description;
-            l
-        })
+    /// A clause's predicate and description, `Clause(lambda ..., "description")`,
+    /// or the error temporal-typing's front-end gives it: its code, where, and why.
+    fn lambda_arg(&self, file: usize, c: &ast::ExprCall) -> Result<Lambda, (&'static str, TextSize, String)> {
+        let label = spelled(&c.func);
+        let mut args: Vec<&Expr> = c.arguments.args.iter().collect();
+        for kw in &c.arguments.keywords {
+            match kw.arg.as_ref().map(|a| a.id.as_str()) {
+                Some("description") if args.len() <= 1 => args.push(&kw.value),
+                Some("predicate") if args.is_empty() => args.insert(0, &kw.value),
+                k => return Err(("bad-clause", kw.range.start(), format!("{label} takes no argument {}", k.unwrap_or("**")))),
+            }
+        }
+        let (first, description) = match args[..] {
+            [first] => (first, None),
+            [first, Expr::StringLiteral(d)] => (first, Some(d.value.to_str().to_string())),
+            [_, d] => return Err(("bad-clause", d.range().start(), format!("{label}'s description is a string literal"))),
+            _ => return Err(("bad-clause", c.range().start(), format!("{label} takes a predicate and an optional description"))),
+        };
+        match first {
+            Expr::Lambda(l)
+                if l.parameters.as_ref().is_some_and(|p| {
+                    p.iter_non_variadic_params().count() != p.len()
+                        || !p.posonlyargs.is_empty()
+                        || p.iter_non_variadic_params().any(|x| x.default.is_some())
+                }) =>
+            {
+                Err(("unsupported", l.range.start(), format!("{label}'s lambda takes plain parameters only")))
+            }
+            _ => match (self.lambda(file, first), self.resolve(file, first)) {
+                (Some(l), _) => Ok(Lambda { description, ..l }),
+                (None, Sym::Unresolved(m)) => Err((
+                    "unresolved-import",
+                    first.range().start(),
+                    format!("{} is imported from {m}, which no search root holds", spelled(first)),
+                )),
+                (None, _) => {
+                    let written = &self.files[file].source[first.range()];
+                    Err(("bad-clause", first.range().start(), format!("{label} takes a lambda or a module-level function, not {written}")))
+                }
+            },
+        }
+    }
+
+    /// A clause's predicate, its error reported.
+    fn predicate(&mut self, file: usize, c: &ast::ExprCall, unit: &Option<String>) -> Option<Lambda> {
+        self.lambda_arg(file, c)
+            .map_err(|(code, at, message)| {
+                let loc = self.loc(file, at);
+                self.diag(code, loc, message, unit.clone());
+            })
+            .ok()
     }
 
     /// A predicate: a lambda, or a module-level function.
@@ -720,7 +786,10 @@ impl Reader {
                 _ => {}
             }
         }
-        let decorator = if decorated { decorator? } else { decorator.unwrap_or(None) };
+        if decorated && decorator.is_none() && !self.declares(file, &c) {
+            return None;
+        }
+        let decorator = decorator.unwrap_or(None);
         let mut spec = Spec {
             name: c.name.id.to_string(),
             qualname: qualname.to_string(),
@@ -770,6 +839,11 @@ impl Reader {
             for kw in &call.arguments.keywords {
                 let Some(name) = kw.arg.as_ref().map(|a| a.id.to_string()) else { continue };
                 let loc = self.loc(file, kw.range.start());
+                if spec.clauses.iter().any(|c| c.name == name) {
+                    let message = format!("the clause {name} has the name of one {} inherits", spec.name);
+                    self.diag("duplicate-clause", loc, message, unit.clone());
+                    continue;
+                }
                 let kind = match self.lib_call(file, &kw.value) {
                     Some((m, c)) => {
                         let kind = match m.as_str() {
@@ -784,20 +858,13 @@ impl Reader {
                                 continue;
                             }
                         };
-                        match self.lambda_arg(file, c) {
-                            Some(l) => {
-                                // a clause still, by its name, as a model lists it
-                                if l.params.len() != 1 {
-                                    let message = format!("clause {name} takes the state, one parameter");
-                                    self.diag("bad-binding", l.loc.clone(), message, unit.clone());
-                                }
-                                Some((kind, l))
-                            }
-                            None => {
-                                self.diag("bad-clause", loc, format!("clause {name} takes a lambda"), unit.clone());
-                                None
-                            }
+                        let l = self.predicate(file, c, &unit);
+                        // a clause still, by its name, as a model lists it
+                        if let Some(l) = l.as_ref().filter(|l| l.params.len() != 1) {
+                            let message = format!("clause {name} takes the state, one parameter");
+                            self.diag("bad-binding", l.loc.clone(), message, unit.clone());
                         }
+                        l.map(|l| (kind, l))
                     }
                     None => {
                         self.diag("bad-clause", loc, format!("{name} is not a clause"), unit.clone());
@@ -981,12 +1048,14 @@ impl Reader {
                 self.diag("unknown-name", loc, format!("{name} refines no specification"), unit);
                 return;
             };
-            let refines = d.body.iter().find_map(|s| match s {
-                Stmt::Return(r) => r.value.as_deref().and_then(|v| self.lib_call(file, v)).filter(|(m, _)| m == "Refines").map(|(_, c)| c),
+            let refines = match docstring_dropped(&d.body) {
+                [Stmt::Return(ast::StmtReturn { value: Some(v), .. })] => self.lib_call(file, v),
                 _ => None,
-            });
-            let Some(refines) = refines else {
-                self.diag("bad-clause", loc, format!("{name} returns no Refines(...) mapping"), unit);
+            };
+            let Some(("Refines", refines)) = refines.as_ref().map(|(m, c)| (m.as_str(), *c)).filter(|(_, c)| c.arguments.args.is_empty())
+            else {
+                let message = format!("{name}'s body is one statement: return Refines(name=expression, ...)");
+                self.diag("unsupported", loc, message, unit);
                 return;
             };
             self.named_only(file, refines, "Refines(**mapping) is not supported; name each variable", &unit);
@@ -1011,17 +1080,32 @@ impl Reader {
             Expr::Subscript(s) if self.lib(file, &s.value).as_deref() == Some("Pure") => Some(&*s.slice),
             _ => None,
         };
+        // an annotation of temporal_typing's that does not read is a plain
+        // method's, its clauses unread
+        let returns = self.ty(file, pure.unwrap_or(ret));
+        if let Err(m) = &returns
+            && (pure.is_some() || clauses.iter().any(|c| self.lib_call(file, c).is_some()))
+        {
+            self.diag("unsupported", loc.clone(), format!("{name}: {m}"), unit);
+            self.mutator(spec, d, loc);
+            return;
+        }
         let mut action = None;
         let (mut requires, mut ensures, mut modifies) = (Vec::new(), Vec::new(), None);
         let mut where_ret = Vec::new();
+        // the clauses only an action takes, each where it is written
+        let mut metas: Vec<(String, Loc)> = Vec::new();
         for c in clauses {
             let Some((m, call)) = self.lib_call(file, c) else { continue };
-            let lambda = self.lambda_arg(file, call);
+            let given = !call.arguments.is_empty(); // Action() has no predicate
+            if ["Requires", "Ensures", "Modifies"].contains(&m.as_str()) {
+                metas.push((m.clone(), self.loc(file, c.range().start())));
+            }
             match m.as_str() {
-                "Action" => action = Some(lambda),
-                "Requires" => requires.extend(lambda),
-                "Ensures" => ensures.extend(lambda),
-                "Where" => where_ret.extend(lambda),
+                "Action" => action = Some(given.then(|| self.predicate(file, call, &unit)).flatten()),
+                "Requires" => requires.extend(self.predicate(file, call, &unit)),
+                "Ensures" => ensures.extend(self.predicate(file, call, &unit)),
+                "Where" => where_ret.extend(self.predicate(file, call, &unit)),
                 "Modifies" => {
                     modifies = Some(
                         call.arguments
@@ -1041,20 +1125,16 @@ impl Reader {
             }
         }
         let is_property = d.decorator_list.iter().any(|dec| matches!(&dec.expression, Expr::Name(n) if n.id.as_str() == "property"));
-        if let Some(t) = pure {
+        if pure.is_some() {
+            let Ok(returns) = returns else { return };
             if action.is_some() {
                 self.diag("role-conflict", loc, format!("{name} is both an action and Pure"), unit);
                 return;
             }
+            for (m, at) in metas {
+                self.diag("misplaced-clause", at, format!("{m} belongs to an action; {name} is Pure"), unit.clone());
+            }
             let params = self.params(file, d, true, &unit);
-            let returns = match self.ty(file, t) {
-                Ok(t) => t,
-                Err(m) => {
-                    self.diag("unsupported", loc.clone(), format!("{name}: {m}"), unit);
-                    self.mutator(spec, d, loc); // a method with no annotation read
-                    return;
-                }
-            };
             spec.operators.retain(|o| o.name != name);
             spec.operators.push(Operator { name, params, body: d.body.iter().cloned().collect(), returns, property: is_property, loc });
             return;
@@ -1070,20 +1150,19 @@ impl Reader {
             }
         }
         let Some(pred) = action.or_else(|| base.as_ref().map(|b| b.pred.clone())) else {
-            if !requires.is_empty() || !ensures.is_empty() {
-                self.diag("misplaced-clause", loc, format!("{name} has clauses but no Action"), unit);
-            } else {
-                self.mutator(spec, d, loc);
+            for (m, at) in metas {
+                let message = format!("{m} without Action: mark {name} as an action with Action(...)");
+                self.diag("misplaced-clause", at, message, unit.clone());
             }
+            self.mutator(spec, d, loc);
             return;
         };
         let params = self.params(file, d, true, &unit);
-        let returns = match self.ty(file, ret) {
+        let returns = match returns {
             Ok(t) if where_ret.is_empty() => t,
             Ok(t) => Type::Alias { name: String::new(), base: Box::new(t), wheres: where_ret },
             Err(m) => {
-                self.diag("unsupported", loc.clone(), format!("{name}: {m}"), unit);
-                self.mutator(spec, d, loc); // a method with no annotation read
+                self.diag("unsupported", loc, format!("{name}: {m}"), unit);
                 return;
             }
         };
@@ -1163,11 +1242,10 @@ impl Reader {
         let (mut requires, mut ensures, mut wheres) = (Vec::new(), Vec::new(), Vec::new());
         for c in clauses {
             let Some((m, call)) = self.lib_call(file, c) else { continue };
-            let l = self.lambda_arg(file, call);
             match m.as_str() {
-                "Requires" => requires.extend(l),
-                "Ensures" => ensures.extend(l),
-                "Where" => wheres.extend(l),
+                "Requires" => requires.extend(self.predicate(file, call, &unit)),
+                "Ensures" => ensures.extend(self.predicate(file, call, &unit)),
+                "Where" => wheres.extend(self.predicate(file, call, &unit)),
                 _ => {}
             }
         }
@@ -1293,15 +1371,8 @@ impl Reader {
                             }
                         },
                     };
-                    let mut names: Vec<(String, Loc)> = Vec::new();
-                    for (v, at) in written {
-                        let Value::Str(n) = v else { continue };
-                        if names.iter().any(|(m, _)| m == &n) {
-                            self.diag("duplicate-clause", at, format!("{arg} names {n} twice"), unit.clone());
-                            continue;
-                        }
-                        names.push((n, at));
-                    }
+                    let names: Names =
+                        written.into_iter().filter_map(|(v, at)| if let Value::Str(n) = v { Some((n, at)) } else { None }).collect();
                     match arg.as_str() {
                         "actions" => explicit.0 = Some(names),
                         "invariants" => explicit.1 = Some(names),
@@ -1382,7 +1453,6 @@ impl Reader {
                     Expr::BooleanLiteral(b) => model.check_deadlock = b.value,
                     _ => self.diag("bad-model", kloc, "check_deadlock is True or False".into(), unit.clone()),
                 },
-                "spec" => {}
                 other => self.diag("bad-model", kloc, format!("Model has no field {other}"), unit.clone()),
             }
         }
@@ -1397,14 +1467,28 @@ impl Reader {
             }
             Unit::Spec(q) => {
                 let spec = self.specs[q].clone().expect("read");
+                // each name one of the specification's, and once
                 let has = |names: &[(String, Loc)], what: &str, this: &mut Self, all: &[String]| {
-                    for (n, at) in names {
+                    for (i, (n, at)) in names.iter().enumerate() {
                         if !all.contains(n) {
                             this.diag("unknown-name", at.clone(), format!("{} has no {what} {n}", spec.name), unit.clone());
+                        } else if names[..i].iter().any(|(m, _)| m == n) {
+                            let message =
+                                format!("{} names {n} twice", if what == "property" { "properties".into() } else { format!("{what}s") });
+                            this.diag("duplicate-clause", at.clone(), message, unit.clone());
                         }
                     }
                 };
-                let names = |e: &Option<Vec<(String, Loc)>>| e.as_ref().map(|ns| ns.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>());
+                let names = |e: &Option<Names>| {
+                    e.as_ref().map(|ns| {
+                        ns.iter().fold(Vec::new(), |mut out: Vec<String>, (n, _)| {
+                            if !out.contains(n) {
+                                out.push(n.clone());
+                            }
+                            out
+                        })
+                    })
+                };
                 let actions: Vec<String> = spec.actions.iter().map(|a| a.name.clone()).collect();
                 let invariants: Vec<String> = spec
                     .clauses
