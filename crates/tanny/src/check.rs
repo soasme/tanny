@@ -365,7 +365,7 @@ fn python_any(t: &Translation, v: &Tla) -> String {
 /// A TLA⁺ value as Python prints the value it stands for.
 fn python(t: &Translation, v: &Tla, ty: &Type) -> String {
     let elem = |ty: &Type| match ty.bare() {
-        Type::Seq { elem, .. } | Type::Set(elem) => (**elem).clone(),
+        Type::Seq { elem, .. } | Type::Set { elem, .. } | Type::Values(elem) => (**elem).clone(),
         _ => Type::Union(Vec::new()),
     };
     let items = |xs: &[Tla], ty: &Type| xs.iter().map(|x| python(t, x, ty)).collect::<Vec<_>>().join(", ");

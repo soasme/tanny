@@ -14,6 +14,8 @@ from pathlib import Path
 
 
 def tla(v) -> str:
+    if v is None:
+        return "None"
     if isinstance(v, bool):
         return "TRUE" if v else "FALSE"
     if isinstance(v, int):
@@ -51,6 +53,12 @@ def py_del(d, k):
     return d
 
 
+def py_not_none(x):
+    if x is None:
+        raise TypeError("an operation on None")
+    return x
+
+
 def py_put(d, k, v):
     return {**d, k: v}
 
@@ -61,8 +69,10 @@ def py_remove(s, x):
     return frozenset(s)
 
 
-# name, Python, arguments: each operator of Py.tla that gives a value
+# name, Python, arguments, and how the case applies it if not alone: each
+# operator of Py.tla that gives a value
 CASES = [
+    ("PyNotNone", py_not_none, ((x,) for x in (None, -1, 0, 1))),
     ("PyDiv", lambda a, b: a // b, itertools.product(INTS, INTS)),
     ("PyMod", lambda a, b: a % b, itertools.product(INTS, INTS)),
     ("PyPow", lambda a, n: a**n, itertools.product(INTS, range(4))),
@@ -94,6 +104,8 @@ CASES = [
     ("PyPut", py_put, itertools.product(DICTS, (1, 2), (0, 1))),
     ("PyDel", py_del, itertools.product(DICTS, (1, 2))),
     ("PyValues", lambda d: frozenset(d.values()), ((d,) for d in DICTS)),
+    # in no order of meaning: sorted, each value as often as it is one
+    ("PyBag", lambda d: tuple(sorted(d.values())), ((d,) for d in DICTS), "PySortSeq({})"),
     ("PyItems", lambda d: frozenset(d.items()), ((d,) for d in DICTS)),
     ("PyDiscard", lambda s, x: s - {x}, itertools.product(SETS, (0, 3))),
     ("PyRemove", py_remove, itertools.product(SETS, (0, 3))),
@@ -102,13 +114,14 @@ CASES = [
 
 def main(out: Path) -> int:
     rows, apply = [], []
-    for name, f, domain in CASES:
+    for name, f, domain, *wrap in CASES:
         domain = list(domain)
-        apply.append(f'    [] op = "{name}" -> {name}({", ".join(f"a[{i + 1}]" for i in range(len(domain[0])))})')
+        call = f'{name}({", ".join(f"a[{i + 1}]" for i in range(len(domain[0])))})'
+        apply.append(f'    [] op = "{name}" -> {wrap[0].format(call) if wrap else call}')
         for args in domain:
             try:
                 value = f(*args)
-            except (ArithmeticError, IndexError, KeyError, ValueError):
+            except (ArithmeticError, IndexError, KeyError, TypeError, ValueError):
                 continue
             rows.append(f'<<"{name}", <<{", ".join(map(tla, args))}>>, {tla(value)}>>')
     out.mkdir(parents=True, exist_ok=True)

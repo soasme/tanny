@@ -15,6 +15,9 @@ PyFail(msg) == Assert(FALSE, "tanny|runtime|" \o msg)
 \* once, with LET, where it is read twice.
 Strict(x, e) == LET y == x IN IF y = y THEN e ELSE e
 
+\* an integer that may be None: Python fails on None where it computes
+PyNotNone(v) == LET x == v IN IF x = None THEN PyFail("an operation on None") ELSE x
+
 PyLocal(v) == LET x == v IN IF x = Undef THEN PyFail("a local variable is read before it is assigned") ELSE x
 
 \* x ** n, for n >= 0: TLA+ leaves 0^0 undefined, Python makes it 1
@@ -78,6 +81,10 @@ PyGet(d, k, default) == Strict(default, IF k \in DOMAIN d THEN d[k] ELSE default
 PyPut(d, k, v) == (k :> v) @@ d
 PyDel(d, k) == IF k \in DOMAIN d THEN [x \in DOMAIN d \ {k} |-> d[x]] ELSE PyFail("KeyError")
 PyValues(d) == {d[k] : k \in DOMAIN d}
+\* a dict's values, each as often as it is one: in an order of no meaning
+RECURSIVE PyListed(_)
+PyListed(S) == IF S = {} THEN <<>> ELSE LET x == CHOOSE x \in S : TRUE IN <<x>> \o PyListed(S \ {x})
+PyBag(d) == LET ks == PyListed(DOMAIN d) IN [i \in 1..Len(ks) |-> d[ks[i]]]
 PyItems(d) == {<<k, d[k]>> : k \in DOMAIN d}
 PyEmpty == [x \in {} |-> 0]
 PyDiscard(S, x) == S \ {x}

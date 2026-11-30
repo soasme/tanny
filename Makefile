@@ -36,10 +36,14 @@ release:
 conformance: release
 	python3 scripts/conformance.py $(TANNY) $(SUITE)/tests/checker $(SUITE)/examples tests/regress
 
-# tanny against Python itself: the regressions, and random specifications
+# tanny against Python itself: the regressions, every operation on every
+# kind of value, random specifications; and against temporal-typing's
+# front-end, the suite's files as they are
 oracle: release
 	$(PY) tests/fuzz.py replay $(TANNY) tests/regress/*.py
+	$(PY) tests/fuzz.py matrix $(TANNY)
 	$(PY) tests/fuzz.py diff $(TANNY) --runs $(RUNS) --seed $(SEED)
+	$(PY) tests/fuzz.py frontend $(TANNY) --runs 0
 
 # longer: make fuzz RUNS=5000 SEED=7
 fuzz: release
@@ -54,6 +58,7 @@ coverage:
 	export LLVM_PROFILE_FILE=$(abspath $(COV))/prof/%p-%m.profraw; \
 	python3 scripts/conformance.py $(COV)/release/tanny $(SUITE)/tests/checker $(SUITE)/examples tests/regress; \
 	$(PY) tests/fuzz.py replay $(COV)/release/tanny tests/regress/*.py; \
+	$(PY) tests/fuzz.py matrix $(COV)/release/tanny; \
 	$(PY) tests/fuzz.py diff $(COV)/release/tanny --runs $(RUNS) --seed $(SEED); \
 	$(PY) tests/fuzz.py frontend $(COV)/release/tanny --runs $(RUNS) --seed $(SEED) > /dev/null || true
 	$(LLVM)llvm-profdata merge -sparse $(COV)/prof/*.profraw -o $(COV)/tanny.profdata

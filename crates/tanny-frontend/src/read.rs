@@ -598,7 +598,7 @@ impl Reader {
                     return match (b.as_str(), args.as_slice()) {
                         ("tuple", [t, Expr::EllipsisLiteral(_)]) => Ok(Type::Seq { elem: Box::new(sub(t)?), list: false }),
                         ("list", [t]) => Ok(Type::Seq { elem: Box::new(sub(t)?), list: true }),
-                        ("set" | "frozenset", [t]) => Ok(Type::Set(Box::new(sub(t)?))),
+                        (s @ ("set" | "frozenset"), [t]) => Ok(Type::Set { elem: Box::new(sub(t)?), frozen: s == "frozenset" }),
                         ("dict", [k, v]) => Ok(Type::Dict(Box::new(sub(k)?), Box::new(sub(v)?))),
                         _ => Err(format!("{b}[...] of this form is not a type a checker can check")),
                     };
@@ -1753,7 +1753,7 @@ fn type_domain(ty: &Type, by_type: &[(String, Vec<Value>)], used: &mut Vec<Strin
             }
             Ok(out)
         }
-        Type::Seq { .. } | Type::Set(_) | Type::Dict(..) => Err("this collection type".into()),
+        Type::Seq { .. } | Type::Set { .. } | Type::Dict(..) | Type::Values(_) => Err("this collection type".into()),
     }
 }
 

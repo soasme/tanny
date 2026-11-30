@@ -49,8 +49,14 @@ pub enum Type {
         elem: Box<Type>,
         list: bool,
     },
-    /// `frozenset[T]` or `set[T]`.
-    Set(Box<Type>),
+    /// `frozenset[T]` or `set[T]`: a set is not hashable.
+    Set {
+        elem: Box<Type>,
+        frozen: bool,
+    },
+    /// A dict's `values()`: its values may repeat, in an order tanny does
+    /// not keep. No annotation names it.
+    Values(Box<Type>),
     Dict(Box<Type>, Box<Type>),
     Union(Vec<Type>),
     Literal(Vec<Value>),

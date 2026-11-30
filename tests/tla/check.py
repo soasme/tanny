@@ -41,6 +41,9 @@ MUTANTS = [
     ("Py.tla", "a negative slice bound is not clamped", "IF i < 0 THEN PyMax2(i + n, 0)", "IF i < 0 THEN i + n"),
     ("Py.tla", "a range with a step overshoots", "PyMax2(PyDiv(b - a + c - 1, c), 0)", "PyMax2(PyDiv(b - a + c, c), 0)"),
     ("Py.tla", "index finds the last", "/\\ \\A j \\in 1..k - 1 : s[j] /= x", "/\\ \\A j \\in k + 1..Len(s) : s[j] /= x"),
+    ("Py.tla", "None is tested as falsy", 'IN IF x = None THEN PyFail("an operation on None")', 'IN IF x = 0 THEN PyFail("an operation on None")'),
+    ("Py.tla", "a dict's values lose their repeats", "PyBag(d) == LET ks == PyListed(DOMAIN d) IN [i \\in 1..Len(ks) |-> d[ks[i]]]",
+     "PyBag(d) == PyListed(PyValues(d))"),
     ("Py.tla", "dict.update keeps the old value", "PyPut(d, k, v) == (k :> v) @@ d", "PyPut(d, k, v) == d @@ (k :> v)"),
 ]
 

@@ -4,6 +4,7 @@
     python3 tests/fuzz.py frontend TANNY [--runs N] [--seed S]
     python3 tests/fuzz.py crash TANNY [--runs N] [--seed S]
     python3 tests/fuzz.py replay TANNY FILE...
+    python3 tests/fuzz.py matrix TANNY
 
 `diff` checks random specifications (tests/generate.py) with tanny and with
 the reference checker (tests/reference.py), which runs the Python, and
@@ -12,6 +13,9 @@ and trace length the reference finds in the first round of its search
 that finds any; an ERROR of the same code. tanny may refuse what the
 reference checks (an ERROR a user can read), never give an internal error
 or another verdict.
+
+`matrix` judges each case of tests/matrix.py as `diff` does: every
+operation tanny translates, on every kind of value it may meet.
 
 `frontend` reads files with tanny and with temporal-typing's front-end,
 the reference of checker.md §1: the suite's files, the front-end's own
@@ -137,6 +141,37 @@ def diff(args) -> int:
             if args.verbose:
                 print(f"DIFF {saved.relative_to(ROOT)}: {why[:300]}", flush=True)
     return report(tally, args.runs, bad)
+
+
+def one_case(exe: str, name: str, src: str) -> tuple[str, str, str | None, Counter[str]]:
+    tally: Counter[str] = Counter()
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "case.py"
+        path.write_text(src)
+        return name, src, judge(exe, path, tally), tally
+
+
+def matrix(args) -> int:
+    """Each case of tests/matrix.py, on as many processes as there are cores."""
+    import concurrent.futures
+
+    import matrix as m
+
+    tally: Counter[str] = Counter()
+    cases = list(m.cases())
+    bad = 0
+    with concurrent.futures.ProcessPoolExecutor() as pool:
+        for i, (name, src, why, t) in enumerate(pool.map(one_case, [args.tanny] * len(cases), *zip(*cases), chunksize=4)):
+            tally += t
+            if why is None:
+                continue
+            bad += 1
+            OUT.mkdir(parents=True, exist_ok=True)
+            saved = OUT / f"matrix-{i}.py"
+            saved.write_text(f"# {name}\n{src}\n# " + why.replace("\n", "\n# ") + "\n")
+            if args.verbose:
+                print(f"DIFF {saved.relative_to(ROOT)} {name}: {why[:200]}", flush=True)
+    return report(tally, len(cases), bad)
 
 
 def models(path: Path) -> list[str]:
@@ -352,7 +387,7 @@ def crash(args) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=["diff", "frontend", "crash", "replay"])
+    parser.add_argument("mode", choices=["diff", "frontend", "crash", "replay", "matrix"])
     parser.add_argument("tanny")
     parser.add_argument("files", nargs="*")
     parser.add_argument("--runs", type=int, default=200)
@@ -360,7 +395,7 @@ def main() -> int:
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args()
     args.tanny = str(Path(args.tanny).resolve())
-    return {"diff": diff, "frontend": frontend, "crash": crash, "replay": replay}[args.mode](args)
+    return {"diff": diff, "frontend": frontend, "crash": crash, "replay": replay, "matrix": matrix}[args.mode](args)
 
 
 if __name__ == "__main__":

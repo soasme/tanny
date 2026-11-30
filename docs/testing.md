@@ -44,13 +44,26 @@ property, fairness, refinement, symmetry, more than 20000 states) it says.
   kind, name and trace length the reference finds first. tanny may refuse
   (an ERROR a user can read), never give an internal error or another
   verdict.
+- `matrix`: `tests/matrix.py`, every operation tanny translates applied
+  to every kind of value a state holds, and each binary one to each pair
+  that may meet (the same kind, a bool and an int, an item and each
+  collection), in an invariant and in a body; every mutator on each. Random
+  specifications reach a pair when their weights say so; here each is
+  reached, about 5700 cases in 15 seconds. Judged as `diff` judges.
 - `replay FILE...`: the same, for each model of saved files: what
   `make oracle` does for `tests/regress`.
 - `crash`: mutants of the suite's files; tanny exits 0, 1 or 2 within 60s,
   with no internal error. A mutant of a file that has no verdict in time
   itself (alone, `duplicate/a` is an unbounded counter) is not counted.
-- `frontend`: tanny's diagnostics against temporal-typing's front-end, by
-  line and code. The two differ (see below); this mode measures by how much.
+- `frontend`: tanny's front-end against temporal-typing's, the reference
+  of checker.md §1, model by model, as the checker acts: a model the
+  reference refuses, tanny refuses with one of its errors (line and code)
+  or as `unsupported`; one it reads, tanny refuses only as `unsupported`;
+  the errors tanny's front-end gives are among the reference's, and the
+  warnings of models tanny checks are the same. Each file of the suite as
+  it is, in `make oracle`; then `--runs` mutants and random ones.
+  `scripts/names.py` writes the names each module the reference knows has,
+  from the reference: run it when the suite's pin moves.
 
 A case that differs is saved to `.obj/fuzz/`, with why, for `replay`.
 
@@ -74,11 +87,11 @@ deleted.
   `assert` set its `o`), against a machine running the same statements one
   at a time, as Python does. `MCLowering` checks every body of its shapes
   from every start: 70545 cases.
-- `MCPy.tla`, written by `py_cases.py`: Py.tla's 33 operators against the
-  7110 values CPython gives them.
+- `MCPy.tla`, written by `py_cases.py`: Py.tla's 35 operators against the
+  7122 values CPython gives them.
 
 `check.py` checks both with Manyan (and TLC, for `tla-oracle`: the same
-states), then plants 14 bugs, each a line of a model or of Py.tla, and each
+states), then plants 16 bugs, each a line of a model or of Py.tla, and each
 must be found. A new rule of the lowering or a new Py.tla operator goes in
 a model, with a mutant that breaks it.
 
@@ -108,14 +121,17 @@ TLC checks each of tanny's translations and must count the same states.
 
 ## Known gaps
 
-- The front-end is a port of temporal-typing's, and its diagnostics differ
-  on about half the fuzzed files (`fuzz.py frontend`): mostly which of two
-  diagnostics comes first, and constructs tanny refuses that the reference
-  reads. A refusal is an ERROR, never a wrong verdict.
-- TLA⁺ tells a bool from an integer, and bounds its integers (to 2³¹);
-  Python does neither. A bool stored where an int is declared, compared
-  with one, or in a set or dict's keys with one, and an integer past
-  Manyan's range, are refused.
+- The front-end is a port of temporal-typing's. On the suite's files they
+  agree, by model; on their mutants they still differ (`fuzz.py frontend
+  --runs 200`), mostly where tanny reads on past what the reference
+  refuses.
+- TLA⁺ compares values of one kind only, tells a bool from an integer, and
+  bounds its integers (to 2³¹); Python does none of these. Comparing values
+  of two kinds (1 and "1", a list and a tuple inside a value), a bool
+  stored where an int is declared, compared with one, or in a set or dict's
+  keys with one, and an integer past Manyan's range, are refused. So is
+  what Python raises a TypeError on, which a type checker would refuse: a
+  list as a key, `frozenset.add`, `len` of an int.
 - A while loop is followed for `Turns` (1000) turns, then reported.
 - Manyan (0.19.1 and 0.20.1) slows by a thousand times on nested loops
   past 64 calls (`docs/upstream/manyan-cliff.md`, soasme/manyan#43).

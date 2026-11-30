@@ -64,7 +64,7 @@ fn is(e: &Expr, name: &str) -> bool {
 
 pub(crate) fn elem(t: &Type) -> Option<Type> {
     match t.bare() {
-        Type::Seq { elem, .. } | Type::Set(elem) => Some((**elem).clone()),
+        Type::Seq { elem, .. } | Type::Set { elem, .. } | Type::Values(elem) => Some((**elem).clone()),
         Type::Dict(k, _) => Some((**k).clone()),
         _ => None,
     }
@@ -74,7 +74,7 @@ fn is_seq(t: &Type) -> bool {
     matches!(t.bare(), Type::Seq { .. })
 }
 fn is_set(t: &Type) -> bool {
-    matches!(t.bare(), Type::Set(_))
+    matches!(t.bare(), Type::Set { .. })
 }
 fn is_dict(t: &Type) -> bool {
     matches!(t.bare(), Type::Dict(..))
@@ -85,21 +85,39 @@ fn is_bool(t: &Type) -> bool {
 fn is_int(t: &Type) -> bool {
     matches!(t.bare(), Type::Int)
 }
-/// Whether comparing values of two types may compare a bool with an
-/// integer, there or inside them.
-fn meets(a: &Type, b: &Type) -> bool {
-    let parts = |t: &Type| match t.bare() {
+fn parts(t: &Type) -> Vec<Type> {
+    match t.bare() {
         Type::Union(ps) => ps.clone(),
         t => vec![t.clone()],
-    };
+    }
+}
+
+/// Whether comparing a value of `a` with one of `b`, there or inside them,
+/// may compare what TLA⁺ cannot: a bool with an integer, which Python holds
+/// equal to 1 or 0, or values of two kinds, as 1 and (1,), which Python
+/// holds unequal. None compares with any value.
+fn clash(a: &Type, b: &Type) -> bool {
     parts(a).iter().any(|x| {
         parts(b).iter().any(|y| match (x.bare(), y.bare()) {
+            (Type::None, _) | (_, Type::None) => false,
             (Type::Int, Type::Bool) | (Type::Bool, Type::Int) => true,
-            (Type::Seq { elem: x, .. } | Type::Set(x), Type::Seq { elem: y, .. } | Type::Set(y)) => meets(x, y),
-            (Type::Dict(k1, v1), Type::Dict(k2, v2)) => meets(k1, k2) || meets(v1, v2),
+            (x, y) if never_equal(x, y) => true,
+            (Type::Seq { elem: x, .. }, Type::Seq { elem: y, .. }) | (Type::Set { elem: x, .. }, Type::Set { elem: y, .. }) => clash(x, y),
+            (Type::Dict(k1, v1), Type::Dict(k2, v2)) => clash(k1, k2) || clash(v1, v2),
             _ => false,
         })
     })
+}
+
+/// Whether Python hashes values of `t`, as a set's members and a dict's
+/// keys must be: a list, a set or a dict it does not.
+fn hashable(t: &Type) -> bool {
+    match t.bare() {
+        Type::Seq { list: true, .. } | Type::Set { frozen: false, .. } | Type::Dict(..) | Type::Values(_) => false,
+        Type::Seq { elem, .. } | Type::Set { elem, .. } => hashable(elem),
+        Type::Union(ps) => ps.iter().all(hashable),
+        _ => true,
+    }
 }
 
 /// temporal_typing's operators a predicate calls.
@@ -125,7 +143,7 @@ fn value_type(v: &tanny_frontend::Value) -> Type {
         V::Model { sort, .. } => Type::Model(sort.clone()),
         V::Tuple(xs) => Type::Seq { elem: Box::new(all(xs)), list: false },
         V::List(xs) => Type::Seq { elem: Box::new(all(xs)), list: true },
-        V::Set(xs) => Type::Set(Box::new(all(xs))),
+        V::Set(xs) => Type::Set { elem: Box::new(all(xs)), frozen: false },
         V::Dict(kvs) => Type::Dict(
             Box::new(kvs.iter().map(|(k, _)| value_type(k)).fold(ANY, join)),
             Box::new(kvs.iter().map(|(_, x)| value_type(x)).fold(ANY, join)),
@@ -142,7 +160,7 @@ fn never_equal(a: &Type, b: &Type) -> bool {
             // a list is never a tuple: [1] != (1,)
             Seq { list: false, .. } => Some(2),
             Seq { list: true, .. } => Some(5),
-            Set(_) => Some(3),
+            Set { .. } => Some(3),
             Dict(..) => Some(4),
             None => Some(6),
             Literal(vs) if vs.iter().all(|v| matches!(v, tanny_frontend::Value::Str(_))) => Some(1),
@@ -180,6 +198,9 @@ impl<'p> T<'p> {
         if matches!(e.bare(), Type::Union(ps) if ps.iter().any(is_bool)) {
             return Err(self.unsupported(cx, at, "a sum of bools and integers: write int(b) for each bool"));
         }
+        if !(is_int(&e) || any(&e)) {
+            return Err(self.unsupported(cx, at, "a sum of values not numbers"));
+        }
         Ok(t.to_string())
     }
 
@@ -188,10 +209,13 @@ impl<'p> T<'p> {
         if is_bool(&ty) {
             return Ok(format!("(IF {t} THEN 1 ELSE 0)"));
         }
-        // int | None: a guard such as `x is not None` keeps the None out
+        // int | None: Python fails where it is None
         let has_int =
             matches!(ty.bare(), Type::Union(ps) if ps.iter().any(is_int) && ps.iter().all(|p| is_int(p) || matches!(p.bare(), Type::None)));
-        if !(is_int(&ty) || any(&ty) || has_int) {
+        if has_int {
+            return Ok(format!("PyNotNone({t})"));
+        }
+        if !(is_int(&ty) || any(&ty)) {
             return Err(self.unsupported(cx, e, "an integer is expected here"));
         }
         Ok(t)
@@ -266,7 +290,7 @@ impl<'p> T<'p> {
                 }
                 self.keys(cx, e, &ty)?;
                 sets.insert(0, format!("{{{}}}", items.join(", ")));
-                Ok((format!("({})", sets.join(" \\cup ")), Type::Set(Box::new(ty))))
+                Ok((format!("({})", sets.join(" \\cup ")), Type::Set { elem: Box::new(ty), frozen: false }))
             }
             Expr::Dict(d) => {
                 // later keys win, as @@ gives its left operand's
@@ -283,9 +307,13 @@ impl<'p> T<'p> {
                         }
                         None => {
                             let (d, t) = self.expr(cx, &item.value)?;
-                            if let Type::Dict(k, v) = t.bare() {
-                                kt = join(kt, (**k).clone());
-                                vt = join(vt, (**v).clone());
+                            match t.bare() {
+                                Type::Dict(k, v) => {
+                                    kt = join(kt, (**k).clone());
+                                    vt = join(vt, (**v).clone());
+                                }
+                                _ if any(&t) => {}
+                                _ => return Err(self.unsupported(cx, &item.value, "** of a dict only")),
                             }
                             parts.push(d);
                         }
@@ -317,6 +345,7 @@ impl<'p> T<'p> {
                 for f in &g.ifs {
                     set = format!("{{{var} \\in {set} : {}}}", self.truth(&inner, f)?);
                 }
+                self.keys(cx, e, &et)?;
                 let (val, vt) = self.expr(&inner, &d.value)?;
                 Ok((format!("[{var} \\in {set} |-> {val}]"), Type::Dict(Box::new(et), Box::new(vt))))
             }
@@ -360,8 +389,8 @@ impl<'p> T<'p> {
     pub(crate) fn as_seq(&self, cx: &Cx, at: &Expr, t: &str, ty: &Type) -> Result<String> {
         match ty.bare() {
             Type::Seq { .. } => Ok(t.to_string()),
-            Type::Set(_) => Err(self.unsupported(cx, at, "a set is iterated in an order tanny cannot know: iterate sorted(...)")),
-            Type::Dict(..) => {
+            Type::Set { .. } => Err(self.unsupported(cx, at, "a set is iterated in an order tanny cannot know: iterate sorted(...)")),
+            Type::Dict(..) | Type::Values(_) => {
                 Err(self.unsupported(cx, at, "a dict is iterated in insertion order, which tanny does not keep: iterate sorted(...)"))
             }
             _ if any(ty) => Ok(t.to_string()),
@@ -378,22 +407,33 @@ impl<'p> T<'p> {
         Ok(())
     }
 
-    /// Refuses comparing values of two types where a bool may meet an
-    /// integer: Python holds True == 1, and TLA⁺ cannot compare them. Each
-    /// `=` tanny writes, `in`, `count`, a dict's key, is such a comparison.
+    /// Refuses comparing values of two types that TLA⁺ cannot compare (see
+    /// `clash`). Each `=` tanny writes, `in`, `count`, a dict's key, is such
+    /// a comparison.
     pub(crate) fn comparable(&self, cx: &Cx, at: &impl Ranged, a: &Type, b: &Type) -> Result<()> {
-        if meets(a, b) {
-            return Err(self.unsupported(cx, at, "a comparison of bools with integers: write int(b) for each bool"));
+        if clash(a, b) {
+            return Err(self.unsupported(cx, at, "a comparison of values of two kinds, as a bool and an integer: write int(b) for a bool"));
         }
         Ok(())
     }
 
-    /// Refuses the members of a set, or keys of a dict, of `ty` when they
-    /// may be a bool and an integer: Python holds True == 1, and TLA⁺ cannot
-    /// compare them to make the set.
-    fn keys(&self, cx: &Cx, at: &Expr, ty: &Type) -> Result<()> {
-        if meets(ty, ty) {
-            return Err(self.unsupported(cx, at, "a set or dict of bools and integers: write int(b) for each bool"));
+    /// Refuses looking up a key of type `key` in a set or dict whose members
+    /// or keys are of `members`: Python hashes it, and TLA⁺ compares them.
+    pub(crate) fn key(&self, cx: &Cx, at: &impl Ranged, members: &Type, key: &Type) -> Result<()> {
+        if !hashable(key) {
+            return Err(self.unsupported(cx, at, "a list, set or dict looked up in a set or dict: Python does not hash it"));
+        }
+        self.comparable(cx, at, members, key)
+    }
+
+    /// Refuses the members of a set, or keys of a dict, of `ty` when Python
+    /// does not hash them or TLA⁺ cannot compare them to make the set.
+    pub(crate) fn keys(&self, cx: &Cx, at: &impl Ranged, ty: &Type) -> Result<()> {
+        if !hashable(ty) {
+            return Err(self.unsupported(cx, at, "a list, set or dict in a set or as a dict's key: Python does not hash it"));
+        }
+        if clash(ty, ty) {
+            return Err(self.unsupported(cx, at, "a set or dict of values of two kinds, as bools and integers: write int(b) for a bool"));
         }
         Ok(())
     }
@@ -404,8 +444,9 @@ impl<'p> T<'p> {
                 self.keys(cx, at, elem)?;
                 Ok(format!("PyElems({t})"))
             }
-            Type::Set(_) => Ok(t.to_string()),
+            Type::Set { .. } => Ok(t.to_string()),
             Type::Dict(..) => Ok(format!("DOMAIN {t}")),
+            Type::Values(_) => Ok(format!("PyValues({t})")),
             _ if any(ty) => Ok(t.to_string()),
             _ => Err(self.unsupported(cx, at, "a collection is expected here")),
         }
@@ -483,11 +524,18 @@ impl<'p> T<'p> {
         let (r, rt) = self.expr(cx, &b.right)?;
         let ints = |this: &Self| -> Result<(String, String)> { Ok((this.int(cx, &b.left)?, this.int(cx, &b.right)?)) };
         if is_set(&lt) || is_dict(&lt) {
+            // Python's set and dict operators take their own kind only
+            if !(is_set(&lt) && is_set(&rt) || is_dict(&lt) && is_dict(&rt) || any(&rt)) {
+                return Err(self.unsupported(cx, e, format!("{} of a set or dict and a value of another kind", b.op.as_str())));
+            }
             self.comparable(cx, e, &lt, &rt)?; // \cup, \cap and @@ compare members
         }
         match b.op {
             Operator::Add if never_equal(&lt, &rt) => Err(self.unsupported(cx, e, "a + of values of two kinds")),
-            Operator::Add if is_seq(&lt) || is_seq(&rt) => Ok((format!("({l} \\o {r})"), join(lt, rt))),
+            Operator::Add if is_seq(&lt) && (is_seq(&rt) || any(&rt)) || any(&lt) && is_seq(&rt) => {
+                Ok((format!("({l} \\o {r})"), join(lt, rt)))
+            }
+            Operator::Add if is_seq(&lt) || is_seq(&rt) => Err(self.unsupported(cx, e, "a + of a sequence and a value of another kind")),
             Operator::Add => {
                 let (l, r) = ints(self)?;
                 Ok((format!("({l} + {r})"), Type::Int))
@@ -559,9 +607,18 @@ impl<'p> T<'p> {
         let (b, bt) = self.expr(cx, r)?;
         let scalars = (is_bool(&at) && is_int(&bt)) || (is_int(&at) && is_bool(&bt));
         let (a, b) = if scalars { (self.int(cx, l)?, self.int(cx, r)?) } else { (a, b) };
-        if !scalars {
-            let other = if matches!(op, CmpOp::In | CmpOp::NotIn) { elem(&bt).unwrap_or(ANY) } else { bt.clone() };
-            self.comparable(cx, r, &at, &other)?;
+        if matches!(at.bare(), Type::Values(_)) || matches!(bt.bare(), Type::Values(_)) && !matches!(op, CmpOp::In | CmpOp::NotIn) {
+            return Err(self.unsupported(cx, r, "a dict's values() compared: Python holds it equal only to itself"));
+        }
+        if matches!(op, CmpOp::In | CmpOp::NotIn) {
+            match bt.bare() {
+                Type::Set { elem, .. } | Type::Dict(elem, _) => self.key(cx, r, elem, &at)?,
+                Type::Seq { elem, .. } | Type::Values(elem) => self.comparable(cx, r, elem, &at)?,
+                _ if any(&bt) => {}
+                _ => return Err(self.unsupported(cx, r, "in takes a collection")),
+            }
+        } else if !scalars && !(matches!(op, CmpOp::Eq | CmpOp::NotEq | CmpOp::Is | CmpOp::IsNot) && never_equal(&at, &bt)) {
+            self.comparable(cx, r, &at, &bt)?;
         }
         Ok(match op {
             // where == chooses a state, it binds the variable it compares
@@ -573,7 +630,10 @@ impl<'p> T<'p> {
             CmpOp::NotEq | CmpOp::IsNot if never_equal(&at, &bt) => format!("Strict(<<{a}, {b}>>, TRUE)"),
             CmpOp::Eq | CmpOp::Is => format!("({a} = {b})"),
             CmpOp::NotEq | CmpOp::IsNot => format!("({a} # {b})"),
-            CmpOp::Lt | CmpOp::LtE | CmpOp::Gt | CmpOp::GtE if is_set(&at) => {
+            CmpOp::Lt | CmpOp::LtE | CmpOp::Gt | CmpOp::GtE if is_set(&at) || is_set(&bt) => {
+                if !(is_set(&at) && (is_set(&bt) || any(&bt)) || any(&at)) {
+                    return Err(self.unsupported(cx, r, "a set ordered with a value not a set"));
+                }
                 let (x, y) = if matches!(op, CmpOp::Lt | CmpOp::LtE) { (&a, &b) } else { (&b, &a) };
                 if matches!(op, CmpOp::LtE | CmpOp::GtE) {
                     format!("({x} \\subseteq {y})")
@@ -587,6 +647,8 @@ impl<'p> T<'p> {
                         return Err(self.unsupported(cx, e, "only integers and sets are ordered here"));
                     }
                 }
+                // False < True, as 0 < 1
+                let (a, b) = if is_bool(&at) || is_bool(&bt) { (self.int(cx, l)?, self.int(cx, r)?) } else { (a, b) };
                 let o = match op {
                     CmpOp::Lt => "<",
                     CmpOp::LtE => "<=",
@@ -603,6 +665,7 @@ impl<'p> T<'p> {
                     Type::Seq { .. } if field => format!("({a} \\in PyElems({b}))"),
                     Type::Seq { .. } => format!("PyIn({a}, {b})"),
                     Type::Dict(..) => format!("({a} \\in DOMAIN {b})"),
+                    Type::Values(_) => format!("({a} \\in PyValues({b}))"),
                     _ => format!("({a} \\in {b})"),
                 };
                 if op == CmpOp::In { t } else { format!("~{t}") }
@@ -624,13 +687,16 @@ impl<'p> T<'p> {
                 Some(x) => self.int(cx, x)?,
                 None => format!("Len({v})"),
             };
+            if !(is_seq(&vt) || any(&vt)) {
+                return Err(self.unsupported(cx, e, "only sequences are sliced"));
+            }
             return Ok((format!("PySlice({v}, {lo}, {hi})"), vt));
         }
         match vt.bare() {
             Type::Seq { elem, .. } => Ok((format!("PyIx({v}, {})", self.int(cx, &s.slice)?), (**elem).clone())),
             Type::Dict(key, val) => {
                 let (k, kt) = self.expr(cx, &s.slice)?;
-                self.comparable(cx, e, key, &kt)?;
+                self.key(cx, e, key, &kt)?;
                 Ok((format!("PyKey({v}, {k})"), (**val).clone()))
             }
             _ if any(&vt) => Ok((format!("PyIx({v}, {})", self.int(cx, &s.slice)?), ANY)),
@@ -654,7 +720,8 @@ impl<'p> T<'p> {
             if kind != "set" {
                 return Err(self.unsupported(cx, e, "a sequence built from a set has no order: build a set"));
             }
-            return Ok((format!("{{{body} : {var} \\in {set}}}"), Type::Set(Box::new(bt))));
+            self.keys(cx, elt, &bt)?;
+            return Ok((format!("{{{body} : {var} \\in {set}}}"), Type::Set { elem: Box::new(bt), frozen: false }));
         }
         let mut seq = self.as_seq(cx, &g.iter, &src, &st)?;
         for f in &g.ifs {
@@ -682,13 +749,17 @@ impl<'p> T<'p> {
                 return Ok(match q {
                     "\\A" => (format!("(\\A {x} \\in {set} : {holds})"), Type::Bool),
                     "\\E" => (format!("(\\E {x} \\in {set} : {holds})"), Type::Bool),
+                    _ if matches!(ty.bare(), Type::Values(_)) => {
+                        (format!("PySum({})", self.numbers(cx, other, &format!("PyBag({t})"), &ty)?), Type::Int)
+                    }
                     // a sum has no order: of a set, of a dict's keys; True is 1
                     _ if is_set(&ty) || is_dict(&ty) => match elem(&ty).unwrap_or(ANY).bare() {
                         Type::Bool => (format!("Cardinality({{{x} \\in {set} : {x}}})"), Type::Int),
                         Type::Union(ps) if ps.iter().any(is_bool) => {
                             return Err(self.unsupported(cx, other, "a sum of bools and integers: write int(b) for each bool"));
                         }
-                        _ => (format!("PySumSet({set})"), Type::Int),
+                        e if is_int(e) || any(e) => (format!("PySumSet({set})"), Type::Int),
+                        _ => return Err(self.unsupported(cx, other, "a sum of values not numbers")),
                     },
                     _ => (format!("PySum({})", self.numbers(cx, other, &self.as_seq(cx, other, &t, &ty)?, &ty)?), Type::Int),
                 });
@@ -869,9 +940,11 @@ impl<'p> T<'p> {
                 let (t, ty) = self.expr(cx, &args[0])?;
                 Ok((
                     match ty.bare() {
-                        Type::Set(_) => format!("Cardinality({t})"),
-                        Type::Dict(..) => format!("Cardinality(DOMAIN {t})"),
-                        _ => format!("Len({t})"),
+                        Type::Set { .. } => format!("Cardinality({t})"),
+                        Type::Dict(..) | Type::Values(_) => format!("Cardinality(DOMAIN {t})"),
+                        Type::Seq { .. } => format!("Len({t})"),
+                        _ if any(&ty) => format!("Len({t})"),
+                        _ => return Err(self.unsupported(cx, &args[0], "len of a value not a collection")),
                     },
                     Type::Int,
                 ))
@@ -935,11 +1008,16 @@ impl<'p> T<'p> {
                 }
             },
             "set" | "frozenset" => match args {
-                [] => Ok(("{}".into(), Type::Set(Box::new(ANY)))),
-                [Expr::Generator(g)] => self.comprehension(cx, e, &g.elt, &g.generators, "set"),
+                [] => Ok(("{}".into(), Type::Set { elem: Box::new(ANY), frozen: n == "frozenset" })),
+                [Expr::Generator(g)] => {
+                    let (t, ty) = self.comprehension(cx, e, &g.elt, &g.generators, "set")?;
+                    Ok((t, Type::Set { elem: Box::new(elem(&ty).unwrap_or(ANY)), frozen: n == "frozenset" }))
+                }
                 [x] => {
                     let (t, ty) = self.expr(cx, x)?;
-                    Ok((self.as_set(cx, x, &t, &ty)?, Type::Set(Box::new(elem(&ty).unwrap_or(ANY)))))
+                    let members = elem(&ty).unwrap_or(ANY);
+                    self.keys(cx, x, &members)?;
+                    Ok((self.as_set(cx, x, &t, &ty)?, Type::Set { elem: Box::new(members), frozen: n == "frozenset" }))
                 }
                 _ => {
                     arity(1)?;
@@ -966,6 +1044,7 @@ impl<'p> T<'p> {
                 self.ordered(cx, &args[0], &ty)?;
                 let text = match ty.bare() {
                     Type::Seq { .. } => format!("PySortSeq({t})"),
+                    Type::Values(_) => format!("PySortSeq(PyBag({t}))"),
                     _ => format!("PySorted({})", self.as_set(cx, &args[0], &t, &ty)?),
                 };
                 Ok((text, Type::Seq { elem: Box::new(elem(&ty).unwrap_or(ANY)), list: true }))
@@ -1026,26 +1105,30 @@ impl<'p> T<'p> {
             this.as_set(cx, &args[i], &t, &ty)
         };
         Ok(match (vt.bare(), a.attr.id.as_str()) {
-            (Type::Set(_), "union") => (format!("({v} \\cup {})", set_of(self, 0)?), vt),
-            (Type::Set(_), "intersection") => (format!("({v} \\cap {})", set_of(self, 0)?), vt),
-            (Type::Set(_), "difference") => (format!("({v} \\ {})", set_of(self, 0)?), vt),
-            (Type::Set(_), "symmetric_difference") => {
+            (Type::Set { .. }, "union") => (format!("({v} \\cup {})", set_of(self, 0)?), vt),
+            (Type::Set { .. }, "intersection") => (format!("({v} \\cap {})", set_of(self, 0)?), vt),
+            (Type::Set { .. }, "difference") => (format!("({v} \\ {})", set_of(self, 0)?), vt),
+            (Type::Set { .. }, "symmetric_difference") => {
                 let o = set_of(self, 0)?;
                 (format!("(({v} \\ {o}) \\cup ({o} \\ {v}))"), vt)
             }
-            (Type::Set(_), "issubset") => (format!("({v} \\subseteq {})", set_of(self, 0)?), Type::Bool),
-            (Type::Set(_), "issuperset") => (format!("({} \\subseteq {v})", set_of(self, 0)?), Type::Bool),
-            (Type::Set(_), "isdisjoint") => (format!("({v} \\cap {} = {{}})", set_of(self, 0)?), Type::Bool),
-            (Type::Set(_) | Type::Seq { .. } | Type::Dict(..), "copy") => (v, vt),
-            (Type::Dict(k, _), "keys") => (format!("DOMAIN {v}"), Type::Set(k.clone())),
-            (Type::Dict(_, val), "values") => (format!("PyValues({v})"), Type::Set(val.clone())),
+            (Type::Set { .. }, "issubset") => (format!("({v} \\subseteq {})", set_of(self, 0)?), Type::Bool),
+            (Type::Set { .. }, "issuperset") => (format!("({} \\subseteq {v})", set_of(self, 0)?), Type::Bool),
+            (Type::Set { .. }, "isdisjoint") => (format!("({v} \\cap {} = {{}})", set_of(self, 0)?), Type::Bool),
+            (Type::Set { .. } | Type::Seq { list: true, .. } | Type::Dict(..), "copy") => (v, vt),
+            (Type::Dict(k, _), "keys") => (format!("DOMAIN {v}"), Type::Set { elem: k.clone(), frozen: false }),
+            // the dict itself, its values counted by key
+            (Type::Dict(_, val), "values") => (v, Type::Values(val.clone())),
             (Type::Dict(k, val), "items") => (
                 format!("PyItems({v})"),
-                Type::Set(Box::new(Type::Seq { elem: Box::new(join((**k).clone(), (**val).clone())), list: false })),
+                Type::Set {
+                    elem: Box::new(Type::Seq { elem: Box::new(join((**k).clone(), (**val).clone())), list: false }),
+                    frozen: false,
+                },
             ),
             (Type::Dict(key, val), "get") => {
                 let (k, kt) = arg(0)?;
-                self.comparable(cx, e, key, &kt)?;
+                self.key(cx, e, key, &kt)?;
                 let (d, dt) = if args.len() > 1 { arg(1)? } else { ("None".into(), Type::None) };
                 (format!("PyGet({v}, {k}, {d})"), join((**val).clone(), dt))
             }
@@ -1065,8 +1148,8 @@ fn truthy(t: &str, ty: &Type) -> Option<String> {
         Type::Bool => t.to_string(),
         Type::Int => format!("({t} # 0)"),
         Type::Seq { .. } => format!("({t} # <<>>)"),
-        Type::Set(_) => format!("({t} # {{}})"),
-        Type::Dict(..) => format!("(DOMAIN {t} # {{}})"),
+        Type::Set { .. } => format!("({t} # {{}})"),
+        Type::Dict(..) | Type::Values(_) => format!("(DOMAIN {t} # {{}})"),
         Type::None => "FALSE".into(),
         Type::Str => format!("({t} # \"\")"),
         Type::Union(ps)
@@ -1091,7 +1174,7 @@ pub(crate) fn join(a: Type, b: Type) -> Type {
     }
     match (a.bare().clone(), b.bare().clone()) {
         (Type::Seq { elem: x, list }, Type::Seq { elem: y, .. }) => Type::Seq { elem: Box::new(join(*x, *y)), list },
-        (Type::Set(x), Type::Set(y)) => Type::Set(Box::new(join(*x, *y))),
+        (Type::Set { elem: x, frozen }, Type::Set { elem: y, .. }) => Type::Set { elem: Box::new(join(*x, *y)), frozen },
         (Type::Dict(k1, v1), Type::Dict(k2, v2)) => Type::Dict(Box::new(join(*k1, *k2)), Box::new(join(*v1, *v2))),
         (x, y) if x == y => x,
         (x, y) => Type::Union(vec![x, y]).flatten(),
