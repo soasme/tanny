@@ -1421,15 +1421,15 @@ impl Reader {
                         continue;
                     };
                     for item in &d.items {
-                        let key = match &item.key {
+                        let (key, ty) = match &item.key {
                             Some(k @ Expr::Name(n)) => match self.ty(file, k) {
-                                Ok(_) => n.id.to_string(),
+                                Ok(t) => (n.id.to_string(), t),
                                 Err(m) => {
                                     self.diag("unsupported", self.loc(file, n.range.start()), m, unit.clone());
                                     continue;
                                 }
                             },
-                            Some(Expr::NoneLiteral(_)) => "None".into(),
+                            Some(Expr::NoneLiteral(_)) => ("None".into(), Type::None),
                             Some(Expr::StringLiteral(_)) | None => {
                                 self.diag("bad-model", kloc.clone(), "domains are keyed by type, not by name".into(), unit.clone());
                                 continue;
@@ -1440,8 +1440,13 @@ impl Reader {
                                 continue;
                             }
                         };
+                        let vloc = self.loc(file, item.value.range().start());
                         match self.value(file, &item.value) {
                             Ok(Value::List(xs) | Value::Tuple(xs) | Value::Set(xs)) => {
+                                if let Some(x) = xs.iter().find(|x| !ty.holds(x)) {
+                                    let message = format!("the domain of {key} holds {x}, which is not of type {key}");
+                                    self.diag("bad-domain", vloc, message, unit.clone());
+                                }
                                 // a domain that reads, which a parameter may use
                                 if own_domains {
                                     let at = item.key.as_ref().map_or(item.value.range(), |k| k.range()).start();
@@ -1449,12 +1454,7 @@ impl Reader {
                                 }
                                 model.domains.push((key, xs))
                             }
-                            Ok(_) => self.diag(
-                                "bad-domain",
-                                kloc.clone(),
-                                format!("the domain of {key} is not a finite collection"),
-                                unit.clone(),
-                            ),
+                            Ok(_) => self.diag("bad-domain", vloc, format!("the domain of {key} is not a finite collection"), unit.clone()),
                             Err(m) => self.diag("unsupported", kloc.clone(), format!("the domain of {key}: {m}"), unit.clone()),
                         }
                     }
@@ -1526,6 +1526,13 @@ impl Reader {
                 has(explicit.1.as_deref().unwrap_or_default(), "invariant", self, &invariants);
                 has(explicit.2.as_deref().unwrap_or_default(), "property", self, &properties);
                 has(&constant_locs, "constant", self, &constants);
+                for (k, v) in &model.constants {
+                    let Some(c) = spec.constants.iter().find(|c| &c.name == k) else { continue };
+                    if !c.ty.holds(v) {
+                        let at = constant_locs.iter().find(|(n, _)| n == k).map_or(constants_at.clone(), |(_, at)| at.clone());
+                        self.diag("bad-domain", at, format!("the constant {k} is not of its type: {v}"), unit.clone());
+                    }
+                }
                 for c in &spec.constants {
                     if c.default.is_none() && !model.constants.iter().any(|(k, _)| k == &c.name) {
                         self.diag(

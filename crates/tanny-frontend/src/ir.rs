@@ -82,6 +82,23 @@ impl Type {
         }
     }
 
+    /// Whether a value a model gives is of this type, element by element;
+    /// a `Where` is the checker's to check, and a type variable holds any.
+    pub fn holds(&self, v: &Value) -> bool {
+        match (self.bare(), v) {
+            (Type::Int, Value::Int(_)) | (Type::Bool, Value::Bool(_)) | (Type::Str, Value::Str(_)) | (Type::None, Value::None) => true,
+            (Type::Model(t), Value::Model { sort, .. }) => t == sort,
+            (Type::Literal(vs), v) => vs.contains(v),
+            (Type::Seq { elem, .. }, Value::Tuple(xs) | Value::List(xs)) | (Type::Set { elem, .. }, Value::Set(xs)) => {
+                xs.iter().all(|x| elem.holds(x))
+            }
+            (Type::Dict(k, t), Value::Dict(kvs)) => kvs.iter().all(|(x, y)| k.holds(x) && t.holds(y)),
+            (Type::Union(ts), v) => ts.iter().any(|t| t.holds(v)),
+            (Type::Var(_) | Type::Values(_), _) => true,
+            _ => false,
+        }
+    }
+
     /// The `Where` predicates of this type and the aliases under it.
     pub fn wheres(&self) -> Vec<&Lambda> {
         match self {
