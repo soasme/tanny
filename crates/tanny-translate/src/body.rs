@@ -486,7 +486,10 @@ impl<'p> T<'p> {
                 let c = self.truth(cx, &i.test)?;
                 let mut then = cx.clone();
                 let a = self.block(&mut then, &i.body, cur)?;
+                // read in order, as temporal-typing reads a body: what the branch
+                // above assigns is a known name, unbound when run
                 let mut other = cx.clone();
+                Self::merge(&mut other, &then);
                 let b = self.elif(&mut other, &i.elif_else_clauses, cur)?;
                 Self::merge(cx, &then);
                 Self::merge(cx, &other);
@@ -574,9 +577,9 @@ impl<'p> T<'p> {
                     let t = self.truth(cx, test)?;
                     let mut then = cx.clone();
                     let a = self.block(&mut then, &c.body, cur)?;
+                    Self::merge(cx, &then);
                     let b = self.elif(cx, rest, cur)?;
                     cx.fresh = meet(&cx.fresh, &then.fresh);
-                    Self::merge(cx, &then);
                     Ok(format!("(IF {t} THEN {a} ELSE {b})"))
                 }
             },

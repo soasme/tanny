@@ -254,17 +254,21 @@ impl Reader {
             self.diag("duplicate-module", Loc { path: path.into(), line: 1, column: 1 }, message, None);
             return;
         }
-        let (body, undefined) = match ruff_python_parser::parse_module(&source) {
-            Ok(parsed) => {
-                let mut body: Vec<Stmt> = parsed.into_syntax().body.into_iter().collect();
+        // what the parser or only the compiler rejects: the module is not read
+        let parsed = ruff_python_parser::parse_module(&source).map_err(|e| (e.location.start(), e.error.to_string())).and_then(|p| {
+            let body: Vec<Stmt> = p.into_syntax().body.into_iter().collect();
+            crate::syntax::syntax_error(&body, &source).map_or(Ok(body), Err)
+        });
+        let (body, undefined) = match parsed {
+            Ok(mut body) => {
                 let undefined = crate::undefined::undefined(&body);
                 unquote(&source, &mut body);
                 (body, undefined)
             }
-            Err(e) => {
-                let lc = index.line_column(e.location.start(), &source);
+            Err((at, message)) => {
+                let lc = index.line_column(at, &source);
                 let loc = Loc { path: path.into(), line: lc.line.get(), column: lc.column.get() };
-                self.diag("syntax-error", loc, e.error.to_string(), None);
+                self.diag("syntax-error", loc, message, None);
                 (Vec::new(), Vec::new())
             }
         };
@@ -781,15 +785,13 @@ impl Reader {
                             }
                         };
                         match self.lambda_arg(file, c) {
-                            Some(l) if l.params.len() == 1 => Some((kind, l)),
                             Some(l) => {
-                                self.diag(
-                                    "bad-binding",
-                                    l.loc.clone(),
-                                    format!("clause {name} takes the state, one parameter"),
-                                    unit.clone(),
-                                );
-                                None
+                                // a clause still, by its name, as a model lists it
+                                if l.params.len() != 1 {
+                                    let message = format!("clause {name} takes the state, one parameter");
+                                    self.diag("bad-binding", l.loc.clone(), message, unit.clone());
+                                }
+                                Some((kind, l))
                             }
                             None => {
                                 self.diag("bad-clause", loc, format!("clause {name} takes a lambda"), unit.clone());
@@ -832,7 +834,11 @@ impl Reader {
                     spec.variables.retain(|f| f.name != field.name);
                     if role == Role::Constant { spec.constants.push(field) } else { spec.variables.push(field) }
                 }
-                Stmt::FunctionDef(d) => methods.push(d.clone()),
+                // a method defined twice is its last definition, as Python binds it
+                Stmt::FunctionDef(d) => match methods.iter_mut().find(|m| m.name.id == d.name.id) {
+                    Some(m) => *m = d.clone(),
+                    None => methods.push(d.clone()),
+                },
                 _ => {}
             }
         }
@@ -908,9 +914,9 @@ impl Reader {
         }
     }
 
-    fn params(&mut self, file: usize, d: &ast::StmtFunctionDef, skip_self: bool, unit: &Option<String>) -> Option<Vec<Param>> {
+    /// The typed parameters; one without a type tanny reads is reported and left out.
+    fn params(&mut self, file: usize, d: &ast::StmtFunctionDef, skip_self: bool, unit: &Option<String>) -> Vec<Param> {
         let mut out = Vec::new();
-        let mut ok = true;
         for (i, p) in d.parameters.iter_non_variadic_params().enumerate() {
             if skip_self && i == 0 {
                 continue;
@@ -919,7 +925,6 @@ impl Reader {
             let loc = self.loc(file, p.parameter.range.start());
             let Some(ann) = &p.parameter.annotation else {
                 self.diag("missing-type", loc, format!("parameter {name} has no annotation"), unit.clone());
-                ok = false;
                 continue;
             };
             match self.ty(file, ann) {
@@ -929,11 +934,10 @@ impl Reader {
                 }
                 Err(m) => {
                     self.diag("unsupported", loc, format!("parameter {name}: {m}"), unit.clone());
-                    ok = false;
                 }
             }
         }
-        ok.then_some(out)
+        out
     }
 
     fn method(&mut self, file: usize, spec: &mut Spec, d: &ast::StmtFunctionDef, methods: &[ast::StmtFunctionDef]) {
@@ -1042,7 +1046,7 @@ impl Reader {
                 self.diag("role-conflict", loc, format!("{name} is both an action and Pure"), unit);
                 return;
             }
-            let Some(params) = self.params(file, d, true, &unit) else { return };
+            let params = self.params(file, d, true, &unit);
             let returns = match self.ty(file, t) {
                 Ok(t) => t,
                 Err(m) => {
@@ -1072,7 +1076,7 @@ impl Reader {
             }
             return;
         };
-        let Some(params) = self.params(file, d, true, &unit) else { return };
+        let params = self.params(file, d, true, &unit);
         let returns = match self.ty(file, ret) {
             Ok(t) if where_ret.is_empty() => t,
             Ok(t) => Type::Alias { name: String::new(), base: Box::new(t), wheres: where_ret },
@@ -1086,7 +1090,7 @@ impl Reader {
             requires.iter().map(|l| (l, false)).chain(pred.iter().map(|l| (l, false))).chain(ensures.iter().map(|l| (l, true)))
         {
             for p in l.params.iter().skip(1) {
-                if !(params.iter().any(|q| &q.name == p) || (result && p == "result")) {
+                if !(d.parameters.iter().skip(1).any(|q| q.name() == p) || (result && p == "result")) {
                     self.diag("bad-binding", l.loc.clone(), format!("parameter {p} binds nothing of {name}"), unit.clone());
                 }
             }
@@ -1168,10 +1172,10 @@ impl Reader {
             }
         }
         let loc = self.loc(file, d.range.start());
-        let params = self.params(file, &d, false, &unit)?;
+        let params = self.params(file, &d, false, &unit);
         for (l, result) in requires.iter().map(|l| (l, false)).chain(ensures.iter().map(|l| (l, true))) {
             for p in &l.params {
-                if !(params.iter().any(|q| &q.name == p) || (result && p == "result")) {
+                if !(d.parameters.iter().any(|q| q.name() == p) || (result && p == "result")) {
                     self.diag("bad-binding", l.loc.clone(), format!("parameter {p} binds nothing of {}", d.name.id), unit.clone());
                 }
             }
@@ -1198,6 +1202,9 @@ impl Reader {
     fn model(&mut self, file: usize, stmt: usize) {
         let Stmt::Assign(a) = &self.files[file].body[stmt] else { return };
         let [Expr::Name(target)] = a.targets.as_slice() else { return };
+        if !matches!(self.sym(file, &target.id), Sym::Def(f, s) if (f, s) == (file, stmt)) {
+            return; // bound again below: Python keeps the last
+        }
         let Some(call) = self.model_call(file, &a.value, 0) else { return };
         // a domain given here, not by the model replace(...) starts from
         let own_domains = matches!(&*a.value, Expr::Call(c) if c.arguments.keywords.iter().any(|k| k.arg.as_ref().is_some_and(|a| a.id.as_str() == "domains")));
@@ -1218,37 +1225,38 @@ impl Reader {
             action_constraint: None,
             check_deadlock: true,
         };
-        let subject = call.arguments.args.first().or_else(|| call.arguments.find_keyword("spec").map(|k| &k.value));
-        let unit_of = match subject {
-            Some(e) => match self.resolve(file, e) {
-                Sym::Def(f, s) => {
-                    let named = match &self.files[f].body[s] {
-                        Stmt::ClassDef(c) => c.name.id.to_string(),
-                        Stmt::FunctionDef(d) => d.name.id.to_string(),
-                        _ => String::new(),
-                    };
-                    let q = format!("{}.{named}", self.files[f].module);
-                    if self.class_def(f, s).is_some() {
-                        self.spec_at(f, s, &q).map(|_| Unit::Spec(q))
-                    } else if self.program.function(&q).is_some() {
-                        Some(Unit::Contract(q))
-                    } else {
-                        None
-                    }
+        let [subject] = &*call.arguments.args else {
+            self.diag("bad-model", loc, "Model takes one specification, then keywords".into(), unit);
+            self.program.models.push(model);
+            return;
+        };
+        let unit_of = match self.resolve(file, subject) {
+            Sym::Def(f, s) => {
+                let named = match &self.files[f].body[s] {
+                    Stmt::ClassDef(c) => c.name.id.to_string(),
+                    Stmt::FunctionDef(d) => d.name.id.to_string(),
+                    _ => String::new(),
+                };
+                let q = format!("{}.{named}", self.files[f].module);
+                if self.class_def(f, s).is_some() {
+                    self.spec_at(f, s, &q).map(|_| Unit::Spec(q))
+                } else if self.program.function(&q).is_some() {
+                    Some(Unit::Contract(q))
+                } else {
+                    None
                 }
-                Sym::Unresolved(m) => {
-                    self.diag(
-                        "unresolved-import",
-                        loc.clone(),
-                        format!("{} is imported from {m}, which no search root holds", spelled(e)),
-                        unit.clone(),
-                    );
-                    self.program.models.push(model);
-                    return;
-                }
-                _ => None,
-            },
-            None => None,
+            }
+            Sym::Unresolved(m) => {
+                self.diag(
+                    "unresolved-import",
+                    loc.clone(),
+                    format!("{} is imported from {m}, which no search root holds", spelled(subject)),
+                    unit.clone(),
+                );
+                self.program.models.push(model);
+                return;
+            }
+            _ => None,
         };
         let Some(u) = unit_of else {
             self.diag("bad-model", loc, format!("model {name} is of no specification or contract"), unit);

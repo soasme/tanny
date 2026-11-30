@@ -43,3 +43,15 @@ fn a_construct_outside_python_a_checker_accepts_is_an_error() {
     assert_eq!(out.status.code(), Some(2));
     assert_eq!(json["verdicts"][0]["kind"], "unsupported");
 }
+
+#[test]
+fn a_file_only_the_compiler_rejects_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("counter.py");
+    let twice = "class Counter:\n    def twice(self, a: int, a: int) -> None: ...";
+    std::fs::write(&path, SPEC.replace("class Counter:", twice)).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_tanny")).arg("check").arg(&path).output().unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(2), "{text}");
+    assert!(text.contains("counter.py:11:29: syntax-error"), "{text}");
+}

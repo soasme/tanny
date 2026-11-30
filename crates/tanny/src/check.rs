@@ -63,12 +63,24 @@ pub fn check(args: &CheckArgs) -> ExitCode {
         }
         verdicts.push(v);
     }
+    // an error outside every model, as a file that does not compile: none of its models is read
+    let unread: Vec<&Diagnostic> = program
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity == Severity::Error && d.unit.is_none())
+        .filter(|d| !program.models.iter().any(|m| program.errors_of(m).contains(d)))
+        .collect();
+    if !args.json {
+        for d in &unread {
+            println!("{}", diagnostic(d));
+        }
+    }
     if args.json {
         let diagnostics: Vec<String> = program.diagnostics.iter().map(diagnostic).collect();
         let out = serde_json::json!({ "verdicts": verdicts, "diagnostics": diagnostics });
         println!("{}", serde_json::to_string_pretty(&out).expect("json"));
     }
-    if verdicts.iter().any(|v| v.verdict == "ERROR") {
+    if verdicts.iter().any(|v| v.verdict == "ERROR") || !unread.is_empty() {
         ExitCode::from(2)
     } else if verdicts.iter().any(|v| v.verdict == "FAIL") {
         ExitCode::from(1)

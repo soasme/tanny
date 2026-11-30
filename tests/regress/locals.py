@@ -3,6 +3,7 @@
 Expected:
     unassigned: ERROR unknown-name
     one_path: FAIL runtime go
+    other_path: FAIL runtime go
     unpacked: FAIL runtime go
     aliased: ERROR unsupported
     copied: PASS
@@ -33,6 +34,18 @@ class OnePath:
         if self.n > 0:
             x = 1
         self.n = x  # assigned on one path only: Python's UnboundLocalError at n == 0
+
+
+@spec(small=Invariant(lambda s: s.n < 5))
+@dataclass
+class OtherPath:
+    n: State[int] = 0
+
+    def go(self) -> Annotated[None, Action()]:
+        if self.n > 0:
+            x = 1
+        else:
+            self.n = x  # the branch above assigns it: a known name, unbound here
 
 
 @spec(small=Invariant(lambda s: s.n < 5))
@@ -70,6 +83,7 @@ class Copied:
 
 unassigned = Model(Unassigned, check_deadlock=False)
 one_path = Model(OnePath, check_deadlock=False)
+other_path = Model(OtherPath, check_deadlock=False)
 unpacked = Model(Unpacked, check_deadlock=False)
 aliased = Model(Aliased, check_deadlock=False)
 copied = Model(Copied, check_deadlock=False)
