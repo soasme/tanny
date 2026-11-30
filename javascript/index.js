@@ -14,7 +14,7 @@ async function load() {
     if (node) return WebAssembly.compile(await (await import("node:fs/promises")).readFile(url));
     const res = await fetch(url);
     if (!res.ok) throw new Error(`failed to load ${url}: HTTP ${res.status}`);
-    return WebAssembly.compileStreaming(res);
+    return WebAssembly.compile(await res.arrayBuffer()); // whatever type the server gives it
   })();
   return compiled;
 }
