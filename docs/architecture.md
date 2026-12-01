@@ -20,7 +20,7 @@ Python source (.py)
 
 ## Workspace Layout
 
-The Cargo workspace contains six crates:
+The Cargo workspace contains four crates, with [`manyan`](https://crates.io/crates/manyan) (from [`soasme/manyan`](https://github.com/soasme/manyan)) pulled from crates.io to embed the Manyan C11 engine in process:
 
 | Crate | Path | Role |
 | --- | --- | --- |
@@ -28,8 +28,6 @@ The Cargo workspace contains six crates:
 | `tanny-cli` | [`crates/tanny-cli`](../crates/tanny-cli) | `clap` CLI definition for `tanny check` and `tanny translate`. |
 | `tanny-frontend` | [`crates/tanny-frontend`](../crates/tanny-frontend) | Static Python front-end implementing [checker.md](https://github.com/soasme/temporal-typing/blob/main/docs/checker.md) §1–3 and §6. |
 | `tanny-translate` | [`crates/tanny-translate`](../crates/tanny-translate) | Translator from the front-end IR to TLA⁺ modules and model configurations (checker.md §4–5). |
-| `manyan` | [`crates/manyan`](../crates/manyan) | Safe Rust bindings to Manyan's C API (`check`, `Options`, `Outcome`, `Status`, `Value`). |
-| `manyan-sys` | [`crates/manyan-sys`](../crates/manyan-sys) | Raw FFI bindings compiling `manyan.c` and `manyan-std.c` from the `crates/manyan-sys/manyan` Git submodule via `cc`. |
 
 Python packaging is handled by `maturin` (`bindings = "bin"` in `pyproject.toml`), with a thin wrapper in [`python/tanny`](../python/tanny) that locates the installed binary for `python -m tanny`.
 

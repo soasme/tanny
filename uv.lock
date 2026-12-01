@@ -3,6 +3,21 @@ revision = 3
 requires-python = ">=3.10"
 
 [[package]]
+name = "manyan"
+version = "0.20.3"
+source = { registry = "https://pypi.org/simple" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/9d/20/30b61ea05997b9f16539206727c2dcb9c69584959bef2835659db6eac962/manyan-0.20.3-py3-none-macosx_11_0_arm64.whl", hash = "sha256:5cb6bebf4345d383b7764461934e7d48750098ee5b0dc640ce6ffd24be594fde", size = 1004299, upload-time = "2026-12-01T19:21:52.601Z" },
+    { url = "https://files.pythonhosted.org/packages/73/63/1ac88710e7864c03398574c104619e217df0b82dcef46d777a04787257cc/manyan-0.20.3-py3-none-macosx_11_0_x86_64.whl", hash = "sha256:0e8500f291574a4a96684ebd133251c2dcb2277dbc9581c56570315502354322", size = 1066586, upload-time = "2026-12-01T19:21:54.3Z" },
+    { url = "https://files.pythonhosted.org/packages/f0/45/a5c4dc92ab01c1eb42dc8fc5fee474b3220eaa6a1f10a8a024c0ec6d6c02/manyan-0.20.3-py3-none-manylinux_2_17_aarch64.whl", hash = "sha256:ced465a9e436545c16f6d5565a7965228f5df36aade8ac8ae264ab871355a046", size = 1444069, upload-time = "2026-12-01T19:21:55.671Z" },
+    { url = "https://files.pythonhosted.org/packages/ca/1c/b359363c4f315d337b5ca4449af3c1dae177ff0943d63859362e74df89c4/manyan-0.20.3-py3-none-manylinux_2_17_x86_64.whl", hash = "sha256:361a49b11acad672073bb66385f28f65d3bcdc9906068151969d465c35548ae7", size = 1472146, upload-time = "2026-12-01T19:21:57.935Z" },
+    { url = "https://files.pythonhosted.org/packages/e6/b3/e5a7968562935b1fafc69300c9bec33eacaf5193b45293b8f04b16264ac8/manyan-0.20.3-py3-none-musllinux_1_2_aarch64.whl", hash = "sha256:34b5abf5b21f41da47eb4d1a2803d5661a6f3d81f5a89e86e0e111cabfc768be", size = 1460782, upload-time = "2026-12-01T19:21:59.428Z" },
+    { url = "https://files.pythonhosted.org/packages/7c/73/5881efbf3ed387e55343e2418a488d3ad7d2f73f27ea055346501aafc421/manyan-0.20.3-py3-none-musllinux_1_2_x86_64.whl", hash = "sha256:a312632eb779dcb8ec4f256eaa744a255592cfce9a6758aba93e9575f836f42d", size = 1489106, upload-time = "2026-12-01T19:22:01.051Z" },
+    { url = "https://files.pythonhosted.org/packages/72/57/a5bd76aef4c449f44b5507cca06604df954507b9d6404cb9be5809c80c7b/manyan-0.20.3-py3-none-win_amd64.whl", hash = "sha256:8c0e6caed9b1bc11b6d3460dba65daf07ba883be853c88e38f837f02cc297a33", size = 1695760, upload-time = "2026-12-01T19:22:02.451Z" },
+    { url = "https://files.pythonhosted.org/packages/28/77/761d20231c255c87ce2dcb36b4f6c5391c4f3979e64393915925f5963231/manyan-0.20.3-py3-none-win_arm64.whl", hash = "sha256:239dec719929559739f30f5fbeaba2fd447865e464e6725b96ab10b9155dea22", size = 1695762, upload-time = "2026-12-01T19:22:03.996Z" },
+]
+
+[[package]]
 name = "tanny"
 version = "0.3.0"
 source = { editable = "." }
@@ -12,6 +27,7 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "manyan" },
     { name = "temporal-typing" },
 ]
 
@@ -19,7 +35,10 @@ dev = [
 requires-dist = [{ name = "temporal-typing", specifier = ">=0.7.0" }]
 
 [package.metadata.requires-dev]
-dev = [{ name = "temporal-typing", specifier = "==0.7.0" }]
+dev = [
+    { name = "manyan", specifier = "==0.20.3" },
+    { name = "temporal-typing", specifier = "==0.7.0" },
+]
 
 [[package]]
 name = "temporal-typing"

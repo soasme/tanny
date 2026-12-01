@@ -1,6 +1,3 @@
-[submodule "crates/manyan-sys/manyan"]
-	path = crates/manyan-sys/manyan
-	url = https://github.com/soasme/manyan
 [submodule "tests/temporal-typing"]
 	path = tests/temporal-typing
 	url = https://github.com/soasme/temporal-typing

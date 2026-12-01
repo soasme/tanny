@@ -11,14 +11,11 @@ repository = "https://github.com/soasme/tanny"
 authors = ["Ju Lin <soasme@gmail.com>"]
 
 [workspace.dependencies]
-manyan = { path = "crates/manyan" }
-manyan-sys = { path = "crates/manyan-sys" }
 tanny-cli = { path = "crates/tanny-cli" }
 tanny-frontend = { path = "crates/tanny-frontend" }
 tanny-translate = { path = "crates/tanny-translate" }
 
-cc = "1.2"
-libc = "0.2"
+manyan = "0.20.3"
 clap = { version = "4.5", features = ["derive"] }
 ruff_python_ast = "0.0.23"
 ruff_python_parser = "0.0.23"

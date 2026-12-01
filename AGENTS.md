@@ -38,7 +38,7 @@ by the task and do not require repeated confirmation.
 * The conformance suite is temporal-typing's, pinned as a submodule at a
   release. A verdict tanny gives that the suite does not expect is a bug in
   tanny, unless it is listed in `scripts/conformance.py`'s `KNOWN` with why.
-* Manyan is a submodule of `crates/manyan-sys`, at a release tag.
+* Manyan is a crates.io dependency (`manyan`), pinned to a release.
 * A translation Manyan rejects is tanny's bug: an ERROR `internal`, never
   the user's FAIL.
 * Each layer of the harness is in `docs/testing.md`, with what to do when

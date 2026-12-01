@@ -71,9 +71,6 @@ MD_PAGES = [
     ("internals/testing", "Testing", "Internals", "internals",
      "Each layer of Tanny's test harness: conformance, the Python oracle, coverage, TLA⁺ models and benchmarks.",
      "testing.md", None),
-    ("internals/manyan-crate", "Manyan Rust Crates", "Internals", "internals",
-     "Embed the Manyan model checker in a Rust program with the manyan and manyan-sys crates.",
-     "manyan-crate.md", None),
     ("benchmarks", "Benchmarks", "Reference", "get-started",
      "Tanny's checking time on the specs in bench/, measured by make bench, each state count confirmed by TLC.",
      "benchmark.md", None),
@@ -457,7 +454,6 @@ FAIL counter.py::counter_model  conformance increment: predicate
         # =====================================================================
         md["internals/architecture"],
         md["internals/testing"],
-        md["internals/manyan-crate"],
         # =====================================================================
         # SECTION 4: REFERENCE
         # =====================================================================

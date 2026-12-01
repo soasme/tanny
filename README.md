@@ -54,10 +54,10 @@ python -m tanny check examples/
 
 ### Building from source
 
-Building from source requires a Rust toolchain (1.98 or later) and a C11 compiler for the Manyan submodule:
+Building from source requires a Rust toolchain (1.98 or later) and a C11 compiler (for building the `manyan` crate):
 
 ```sh
-git clone --recursive https://github.com/soasme/tanny.git
+git clone https://github.com/soasme/tanny.git
 cd tanny
 cargo build --release
 ```
@@ -202,7 +202,7 @@ target (`rustup target add wasm32-unknown-emscripten`), and emcc.
 
 ## Architecture
 
-Tanny is organized as a Cargo workspace with six crates:
+Tanny is organized as a Cargo workspace with four crates (and embeds [Manyan](https://crates.io/crates/manyan) from crates.io):
 
 | Crate | Responsibility |
 | --- | --- |
@@ -210,8 +210,6 @@ Tanny is organized as a Cargo workspace with six crates:
 | [`tanny-cli`](https://github.com/soasme/tanny/tree/main/crates/tanny-cli) | Command-line interface definitions (`check` and `translate`). |
 | [`tanny-frontend`](https://github.com/soasme/tanny/tree/main/crates/tanny-frontend) | Static parser and analyzer (checker spec §1–3, §6) built on `ruff_python_parser`. |
 | [`tanny-translate`](https://github.com/soasme/tanny/tree/main/crates/tanny-translate) | Translates Python specifications, method bodies, and models into TLA⁺ (checker spec §4–5). |
-| [`manyan`](https://github.com/soasme/tanny/tree/main/crates/manyan) | Safe Rust wrapper for running Manyan in process and decoding results and traces. |
-| [`manyan-sys`](https://github.com/soasme/tanny/tree/main/crates/manyan-sys) | Raw FFI bindings to Manyan's C API, compiled from the `crates/manyan-sys/manyan` submodule. |
 
 ### Translation model
 
@@ -221,7 +219,7 @@ Tanny is organized as a Cargo workspace with six crates:
 
 ## Development
 
-Clone the repository with submodules (which pin the Manyan C engine and the Temporal Typing conformance suite):
+Clone the repository with its conformance-suite submodule (`tests/temporal-typing`):
 
 ```sh
 git clone --recursive https://github.com/soasme/tanny.git
@@ -254,7 +252,6 @@ See [CHANGELOG.md](https://github.com/soasme/tanny/blob/main/CHANGELOG.md) for r
 
 - [Manual](https://github.com/soasme/tanny/blob/main/docs/manual.md) — installation, CLI reference, import resolution, verdicts, diagnostic codes, JSON schema, exit codes, and CI setup.
 - [Architecture](https://github.com/soasme/tanny/blob/main/docs/architecture.md) — workspace crates, front-end pipeline, Python-to-TLA⁺ translation (`Py.tla`, body lowering, tagged `Assert`s, refinements, contracts), and conformance testing.
-- [Manyan Rust Crates](https://github.com/soasme/tanny/blob/main/docs/manyan-crate.md) — embedding Manyan in process from Rust via `manyan` and `manyan-sys`.
 - [Checker Specification](https://github.com/soasme/temporal-typing/blob/main/docs/checker.md) — upstream Temporal Typing specification defining what a checker must accept, reject, check, and report.
 
 ## Related Projects

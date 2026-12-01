@@ -5,9 +5,8 @@ RUNS = 300
 SEED = 1
 OBJ = .obj
 
-# Manyan's command line, from the submodule tanny links
-MANYAN_SRC = crates/manyan-sys/manyan
-MANYAN = $(OBJ)/manyan
+# Manyan's command line (defaults to the dev environment's manyan package)
+MANYAN ?=
 # TLA+ tools 1.8.0, the oracle, pinned by checksum as Manyan pins it
 TLA_JAR = $(OBJ)/tla/tla2tools.jar
 TLA_URL = https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
@@ -71,11 +70,11 @@ coverage:
 	awk '/^TOTAL/ { sub("%", "", $$4); if ($$4 < $(FLOOR)) { print "regions run: " $$4 "% < $(FLOOR)%"; exit 1 } }' $(COV)/report.txt
 
 # the TLA+ models of tanny's logic, and the bugs planted in them
-tla: $(MANYAN)
-	python3 tests/tla/check.py $(MANYAN)
+tla:
+	$(PY) tests/tla/check.py $(MANYAN)
 
-tla-oracle: $(MANYAN) $(TLA_JAR)
-	python3 tests/tla/check.py $(MANYAN) --tlc "$(TLC)"
+tla-oracle: $(TLA_JAR)
+	$(PY) tests/tla/check.py $(MANYAN) --tlc "$(TLC)"
 
 # tanny's times, each state count confirmed by TLC: writes docs/benchmark.md
 bench: release $(TLA_JAR)
@@ -84,10 +83,6 @@ bench: release $(TLA_JAR)
 # before a release, on the machine docs/benchmark.md was measured on
 bench-check: release
 	python3 bench/run.py $(TANNY) --check
-
-$(MANYAN): $(MANYAN_SRC)/manyan.c $(MANYAN_SRC)/manyan-std.c
-	mkdir -p $(OBJ)
-	cc -O2 -std=c11 $^ -lm -o $@
 
 $(TLA_JAR):
 	mkdir -p $(dir $@)

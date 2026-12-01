@@ -82,10 +82,14 @@ def models(directory: Path) -> list[str]:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("manyan")
+    ap.add_argument("manyan", nargs="?")
     ap.add_argument("--tlc")
     args = ap.parse_args()
-    manyan = [str(Path(args.manyan).resolve())]
+    if args.manyan:
+        manyan = [str(Path(args.manyan).resolve())]
+    else:
+        import manyan as _manyan
+        manyan = [str(_manyan.find_manyan_bin())]
     bad = 0
     with tempfile.TemporaryDirectory() as tmp:
         d = Path(tmp)

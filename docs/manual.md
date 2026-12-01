@@ -23,10 +23,10 @@ When installed into a Python environment, `tanny` is available both as the `tann
 
 ### Building from source
 
-Building from source requires Rust 1.98 or later and a C11 compiler (for the Manyan submodule):
+Building from source requires Rust 1.98 or later and a C11 compiler (for building the `manyan` crate):
 
 ```sh
-git clone --recursive https://github.com/soasme/tanny.git
+git clone https://github.com/soasme/tanny.git
 cd tanny
 cargo build --release
 ```
