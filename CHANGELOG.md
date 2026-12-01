@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0
+
+- Pass all 177 new Python conformance tests mirroring Manyan's tests/spec suite (`temporal-typing` 0.7.0).
+- Enforce constant level in `Assume` clauses and reject `weak_fairness`/`strong_fairness` outside `Fairness`.
+- Report the failing `Assume` clause name on assumption failures, and stop blaming the preceding action for runtime errors in invariants or constraints.
+- Emit unselected action definitions for `enabled(...)`, preserve primes on `prime(enabled(...))`, enumerate `prime(s.x) in (...)`, and keep property names for `always(False)`.
+- Implement `choose`, `enumerate`, `zip`, multi-`for` comprehensions, `(k, v)` dict comprehensions, and string `+` / `len(str)`.
+- Match `temporal-typing`'s front-end across all models, errors, compiler syntax errors, undefined-name order, and `symmetry-dropped` locations.
+- Support WebAssembly execution in the browser (`javascript/`), `tanny translate --json`, and `unread` diagnostics in `tanny check --json`.
+
 ## 0.2.0
 
 - temporal-typing 0.6.0, and Manyan 0.20.1 (the `manyan-sys` bindings

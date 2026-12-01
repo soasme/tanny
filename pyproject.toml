@@ -1,13 +1,13 @@
 [project]
 name = "tanny"
-version = "0.2.0"
+version = "0.3.0"
 description = "Check Python's temporal typing: a model checker for temporal-typing specifications, in Rust, on Manyan."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Ju Lin", email = "soasme@gmail.com" }]
 requires-python = ">=3.10"
-dependencies = ["temporal-typing>=0.6.0"]
+dependencies = ["temporal-typing>=0.7.0"]
 keywords = ["tla+", "formal-methods", "model-checking", "verification", "typing"]
 classifiers = [
     "Development Status :: 3 - Alpha",
@@ -34,4 +34,4 @@ strip = true
 include = [{ path = "LICENSE", format = "sdist" }]
 
 [dependency-groups]
-dev = ["temporal-typing==0.6.0"]
+dev = ["temporal-typing==0.7.0"]
