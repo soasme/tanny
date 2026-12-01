@@ -17,7 +17,7 @@ from pathlib import Path
 # each verdict the suite states that tanny does not give, with why
 KNOWN: dict[str, str] = {}
 
-VERDICT = re.compile(r"^(\w+): (PASS|FAIL [\w-]+ \w+|ERROR [\w-]+)(?: \(warns ([\w-]+(?:, [\w-]+)*)\))?$")
+VERDICT = re.compile(r"^(\w+): (PASS|FAIL [\w-]+(?: \w+)?|ERROR [\w-]+)(?: \(warns ([\w-]+(?:, [\w-]+)*)\))?$")
 
 
 def expected(path):
@@ -50,7 +50,7 @@ def main(argv):
                 else:
                     found = v["verdict"]
                     if v["verdict"] == "FAIL":
-                        found += f" {v['kind']} {v['name']}"
+                        found += f" {v['kind']}" + (f" {v['name']}" if v["name"] else "")
                     elif v["verdict"] == "ERROR":
                         found += f" {v['kind']}"
                 found_warns = sorted(set(v["warnings"])) if v else []

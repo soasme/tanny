@@ -45,6 +45,12 @@ MUTANTS = [
     ("Py.tla", "a dict's values lose their repeats", "PyBag(d) == LET ks == PyListed(DOMAIN d) IN [i \\in 1..Len(ks) |-> d[ks[i]]]",
      "PyBag(d) == PyListed(PyValues(d))"),
     ("Py.tla", "dict.update keeps the old value", "PyPut(d, k, v) == (k :> v) @@ d", "PyPut(d, k, v) == d @@ (k :> v)"),
+    ("Py.tla", "enumerate counts from 1", "PyEnumerate(s) == [k \\in 1..Len(s) |-> <<k - 1, s[k]>>]",
+     "PyEnumerate(s) == [k \\in 1..Len(s) |-> <<k, s[k]>>]"),
+    ("Py.tla", "zip takes the longer length", "PyZip(a, b) == [k \\in 1..PyMin2(Len(a), Len(b)) |-> <<a[k], b[k]>>]",
+     "PyZip(a, b) == [k \\in 1..PyMax2(Len(a), Len(b)) |-> <<a[k], b[k]>>]"),
+    ("Py.tla", "concat drops the tail", "PyConcat(ss) == IF ss = <<>> THEN <<>> ELSE Head(ss) \\o PyConcat(Tail(ss))",
+     "PyConcat(ss) == IF ss = <<>> THEN <<>> ELSE Head(ss)"),
 ]
 
 # the last report, not a progress line ("1,371 distinct states found")

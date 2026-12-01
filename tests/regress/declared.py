@@ -6,7 +6,7 @@ Expected:
     named: PASS
     bounded: FAIL invariant n
     held: PASS
-    removed: FAIL runtime
+    removed: FAIL runtime drop
 """
 
 from dataclasses import dataclass, field

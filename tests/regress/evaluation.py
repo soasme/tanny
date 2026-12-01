@@ -3,12 +3,12 @@ reads. Each failure here, after go, is in a value tanny's translation once
 never read.
 
 Expected:
-    default_argument: FAIL runtime go
-    empty_membership: FAIL runtime go
-    unequal_types: FAIL runtime go
-    pure_argument: FAIL runtime go
-    power_of_zero: FAIL runtime go
-    empty_times: FAIL runtime go
+    default_argument: FAIL runtime
+    empty_membership: FAIL runtime
+    unequal_types: FAIL runtime
+    pure_argument: FAIL runtime
+    power_of_zero: FAIL runtime
+    empty_times: FAIL runtime
 """
 
 from dataclasses import dataclass

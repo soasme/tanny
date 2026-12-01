@@ -101,11 +101,13 @@ pub(crate) fn model_value_name(sort: &str, name: &str) -> String {
 /// prime (semantics.md §2).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Pred {
+    Constant,
     State,
     Step,
     Init,
     Next,
     Temporal,
+    Fairness,
 }
 
 /// A specification's variable or constant in TLA⁺. Prefixed, as a
@@ -227,6 +229,8 @@ impl<'p> T<'p> {
             assigned: Vec::new(),
             fresh: Vec::new(),
             primed: false,
+            constant: false,
+            fairness: false,
             temporal: false,
             step: false,
             chooses: false,
@@ -253,9 +257,11 @@ impl<'p> T<'p> {
         state_first: bool,
     ) -> Result<String> {
         let mut cx = self.cx(spec, &l.loc.path, Mode::Pred);
-        cx.temporal = kind == Pred::Temporal;
+        cx.constant = kind == Pred::Constant;
+        cx.fairness = kind == Pred::Fairness;
+        cx.temporal = matches!(kind, Pred::Temporal | Pred::Fairness);
         cx.chooses = matches!(kind, Pred::Init | Pred::Next);
-        cx.step = matches!(kind, Pred::Step | Pred::Next | Pred::Temporal);
+        cx.step = matches!(kind, Pred::Step | Pred::Next | Pred::Temporal | Pred::Fairness);
         let rest = if state_first {
             cx.state = l.params.first().cloned();
             &l.params[1.min(l.params.len())..]
@@ -314,7 +320,8 @@ impl<'p> T<'p> {
         let (selected, unselected): (Vec<&Action>, Vec<&Action>) =
             spec.actions.iter().partition(|a| !own || self.model.actions.contains(&a.name));
         for a in unselected {
-            self.action(spec, a)?; // what a body says wrong refuses each model of its specification
+            // unselected actions may still be referenced by enabled(...)
+            defs.push(self.action(spec, a)?);
         }
         let mut next = Vec::new();
         for a in &selected {
@@ -360,11 +367,11 @@ impl<'p> T<'p> {
         let mut fair = Vec::new();
         for c in &spec.clauses {
             let (prefix, kind) = match c.kind {
-                ClauseKind::Assume => ("Asm", Pred::State),
+                ClauseKind::Assume => ("Asm", Pred::Constant),
                 ClauseKind::Invariant => ("Inv", Pred::State),
                 ClauseKind::ActionInvariant => ("ActInv", Pred::Step),
                 ClauseKind::Property => ("Prop", Pred::Temporal),
-                ClauseKind::Fairness => ("Fair", Pred::Temporal),
+                ClauseKind::Fairness => ("Fair", Pred::Fairness),
                 ClauseKind::Init => continue,
             };
             let body = self.pred(Some(spec), &c.pred, &[], kind, true)?;
@@ -594,6 +601,11 @@ impl<'p> T<'p> {
                 }
                 ClauseKind::Assume => obligations.push((format!("Asm_{}", c.name), Obligation::Assume(c.name.clone()))),
                 _ => {}
+            }
+        }
+        for c in &spec.constants {
+            for (i, _) in c.ty.wheres().iter().enumerate() {
+                obligations.push((format!("AsmWhere_{}_{i}", c.name), Obligation::Assume(c.name.clone())));
             }
         }
         for v in &spec.variables {

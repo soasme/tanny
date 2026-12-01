@@ -1940,7 +1940,7 @@ impl Reader {
                 if !model.symmetry.is_empty() && (!model.properties.is_empty() || !spec.refinements.is_empty()) {
                     self.warn(
                         "symmetry-dropped",
-                        loc.clone(),
+                        constants_at.clone(),
                         "a symmetry is unsound with a property or refinement: dropped".into(),
                         unit.clone(),
                     );

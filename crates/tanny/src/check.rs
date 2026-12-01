@@ -187,7 +187,9 @@ fn verdict(program: &Program, model: &Model, workers: u32) -> Verdict {
             if let Some(kind @ ("runtime" | "assertion")) = v.kind.clone().as_deref() {
                 let contract =
                     t.obligations.iter().find_map(|(_, o)| if let Obligation::Assertion(f) = o { Some(f.clone()) } else { None });
-                let owner = contract.or_else(|| outcome.states.last().and_then(|s| failing_action(&t, s, kind)));
+                let in_invariant = kind == "runtime" && outcome.output.contains("Evaluating invariant ");
+                let owner =
+                    if in_invariant { None } else { contract.or_else(|| outcome.states.last().and_then(|s| failing_action(&t, s, kind))) };
                 if let Some(owner) = owner {
                     if kind == "assertion" && v.name.as_deref() != Some(&owner) {
                         v.detail = format!("{} in {}", v.detail, v.name.as_deref().unwrap_or(""));
@@ -222,13 +224,17 @@ fn run(t: &Translation, workers: u32) -> Result<manyan::Outcome, String> {
 fn failing_action(t: &Translation, last: &manyan::Value, kind: &str) -> Option<String> {
     let manyan::Value::Function(fields) = last else { return None };
     let state: Vec<String> = fields.iter().map(|(n, v)| format!("{} = {v}", n.to_string().trim_matches('"'))).collect();
-    let init = format!("Probe == {}\n====", state.join(" /\\ "));
-    let cfg: Vec<&str> = t.cfg.lines().filter(|l| !["SPECIFICATION", "INVARIANT", "PROPERTY"].iter().any(|k| l.starts_with(k))).collect();
+    let init = format!("Probe == {}\nProbeStop == Strict(vars, FALSE)\n====", state.join(" /\\ "));
+    let cfg: Vec<&str> = t
+        .cfg
+        .lines()
+        .filter(|l| !["SPECIFICATION", "INVARIANT", "PROPERTY", "CONSTRAINT", "ACTION_CONSTRAINT"].iter().any(|k| l.starts_with(k)))
+        .collect();
     for (_, python) in &t.actions {
         let mut probe = t.clone();
         let main = &mut probe.modules[0].1;
         *main = format!("{}{init}", main.trim_end().strip_suffix("====")?);
-        probe.cfg = format!("INIT Probe\nNEXT Step_{python}\n{}\n", cfg.join("\n"));
+        probe.cfg = format!("INIT Probe\nNEXT Step_{python}\nACTION_CONSTRAINT ProbeStop\n{}\n", cfg.join("\n"));
         probe.check_deadlock = false;
         let o = run(&probe, 1).ok()?;
         if o.status != Status::Ok && tanny_message(&o.output).is_some_and(|m| m[0] == kind) {
@@ -303,7 +309,11 @@ fn judge(v: &mut Verdict, model: &Model, t: &Translation, o: &manyan::Outcome) {
                     };
                     fail(v, "assertion", n, format!("assert at line {line}"))
                 }
-                None if o.status == Status::Assumption => fail(v, "assumption", String::new(), first_error(&o.output)),
+                None if o.status == Status::Assumption => {
+                    let name = assumption_name(t, &o.output).unwrap_or_default();
+                    let detail = if name.is_empty() { first_error(&o.output) } else { String::new() };
+                    fail(v, "assumption", name, detail);
+                }
                 None => rejected(v, o),
             }
         }
@@ -312,17 +322,28 @@ fn judge(v: &mut Verdict, model: &Model, t: &Translation, o: &manyan::Outcome) {
     }
 }
 
+/// Map `Error: Assumption line N, ... of module Main is false.` back to the
+/// Python `Assume` (or constant `Where`) name defined on line `N` of `Main.tla`.
+fn assumption_name(t: &Translation, output: &str) -> Option<String> {
+    let at = output.find("Assumption line ")?;
+    let rest = &output[at + "Assumption line ".len()..];
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    let line_no: usize = digits.parse().ok()?;
+    let main = t.modules.first()?.1.as_str();
+    let line = main.lines().nth(line_no.checked_sub(1)?)?.trim();
+    let def = line.strip_prefix("ASSUME ")?.split(" ==").next()?.trim();
+    t.obligations.iter().find_map(|(n, ob)| match ob {
+        Obligation::Assume(name) if n == def => Some(name.clone()),
+        _ => None,
+    })
+}
+
 /// The FAIL of an `Assert` tanny's translation tagged `tanny|kind|...`.
 fn tagged(v: &mut Verdict, m: &[String]) {
     v.verdict = "FAIL";
     v.kind = Some(m[0].clone());
     if m[0] == "runtime" {
-        let action = v
-            .trace
-            .last()
-            .and_then(|s| s.split(':').next())
-            .map(|s| s.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == ' ').to_string());
-        v.name = Some(action.map(|a| a.split('(').next().unwrap_or("").to_string()).unwrap_or_default());
+        v.name = Some(String::new());
         v.detail = m.get(1).cloned().unwrap_or_default();
         return;
     }
