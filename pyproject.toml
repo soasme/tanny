@@ -19,6 +19,7 @@ classifiers = [
 ]
 
 [project.urls]
+Documentation = "https://tanny.julin.ai"
 Repository = "https://github.com/soasme/tanny"
 
 [build-system]

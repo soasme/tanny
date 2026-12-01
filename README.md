@@ -9,6 +9,8 @@
 
 **Tanny** is a static model checker for Python specifications written with [Temporal Typing](https://github.com/soasme/temporal-typing).
 
+Website: [tanny.julin.ai](https://tanny.julin.ai), with the manual, a quick start, and the internals.
+
 Temporal Typing expresses state-machine specifications—invariants, actions, preconditions, postconditions, fairness, temporal properties, and refinements—as ordinary Python type annotations. Tanny parses those declarations directly from Python source without executing user code, translates each `Model` into TLA⁺ with Python semantics, and model-checks it in process using [Manyan](https://github.com/soasme/manyan).
 
 Tanny is written in Rust and distributed as a self-contained CLI and Python package with no JVM dependency.
