@@ -1,6 +1,6 @@
 # Architecture
 
-`tanny` is structured as a pipeline that takes Python source files, extracts Temporal Typing declarations statically, translates each model into TLA⁺ with Python semantics, runs Manyan in process, and maps Manyan's results back into Python-level verdicts and traces.
+Tanny is structured as a pipeline that takes Python source files, extracts Temporal Typing declarations statically, translates each model into TLA⁺ with Python semantics, runs Manyan in process, and maps Manyan's results back into Python-level verdicts and traces.
 
 ```text
 Python source (.py)
@@ -48,7 +48,7 @@ Python packaging is handled by `maturin` (`bindings = "bin"` in `pyproject.toml`
 
 - `modules`: `Main.tla` plus one module (`Abs<N>_<Name>.tla`) for each refined abstract specification.
 - `cfg`: `Main.cfg` with `SPECIFICATION Spec`, `CONSTANTS`, `INVARIANT`, `PROPERTY`, `CONSTRAINT`, `ACTION_CONSTRAINT`, and `SYMMETRY`.
-- Metadata maps (`obligations`, `variables`, `model_values`, `actions`, `domains`) used by `tanny` to interpret Manyan's result and render Python traces.
+- Metadata maps (`obligations`, `variables`, `model_values`, `actions`, `domains`) used by Tanny to interpret Manyan's result and render Python traces.
 
 ### Value Mapping and `Py.tla`
 
@@ -101,7 +101,7 @@ Operational obligations inside an action step are encoded as `Assert(..., "tanny
 - `tanny|conformance|<action>|result` — the return value violated a `Where` predicate on the return type.
 - `tanny|runtime|<msg>` — a Python runtime failure from `PyFail`.
 
-When Manyan reports an assertion failure, `tanny` parses the `"tanny|..."` tag from the output to produce the exact `FAIL` kind, action name, and detail.
+When Manyan reports an assertion failure, Tanny parses the `"tanny|..."` tag from the output to produce the exact `FAIL` kind, action name, and detail.
 
 ### Refinements
 
@@ -117,17 +117,17 @@ A `Model` targeting a standalone function with `Requires` / `Ensures` translates
 
 ## Checking and Error Invariant (`tanny` + `manyan`)
 
-`tanny` writes `Py.tla`, the translated modules, and `Main.cfg` into a temporary directory and calls `manyan::check`.
+Tanny writes `Py.tla`, the translated modules, and `Main.cfg` into a temporary directory and calls `manyan::check`.
 
-A core design invariant of `tanny` is:
+A core design invariant of Tanny is:
 
-> **A translation that Manyan rejects with a parse, config, or untagged evaluation error is always `tanny`'s bug, reported as `ERROR internal`—never as a user `FAIL`.**
+> **A translation that Manyan rejects with a parse, config, or untagged evaluation error is always Tanny's bug, reported as `ERROR internal`—never as a user `FAIL`.**
 
 Every user error is caught in `tanny-frontend` or `tanny-translate` with a source location, or turned into a tagged `Assert` / named obligation.
 
 ## Conformance Testing
 
-`tanny` is validated against Temporal Typing's conformance suite, pinned as a Git submodule at [`tests/temporal-typing`](../tests/temporal-typing).
+Tanny is validated against Temporal Typing's conformance suite, pinned as a Git submodule at [`tests/temporal-typing`](../tests/temporal-typing).
 
 - [`scripts/conformance.py`](../scripts/conformance.py) parses the `Expected:` block from each `.py` file's module docstring in `tests/temporal-typing/tests/checker` and `tests/temporal-typing/examples`, runs `tanny check --json`, and asserts that every model's verdict, failure/error kind, failing name, and warnings match.
 - Any intentional divergence from the pinned upstream suite must be documented with rationale in `KNOWN` inside `scripts/conformance.py`.

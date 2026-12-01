@@ -1,4 +1,4 @@
-# tanny
+# Tanny
 
 <p align="center"><img src="docs/logo.svg" alt="Tanny logo: a butterfly" width="240"></p>
 
@@ -7,11 +7,11 @@
 [![Python](https://img.shields.io/pypi/pyversions/tanny)](https://pypi.org/project/tanny/)
 [![License: MIT](https://img.shields.io/github/license/soasme/tanny)](https://github.com/soasme/tanny/blob/main/LICENSE)
 
-**tanny** is a static model checker for Python specifications written with [Temporal Typing](https://github.com/soasme/temporal-typing).
+**Tanny** is a static model checker for Python specifications written with [Temporal Typing](https://github.com/soasme/temporal-typing).
 
-Temporal Typing expresses state-machine specifications—invariants, actions, preconditions, postconditions, fairness, temporal properties, and refinements—as ordinary Python type annotations. `tanny` parses those declarations directly from Python source without executing user code, translates each `Model` into TLA⁺ with Python semantics, and model-checks it in process using [Manyan](https://github.com/soasme/manyan).
+Temporal Typing expresses state-machine specifications—invariants, actions, preconditions, postconditions, fairness, temporal properties, and refinements—as ordinary Python type annotations. Tanny parses those declarations directly from Python source without executing user code, translates each `Model` into TLA⁺ with Python semantics, and model-checks it in process using [Manyan](https://github.com/soasme/manyan).
 
-`tanny` is written in Rust and distributed as a self-contained CLI and Python package with no JVM dependency.
+Tanny is written in Rust and distributed as a self-contained CLI and Python package with no JVM dependency.
 
 ## Features
 
@@ -186,7 +186,7 @@ Passing `--json` writes a JSON object containing `verdicts`, top-level `diagnost
 
 ## In the browser
 
-`javascript/` runs tanny, Manyan linked in, as WebAssembly in a worker, on
+`javascript/` runs Tanny, Manyan linked in, as WebAssembly in a worker, on
 Python files in memory. Its verdicts and TLA⁺ are the command line's: it is
 the same program, and `make test-javascript` checks they agree.
 
@@ -200,7 +200,7 @@ target (`rustup target add wasm32-unknown-emscripten`), and emcc.
 
 ## Architecture
 
-`tanny` is organized as a Cargo workspace with six crates:
+Tanny is organized as a Cargo workspace with six crates:
 
 | Crate | Responsibility |
 | --- | --- |
@@ -244,7 +244,7 @@ uv run tanny check tests/temporal-typing/examples
 
 ### Conformance suite
 
-`tanny` is tested against [Temporal Typing](https://github.com/soasme/temporal-typing)'s official checker conformance suite (`tests/temporal-typing/tests/checker` and `tests/temporal-typing/examples`, pinned as a Git submodule). [`scripts/conformance.py`](https://github.com/soasme/tanny/blob/main/scripts/conformance.py) verifies every expected verdict and warning against `tanny check --json`.
+Tanny is tested against [Temporal Typing](https://github.com/soasme/temporal-typing)'s official checker conformance suite (`tests/temporal-typing/tests/checker` and `tests/temporal-typing/examples`, pinned as a Git submodule). [`scripts/conformance.py`](https://github.com/soasme/tanny/blob/main/scripts/conformance.py) verifies every expected verdict and warning against `tanny check --json`.
 
 See [CHANGELOG.md](https://github.com/soasme/tanny/blob/main/CHANGELOG.md) for release history.
 

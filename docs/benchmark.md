@@ -6,9 +6,9 @@ Re-measure here at each release commit.
 
 <!-- results -->
 
-Measured on arm64 Darwin 25.5.0, best of 3 runs, wall-clock seconds, one worker, each state count confirmed by TLC on tanny's translation.
+Measured on arm64 Darwin 25.5.0, best of 3 runs, wall-clock seconds, one worker, each state count confirmed by TLC on Tanny's translation.
 
-| spec | verdict | distinct states | tanny |
+| spec | verdict | distinct states | Tanny |
 |---|---|---:|---:|
 | counters | PASS | 32768 | 0.93 |
 | sort | PASS | 40 | 0.01 |

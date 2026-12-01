@@ -20,6 +20,6 @@ take the call-by-name path, where the record bound by `LET w == w_` is, it
 seems, evaluated again at each read: a recursion in a recursion becomes
 exponential. TLC evaluates a `LET` once.
 
-What tanny meets it with: a body with a loop in a loop (`while` in `while`,
+What Tanny meets it with: a body with a loop in a loop (`while` in `while`,
 `for` in `while`), checked for more than 64 argument values or states, as
-`bench/sort.py` was with 364 tuples. tanny's bench stays under the cliff.
+`bench/sort.py` was with 364 tuples. Tanny's bench stays under the cliff.

@@ -1,6 +1,6 @@
-# tanny Manual
+# Tanny Manual
 
-`tanny` is a static model checker for Python specifications written with [Temporal Typing](https://github.com/soasme/temporal-typing). It reads declarations from Python source without executing user code, translates each `Model` into TLA⁺, and checks it in process with [Manyan](https://github.com/soasme/manyan).
+Tanny is a static model checker for Python specifications written with [Temporal Typing](https://github.com/soasme/temporal-typing). It reads declarations from Python source without executing user code, translates each `Model` into TLA⁺, and checks it in process with [Manyan](https://github.com/soasme/manyan).
 
 This manual covers installation, CLI commands and flags, file and import resolution, verdicts, diagnostics, JSON output, exit codes, and CI integration. For the specification language itself, see Temporal Typing's [Guide](https://github.com/soasme/temporal-typing/blob/main/docs/guide.md), [Semantics](https://github.com/soasme/temporal-typing/blob/main/docs/semantics.md), and [Checker Specification](https://github.com/soasme/temporal-typing/blob/main/docs/checker.md).
 
@@ -192,8 +192,8 @@ Diagnostics are reported either as an `ERROR` verdict's `kind` or in a verdict's
 | | `bad-write` | A method body assigns to a `Constant` field. |
 | | `bad-arity` | Wrong number of arguments to an operator, builtin, primitive, or action call. |
 | | `level-error` | Temporal or primed expression used in an invalid TLA⁺ level context (e.g., `prime(...)` inside a state-level predicate). |
-| | `unsupported` | Valid Python construct outside the subset supported by `tanny`. |
-| Internal | `internal` | Manyan rejected `tanny`'s generated TLA⁺ translation. This is always a bug in `tanny`; please report it with `tanny translate` output. |
+| | `unsupported` | Valid Python construct outside the subset supported by Tanny. |
+| Internal | `internal` | Manyan rejected Tanny's generated TLA⁺ translation. This is always a bug in Tanny; please report it with `tanny translate` output. |
 
 ### Warning codes
 
