@@ -1,6 +1,6 @@
 # Architecture
 
-`tanny` is structured as a pipeline that takes Python source files, extracts `temporal-typing` declarations statically, translates each model into TLA⁺ with Python semantics, runs Manyan in process, and maps Manyan's results back into Python-level verdicts and traces.
+`tanny` is structured as a pipeline that takes Python source files, extracts Temporal Typing declarations statically, translates each model into TLA⁺ with Python semantics, runs Manyan in process, and maps Manyan's results back into Python-level verdicts and traces.
 
 ```text
 Python source (.py)
@@ -84,7 +84,7 @@ Imperative Python method bodies (`crates/tanny-translate/src/body.rs`) are lower
 - `o` tracks control flow: `"go"` (normal execution), `"ret"` (with return value in `ret`), `"raise"`, `"assert"` (with source line in `line`), `"brk"`, or `"cnt"`.
 - Statements chain via `LET st1 == ... st2 == ... IN ...`, short-circuiting whenever `o # "go"`.
 - `while` and `for` loops are lowered to `RECURSIVE` helper operators that handle `break` (`"brk"`), `continue` (`"cnt"`), `return`, `raise`, and `assert`.
-- A `raise` sets `o = "raise"`, and the enclosing action requires `r.o # "raise"`, modeling raised exceptions as disabled transitions (consistent with temporal-typing's semantics).
+- A `raise` sets `o = "raise"`, and the enclosing action requires `r.o # "raise"`, modeling raised exceptions as disabled transitions (consistent with Temporal Typing's semantics).
 
 Supported body statements include assignments (`=`, annotated assignment, augmented assignment, tuple unpacking, list/dict subscript assignment), `del d[k]`, in-place collection mutators (`list.append`/`extend`/`pop`/`clear`, `set.add`/`discard`/`remove`/`clear`/`update`, `dict.update`/`clear`/`pop`), `if`/`elif`/`else`, `while`, `for`, `break`, `continue`, `return`, `raise`, `assert`, and `pass`. Unsupported constructs (`try`, `with`, `match`, `global`/`nonlocal`, nested `def`/`class`, local `import`, `for`/`while ... else`, chained assignment) are rejected cleanly with `ERROR unsupported`.
 
@@ -127,7 +127,7 @@ Every user error is caught in `tanny-frontend` or `tanny-translate` with a sourc
 
 ## Conformance Testing
 
-`tanny` is validated against `temporal-typing`'s conformance suite, pinned as a Git submodule at [`tests/temporal-typing`](../tests/temporal-typing).
+`tanny` is validated against Temporal Typing's conformance suite, pinned as a Git submodule at [`tests/temporal-typing`](../tests/temporal-typing).
 
 - [`scripts/conformance.py`](../scripts/conformance.py) parses the `Expected:` block from each `.py` file's module docstring in `tests/temporal-typing/tests/checker` and `tests/temporal-typing/examples`, runs `tanny check --json`, and asserts that every model's verdict, failure/error kind, failing name, and warnings match.
 - Any intentional divergence from the pinned upstream suite must be documented with rationale in `KNOWN` inside `scripts/conformance.py`.

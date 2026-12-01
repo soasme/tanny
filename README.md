@@ -7,16 +7,16 @@
 [![Python](https://img.shields.io/pypi/pyversions/tanny)](https://pypi.org/project/tanny/)
 [![License: MIT](https://img.shields.io/github/license/soasme/tanny)](https://github.com/soasme/tanny/blob/main/LICENSE)
 
-**tanny** is a static model checker for Python specifications written with [temporal-typing](https://github.com/soasme/temporal-typing).
+**tanny** is a static model checker for Python specifications written with [Temporal Typing](https://github.com/soasme/temporal-typing).
 
-`temporal-typing` expresses state-machine specifications—invariants, actions, preconditions, postconditions, fairness, temporal properties, and refinements—as ordinary Python type annotations. `tanny` parses those declarations directly from Python source without executing user code, translates each `Model` into TLA⁺ with Python semantics, and model-checks it in process using [Manyan](https://github.com/soasme/manyan).
+Temporal Typing expresses state-machine specifications—invariants, actions, preconditions, postconditions, fairness, temporal properties, and refinements—as ordinary Python type annotations. `tanny` parses those declarations directly from Python source without executing user code, translates each `Model` into TLA⁺ with Python semantics, and model-checks it in process using [Manyan](https://github.com/soasme/manyan).
 
 `tanny` is written in Rust and distributed as a self-contained CLI and Python package with no JVM dependency.
 
 ## Features
 
 - **Static source analysis:** Parses Python files with Ruff's parser without importing or executing user modules.
-- **Full specification coverage:** Implements the [temporal-typing checker specification](https://github.com/soasme/temporal-typing/blob/main/docs/checker.md), checking assumptions, invariants, action invariants, temporal properties under weak and strong fairness, method-body conformance, frame conditions, assertions, function contracts, deadlocks, and refinements.
+- **Full specification coverage:** Implements the [Temporal Typing checker specification](https://github.com/soasme/temporal-typing/blob/main/docs/checker.md), checking assumptions, invariants, action invariants, temporal properties under weak and strong fairness, method-body conformance, frame conditions, assertions, function contracts, deadlocks, and refinements.
 - **Python-level counterexamples:** Reports failing traces in terms of Python actions, arguments, and state variables.
 - **In-process TLA⁺ model checking:** Embeds [Manyan](https://github.com/soasme/manyan) natively with deterministic multi-worker state exploration (`--workers`).
 - **CI-friendly output:** Supports human-readable output, `--quiet` filtering, structured `--json` reports, and standard exit codes.
@@ -219,7 +219,7 @@ target (`rustup target add wasm32-unknown-emscripten`), and emcc.
 
 ## Development
 
-Clone the repository with submodules (which pin the Manyan C engine and the `temporal-typing` conformance suite):
+Clone the repository with submodules (which pin the Manyan C engine and the Temporal Typing conformance suite):
 
 ```sh
 git clone --recursive https://github.com/soasme/tanny.git
@@ -232,7 +232,7 @@ Common tasks are provided via the `Makefile`:
 make check        # Run formatting, clippy, unit tests, and the conformance suite
 make lint         # Run cargo fmt --check and cargo clippy (-D warnings)
 make test         # Run cargo test --workspace
-make conformance  # Run scripts/conformance.py against temporal-typing's suite and examples
+make conformance  # Run scripts/conformance.py against Temporal Typing's suite and examples
 make release      # Build the release binary
 ```
 
@@ -244,7 +244,7 @@ uv run tanny check tests/temporal-typing/examples
 
 ### Conformance suite
 
-`tanny` is tested against [temporal-typing](https://github.com/soasme/temporal-typing)'s official checker conformance suite (`tests/temporal-typing/tests/checker` and `tests/temporal-typing/examples`, pinned as a Git submodule). [`scripts/conformance.py`](https://github.com/soasme/tanny/blob/main/scripts/conformance.py) verifies every expected verdict and warning against `tanny check --json`.
+`tanny` is tested against [Temporal Typing](https://github.com/soasme/temporal-typing)'s official checker conformance suite (`tests/temporal-typing/tests/checker` and `tests/temporal-typing/examples`, pinned as a Git submodule). [`scripts/conformance.py`](https://github.com/soasme/tanny/blob/main/scripts/conformance.py) verifies every expected verdict and warning against `tanny check --json`.
 
 See [CHANGELOG.md](https://github.com/soasme/tanny/blob/main/CHANGELOG.md) for release history.
 
@@ -253,11 +253,11 @@ See [CHANGELOG.md](https://github.com/soasme/tanny/blob/main/CHANGELOG.md) for r
 - [Manual](https://github.com/soasme/tanny/blob/main/docs/manual.md) — installation, CLI reference, import resolution, verdicts, diagnostic codes, JSON schema, exit codes, and CI setup.
 - [Architecture](https://github.com/soasme/tanny/blob/main/docs/architecture.md) — workspace crates, front-end pipeline, Python-to-TLA⁺ translation (`Py.tla`, body lowering, tagged `Assert`s, refinements, contracts), and conformance testing.
 - [Manyan Rust Crates](https://github.com/soasme/tanny/blob/main/docs/manyan-crate.md) — embedding Manyan in process from Rust via `manyan` and `manyan-sys`.
-- [Checker Specification](https://github.com/soasme/temporal-typing/blob/main/docs/checker.md) — upstream `temporal-typing` specification defining what a checker must accept, reject, check, and report.
+- [Checker Specification](https://github.com/soasme/temporal-typing/blob/main/docs/checker.md) — upstream Temporal Typing specification defining what a checker must accept, reject, check, and report.
 
 ## Related Projects
 
-- [temporal-typing](https://github.com/soasme/temporal-typing) — Temporal specification annotations for Python and the checker specification.
+- [Temporal Typing](https://github.com/soasme/temporal-typing) — Temporal specification annotations for Python and the checker specification.
 - [Manyan](https://github.com/soasme/manyan) — Fast, embeddable TLA⁺ model checker written in C11.
 
 ## License

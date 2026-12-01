@@ -6,7 +6,7 @@ that claim against something tanny does not share code with.
 
 | layer | run | what it checks tanny against |
 | --- | --- | --- |
-| conformance | `make conformance` | the verdicts temporal-typing's suite states, and tanny's own regressions |
+| conformance | `make conformance` | the verdicts Temporal Typing's suite states, and tanny's own regressions |
 | oracle | `make oracle` | Python itself: `tests/reference.py` runs each model's code in CPython |
 | fuzz | `make fuzz RUNS=5000 SEED=n` | the oracle on random specifications, and mutants that must not crash |
 | TLA⁺ models | `make tla`, `make tla-oracle` | models of tanny's logic, with bugs planted that each must catch |
@@ -21,14 +21,14 @@ minutes. It must pass before a push or a release.
 
 `scripts/conformance.py` checks each file's `Expected:` docstring:
 `name: PASS`, `name: FAIL kind name` or `name: ERROR code`. The suite's
-files are temporal-typing's (`tests/temporal-typing`, a submodule at a
+files are Temporal Typing's (`tests/temporal-typing`, a submodule at a
 release); `tests/regress/` are tanny's, one model a fixed bug. A verdict the
 suite does not expect is tanny's bug, unless `KNOWN` lists it with why.
 
 ## Oracle
 
 `tests/reference.py FILE MODEL` checks a model by running it: it imports
-the file, reads the model with temporal-typing's front-end, and explores
+the file, reads the model with Temporal Typing's front-end, and explores
 the states breadth-first in CPython, with TLC's meaning of a `.cfg`
 (each rule measured against TLC 1.8.0: a state outside the constraint is
 checked, not explored; a raise disables the step). What it skips (a
@@ -56,7 +56,7 @@ property, fairness, refinement, symmetry, more than 20000 states) it says.
 - `crash`: mutants of the suite's files; tanny exits 0, 1 or 2 within 60s,
   with no internal error. A mutant of a file that has no verdict in time
   itself (alone, `duplicate/a` is an unbounded counter) is not counted.
-- `frontend`: tanny's front-end against temporal-typing's, the reference
+- `frontend`: tanny's front-end against Temporal Typing's, the reference
   of checker.md §1, model by model, as the checker acts: a model the
   reference refuses, tanny refuses with one of its errors (line and code)
   or as `unsupported`; one it reads, tanny refuses only as `unsupported`;
@@ -129,9 +129,9 @@ TLC checks each of tanny's translations and must count the same states.
 
 ## Known gaps
 
-- The front-end is a port of temporal-typing's. On the suite's files they
+- The front-end is a port of Temporal Typing's. On the suite's files they
   agree, by model, and on their mutants: `fuzz.py frontend --runs 200`,
-  seeds 1 to 120, 0 of 28,680 differ against temporal-typing's main. A
+  seeds 1 to 120, 0 of 28,680 differ against Temporal Typing's main. A
   refined action's parameter tanny needs a domain for, the reference does
   not; tanny refuses it as unsupported.
 - TLA⁺ compares values of one kind only, tells a bool from an integer, and
