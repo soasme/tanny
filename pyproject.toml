@@ -1,6 +1,6 @@
 [project]
 name = "tanny"
-version = "0.3.0"
+version = "0.4.0"
 description = "Check Python's temporal typing: a model checker for temporal-typing specifications, in Rust, on Manyan."
 readme = "README.md"
 license = "MIT"
@@ -35,4 +35,4 @@ strip = true
 include = [{ path = "LICENSE", format = "sdist" }]
 
 [dependency-groups]
-dev = ["manyan==0.20.4", "temporal-typing==0.7.0"]
+dev = ["manyan==0.20.5", "temporal-typing==0.7.0"]

@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.4.0
+
+- Add `tanny mcp`, a Model Context Protocol server (2025-06-18) with `check` and `translate` tools that return the `--json` reports.
+- Version the `--json` reports (`schema_version: 1`) and publish their JSON Schemas in `docs/schemas/`.
+- Publish Windows `x86_64` wheels, built with MinGW-w64. On Windows a check runs with one worker.
+- Install with Homebrew from the tanny tap, with the pre-commit hook from `tanny-pre-commit`, or in CI with the `soasme/tanny` GitHub Action.
+- Publish the `tanny`, `tanny-cli`, `tanny-frontend` and `tanny-translate` crates on crates.io.
+- Call a helper function imported from another module from a predicate or a body (#1).
+- Report a helper's refused body at its own line, not as an internal Manyan error (#2).
+- Refuse a stored value whose elements are not of the declared type, where it is stored, instead of an internal Manyan error.
+- Use Manyan 0.20.5. Liveness now evaluates every condition on every state, as TLC does, so checks with properties are slower (`bench/two_phase.py` 1.58 s to 3.80 s).
+- Publish the docs at tanny.julin.ai, with `llms.txt`, `llms-full.txt` and links to Temporal Typing and Manyan.
+
+Release checks (racknerd, x86_64 Linux, 4 cores):
+
+- `make check`: 383/383 verdicts as expected; 53 regressions and 300
+  random specifications agree with Python.
+- `make fuzz RUNS=10000 SEED=20261203`: 10000 random specifications, 0
+  differ; 10000 mutants, no internal error, 3 timeouts, each of a model the
+  mutant made unbounded or large (`cap = 1000000000`, `x += -1`, an
+  unbounded `k: int`). The seed found the element type bug above, now a
+  regression.
+- `make tla-oracle`: Manyan and TLC agree on MCLowering (70545 states)
+  and MCPy (7214); 19/19 planted bugs found.
+- `make coverage`: 90.23% of lines (floor 89%).
+- `make bench`: re-measured on racknerd, now the reference machine
+  (counters 2.49 s, two_phase 3.75 s, `limits.py` read in 0.38 s).
+
 ## 0.3.0
 
 - Pass all 177 new Python conformance tests mirroring Manyan's tests/spec suite (`temporal-typing` 0.7.0).
