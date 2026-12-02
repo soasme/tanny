@@ -1,0 +1,72 @@
+name: "Tanny Model Check"
+description: "Run Tanny to model-check Python Temporal Typing specifications."
+branding:
+  icon: "check-circle"
+  color: "blue"
+
+inputs:
+  paths:
+    description: "Space-separated Python files or directories to check."
+    required: false
+    default: "."
+  root:
+    description: "Space-separated directories searched for absolute imports."
+    required: false
+    default: ""
+  model:
+    description: "Space-separated model names to check (checks all when empty)."
+    required: false
+    default: ""
+  workers:
+    description: "Number of worker processes expanding states per check."
+    required: false
+    default: "1"
+  version:
+    description: "Tanny version to install from PyPI (for example, 0.3.0). Latest when empty."
+    required: false
+    default: ""
+  args:
+    description: "Extra arguments passed to `tanny check` (for example, `--quiet` or `--json`)."
+    required: false
+    default: ""
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up uv
+      uses: astral-sh/setup-uv@v6
+
+    - name: Run tanny check
+      shell: bash
+      env:
+        INPUT_PATHS: ${{ inputs.paths }}
+        INPUT_ROOT: ${{ inputs.root }}
+        INPUT_MODEL: ${{ inputs.model }}
+        INPUT_WORKERS: ${{ inputs.workers }}
+        INPUT_VERSION: ${{ inputs.version }}
+        INPUT_ARGS: ${{ inputs.args }}
+      run: |
+        pkg="tanny"
+        if [ -n "$INPUT_VERSION" ]; then
+          pkg="tanny==$INPUT_VERSION"
+        fi
+        cmd=(uvx --from "$pkg" tanny check --workers "$INPUT_WORKERS")
+        if [ -n "$INPUT_ROOT" ]; then
+          read -r -a roots <<< "$INPUT_ROOT"
+          for r in "${roots[@]}"; do
+            cmd+=(--root "$r")
+          done
+        fi
+        if [ -n "$INPUT_MODEL" ]; then
+          read -r -a models <<< "$INPUT_MODEL"
+          for m in "${models[@]}"; do
+            cmd+=(--model "$m")
+          done
+        fi
+        if [ -n "$INPUT_ARGS" ]; then
+          read -r -a extra <<< "$INPUT_ARGS"
+          cmd+=("${extra[@]}")
+        fi
+        read -r -a paths <<< "$INPUT_PATHS"
+        cmd+=("${paths[@]}")
+        "${cmd[@]}"

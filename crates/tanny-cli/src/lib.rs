@@ -19,6 +19,8 @@ pub enum Command {
     Check(CheckArgs),
     /// Print the TLA+ a model is checked as.
     Translate(TranslateArgs),
+    /// Run a Model Context Protocol (MCP) server over stdio.
+    Mcp,
 }
 
 #[derive(Debug, Args)]

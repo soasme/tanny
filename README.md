@@ -21,8 +21,9 @@ Tanny is written in Rust and distributed as a self-contained CLI and Python pack
 - **Full specification coverage:** Implements the [Temporal Typing checker specification](https://github.com/soasme/temporal-typing/blob/main/docs/checker.md), checking assumptions, invariants, action invariants, temporal properties under weak and strong fairness, method-body conformance, frame conditions, assertions, function contracts, deadlocks, and refinements.
 - **Python-level counterexamples:** Reports failing traces in terms of Python actions, arguments, and state variables.
 - **In-process TLA⁺ model checking:** Embeds [Manyan](https://github.com/soasme/manyan) natively with deterministic multi-worker state exploration (`--workers`).
-- **CI-friendly output:** Supports human-readable output, `--quiet` filtering, structured `--json` reports, and standard exit codes.
+- **CI-friendly output:** Supports human-readable output, `--quiet` filtering, versioned `--json` reports ([check.v1.json](docs/schemas/check.v1.json), [translate.v1.json](docs/schemas/translate.v1.json)), and standard exit codes.
 - **Inspectable translation:** Emits the generated TLA⁺ modules and model configuration via `tanny translate`.
+- **MCP server:** Exposes `check` and `translate` to AI coding agents over stdio via `tanny mcp`.
 
 ## Installation
 
@@ -90,7 +91,7 @@ Each `Model(...)` discovered in the input paths receives one verdict (`PASS`, `F
 
 ## Usage
 
-`tanny` provides two subcommands: `check` and `translate`.
+`tanny` provides three subcommands: `check`, `translate`, and `mcp`.
 
 ### `tanny check`
 
@@ -143,6 +144,21 @@ and the errors outside every model as `unread`; it exits 2 if any is refused.
 tanny translate --json examples/die_hard.py
 ```
 
+### `tanny mcp`
+
+Run Tanny as a [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server over stdio, exposing `check` and `translate` to coding agents:
+
+```json
+{
+  "mcpServers": {
+    "tanny": {
+      "command": "uvx",
+      "args": ["tanny", "mcp"]
+    }
+  }
+}
+```
+
 ## Verdicts and Exit Codes
 
 `tanny check` assigns one verdict per model as defined in the [checker specification](https://github.com/soasme/temporal-typing/blob/main/docs/checker.md):
@@ -169,6 +185,7 @@ Passing `--json` writes a JSON object containing `verdicts`, top-level `diagnost
 
 ```json
 {
+  "schema_version": 1,
   "diagnostics": [],
   "unread": [],
   "verdicts": [

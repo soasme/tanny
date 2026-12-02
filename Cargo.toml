@@ -7,15 +7,18 @@ version = "0.3.0"
 edition = "2024"
 rust-version = "1.98"
 license = "MIT"
+documentation = "https://tanny.julin.ai"
 repository = "https://github.com/soasme/tanny"
 authors = ["Ju Lin <soasme@gmail.com>"]
+keywords = ["tla", "formal-methods", "model-checking", "verification", "python"]
+categories = ["command-line-utilities", "development-tools::testing"]
 
 [workspace.dependencies]
-tanny-cli = { path = "crates/tanny-cli" }
-tanny-frontend = { path = "crates/tanny-frontend" }
-tanny-translate = { path = "crates/tanny-translate" }
+tanny-cli = { version = "0.3.0", path = "crates/tanny-cli" }
+tanny-frontend = { version = "0.3.0", path = "crates/tanny-frontend" }
+tanny-translate = { version = "0.3.0", path = "crates/tanny-translate" }
 
-manyan = "0.20.3"
+manyan = "0.20.4"
 clap = { version = "4.5", features = ["derive"] }
 ruff_python_ast = "0.0.23"
 ruff_python_parser = "0.0.23"

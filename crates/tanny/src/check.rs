@@ -1,6 +1,6 @@
 //! `tanny check`: a verdict for each model (docs/checker.md §7, §8).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use manyan::{Options, Status, Value as Tla};
@@ -8,6 +8,41 @@ use serde::Serialize;
 use tanny_cli::{CheckArgs, TranslateArgs};
 use tanny_frontend::{Diagnostic, Model, Program, Severity, Type, Value};
 use tanny_translate::{Obligation, PRELUDE, Translation};
+
+/// Version of the `tanny check --json` and `tanny translate --json` schemas.
+pub const SCHEMA_VERSION: u32 = 1;
+
+#[derive(Debug, Serialize)]
+pub struct CheckReport {
+    pub schema_version: u32,
+    pub verdicts: Vec<Verdict>,
+    pub diagnostics: Vec<String>,
+    pub unread: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TranslateError {
+    pub code: String,
+    pub detail: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TranslatedModel {
+    pub model: String,
+    pub error: Option<TranslateError>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub modules: Option<Vec<(String, String)>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cfg: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TranslateReport {
+    pub schema_version: u32,
+    pub prelude: &'static str,
+    pub models: Vec<TranslatedModel>,
+    pub unread: Vec<String>,
+}
 
 #[derive(Debug, Serialize)]
 pub struct Verdict {
@@ -25,7 +60,7 @@ pub struct Verdict {
 }
 
 impl Verdict {
-    fn line(&self) -> String {
+    pub(crate) fn line(&self) -> String {
         let what = [self.kind.as_deref(), self.name.as_deref()].into_iter().flatten().collect::<Vec<_>>().join(" ");
         let mut out = format!("{} {}::{}  ", self.verdict, self.file, self.model);
         if !what.is_empty() {
@@ -50,7 +85,26 @@ fn diagnostic(d: &Diagnostic) -> String {
     format!("{}: {} {}", d.loc, d.code, d.message)
 }
 
+pub fn check_report(paths: &[PathBuf], roots: &[PathBuf], models: &[String], workers: u32) -> CheckReport {
+    let program = tanny_frontend::load(paths, roots);
+    let mut verdicts = Vec::new();
+    for model in &program.models {
+        if !models.is_empty() && !models.contains(&model.name) {
+            continue;
+        }
+        verdicts.push(verdict(&program, model, workers));
+    }
+    let diagnostics = program.diagnostics.iter().map(diagnostic).collect();
+    let unread = unread(&program).into_iter().map(diagnostic).collect();
+    CheckReport { schema_version: SCHEMA_VERSION, verdicts, diagnostics, unread }
+}
+
 pub fn check(args: &CheckArgs) -> ExitCode {
+    if args.json {
+        let report = check_report(&args.paths, &args.root, &args.model, args.workers);
+        println!("{}", serde_json::to_string_pretty(&report).expect("json"));
+        return check_exit_code(&report);
+    }
     let program = tanny_frontend::load(&args.paths, &args.root);
     let mut verdicts = Vec::new();
     for model in &program.models {
@@ -58,22 +112,14 @@ pub fn check(args: &CheckArgs) -> ExitCode {
             continue;
         }
         let v = verdict(&program, model, args.workers);
-        if !args.json && !(args.quiet && v.verdict == "PASS") {
+        if !(args.quiet && v.verdict == "PASS") {
             println!("{}", v.line());
         }
         verdicts.push(v);
     }
     let unread = unread(&program);
-    if !args.json {
-        for d in &unread {
-            println!("{}", diagnostic(d));
-        }
-    }
-    if args.json {
-        let diagnostics: Vec<String> = program.diagnostics.iter().map(diagnostic).collect();
-        let unread: Vec<String> = unread.iter().map(|d| diagnostic(d)).collect();
-        let out = serde_json::json!({ "verdicts": verdicts, "diagnostics": diagnostics, "unread": unread });
-        println!("{}", serde_json::to_string_pretty(&out).expect("json"));
+    for d in &unread {
+        println!("{}", diagnostic(d));
     }
     if verdicts.iter().any(|v| v.verdict == "ERROR") || !unread.is_empty() {
         ExitCode::from(2)
@@ -84,10 +130,23 @@ pub fn check(args: &CheckArgs) -> ExitCode {
     }
 }
 
+fn check_exit_code(report: &CheckReport) -> ExitCode {
+    if report.verdicts.iter().any(|v| v.verdict == "ERROR") || !report.unread.is_empty() {
+        ExitCode::from(2)
+    } else if report.verdicts.iter().any(|v| v.verdict == "FAIL") {
+        ExitCode::from(1)
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
 pub fn translate(args: &TranslateArgs) -> ExitCode {
     let program = tanny_frontend::load(std::slice::from_ref(&args.path), &args.root);
     if args.json {
-        return translate_json(&program, args.model.as_deref());
+        let report = translate_report_of(&program, args.model.as_deref());
+        let refused = report.models.iter().any(|m| m.error.is_some()) || !report.unread.is_empty();
+        println!("{}", serde_json::to_string_pretty(&report).expect("json"));
+        return if refused { ExitCode::from(2) } else { ExitCode::SUCCESS };
     }
     let name = args.model.as_deref().expect("a model, without --json");
     let Some(model) = program.models.iter().find(|m| m.name == name) else {
@@ -116,25 +175,32 @@ pub fn translate(args: &TranslateArgs) -> ExitCode {
     }
 }
 
+pub fn translate_report(path: &Path, roots: &[PathBuf], only: Option<&str>) -> TranslateReport {
+    let program = tanny_frontend::load(&[path.to_path_buf()], roots);
+    translate_report_of(&program, only)
+}
+
 /// Each model's modules and configuration, or the error that refused it;
 /// the prelude once, and what no model holds.
-fn translate_json(program: &Program, only: Option<&str>) -> ExitCode {
+fn translate_report_of(program: &Program, only: Option<&str>) -> TranslateReport {
     let mut models = Vec::new();
     for model in program.models.iter().filter(|m| only.is_none_or(|n| m.name == n)) {
-        let refused = |code: &str, path: &Path, line: usize, message: &str| serde_json::json!({ "model": model.name, "error": { "code": code, "detail": format!("{}:{line}: {message}", relative(path)) } });
+        let refused = |code: &str, path: &Path, line: usize, message: &str| TranslatedModel {
+            model: model.name.clone(),
+            error: Some(TranslateError { code: code.to_string(), detail: format!("{}:{line}: {message}", relative(path)) }),
+            modules: None,
+            cfg: None,
+        };
         models.push(match program.errors_of(model).first() {
             Some(d) => refused(d.code, &d.loc.path, d.loc.line, &d.message),
             None => match tanny_translate::translate(program, model) {
-                Ok(t) => serde_json::json!({ "model": model.name, "error": null, "modules": t.modules, "cfg": t.cfg }),
+                Ok(t) => TranslatedModel { model: model.name.clone(), error: None, modules: Some(t.modules), cfg: Some(t.cfg) },
                 Err(tanny_translate::Error::User { code, loc, message }) => refused(code, &loc.path, loc.line, &message),
             },
         });
     }
-    let unread: Vec<String> = unread(program).into_iter().map(diagnostic).collect();
-    let refused = models.iter().any(|m| !m["error"].is_null()) || !unread.is_empty();
-    let out = serde_json::json!({ "prelude": PRELUDE, "models": models, "unread": unread });
-    println!("{}", serde_json::to_string_pretty(&out).expect("json"));
-    if refused { ExitCode::from(2) } else { ExitCode::SUCCESS }
+    let unread = unread(program).into_iter().map(diagnostic).collect();
+    TranslateReport { schema_version: SCHEMA_VERSION, prelude: PRELUDE, models, unread }
 }
 
 /// An error outside every model, as a file that does not compile: none of its models is read.

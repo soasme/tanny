@@ -17,6 +17,9 @@ uvx tanny check examples/
 
 # Or install into a Python environment
 pip install tanny
+
+# Or install with Cargo (once published to crates.io)
+cargo install tanny
 ```
 
 When installed into a Python environment, `tanny` is available both as the `tanny` executable and as `python -m tanny`.
@@ -41,6 +44,7 @@ tanny <COMMAND>
 Commands:
   check      Check every model in the files and directories given
   translate  Print the TLA+ a model is checked as
+  mcp        Run a Model Context Protocol (MCP) server over stdio
   help       Print this message or the help of the given subcommand(s)
 
 Options:
@@ -98,6 +102,32 @@ tanny translate [--root <DIR>] <PATH> <MODEL>
 `tanny translate` writes each module (`Main.tla`, plus any refined abstract specification modules) and `Main.cfg` to stdout separated by TLA⁺ comments (`\* Main.tla`, `\* Main.cfg`). If the model is not found or has frontend or translation errors, diagnostics are written to stderr and `tanny` exits with status `2`.
 
 Note that the emitted `Main.tla` extends the built-in `Py` prelude module (`crates/tanny-translate/src/Py.tla`), which defines Python-compatible operators (`PyDiv`, `PyMod`, `PyIx`, `PySlice`, etc.).
+
+### `tanny mcp`
+
+Run Tanny as a [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server over newline-delimited JSON-RPC 2.0 on standard input and output:
+
+```sh
+tanny mcp
+```
+
+Example MCP client configuration:
+
+```json
+{
+  "mcpServers": {
+    "tanny": {
+      "command": "uvx",
+      "args": ["tanny", "mcp"]
+    }
+  }
+}
+```
+
+The server exposes two tools whose `structuredContent` matches the versioned `--json` schemas:
+
+- `check`: Model-check Python files/directories (`paths`) or inline Python source (`source`, optional `file` label), with optional `root`, `models`, and `workers`.
+- `translate`: Translate models in a Python file (`path`) or inline Python source (`source`, optional `file` label), with optional `model` and `root`.
 
 ## File Discovery and Import Resolution
 
@@ -204,11 +234,13 @@ Diagnostics are reported either as an `ERROR` verdict's `kind` or in a verdict's
 
 ## JSON Output
 
-With `--json`, `tanny check` prints a single JSON object to stdout:
+With `--json`, `tanny check` prints a single JSON object to stdout (formal JSON Schema: [schemas/check.v1.json](schemas/check.v1.json)):
 
 ```json
 {
+  "schema_version": 1,
   "diagnostics": [],
+  "unread": [],
   "verdicts": [
     {
       "file": "examples/bank_account.py",
@@ -224,11 +256,13 @@ With `--json`, `tanny check` prints a single JSON object to stdout:
 }
 ```
 
-### Schema
+### Check Schema (`v1`)
 
 | Field | Type | Description |
 | --- | --- | --- |
+| `schema_version` | `1` | Schema version integer. Additive fields may be added within v1; breaking changes increment `schema_version`. |
 | `diagnostics` | `string[]` | All program-level frontend diagnostics formatted as `<path>:<line>:<col>: <code> <message>`. |
+| `unread` | `string[]` | Errors outside every model (for example, a file that failed to parse), formatted as `<path>:<line>:<col>: <code> <message>`. |
 | `verdicts` | `object[]` | One entry per checked model. |
 | `verdicts[].file` | `string` | Path to the file declaring the model (relative to the current working directory when possible). |
 | `verdicts[].model` | `string` | Name of the `Model` variable. |
@@ -238,6 +272,17 @@ With `--json`, `tanny check` prints a single JSON object to stdout:
 | `verdicts[].detail` | `string` | Summary (`PASS`), failure detail (`FAIL`), or diagnostic message (`ERROR`). |
 | `verdicts[].warnings` | `string[]` | Deduplicated warning codes associated with the model. |
 | `verdicts[].trace` | `string[]` | Counterexample steps in Python syntax (`FAIL` only; empty otherwise). |
+
+### Translate Schema (`v1`)
+
+`tanny translate --json` emits a JSON object conforming to [schemas/translate.v1.json](schemas/translate.v1.json):
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `schema_version` | `1` | Schema version integer. |
+| `prelude` | `string` | The built-in `Py.tla` prelude module. |
+| `models` | `object[]` | One entry per selected model (`model`, `error`, and on success `modules` and `cfg`). |
+| `unread` | `string[]` | Errors outside every model. |
 
 ## Exit Codes
 
@@ -249,7 +294,9 @@ With `--json`, `tanny check` prints a single JSON object to stdout:
 
 ## CI Integration
 
-Example GitHub Actions workflow using `uvx`:
+### GitHub Actions
+
+Use the composite action published in this repository:
 
 ```yaml
 name: Verify temporal specs
@@ -261,8 +308,31 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: soasme/tanny@v0.3.0
+        with:
+          root: src/
+          paths: specs/
+          workers: "4"
+```
+
+Or run directly with `uvx`:
+
+```yaml
       - uses: astral-sh/setup-uv@v6
       - run: uvx tanny check --root src/ specs/
+```
+
+### Pre-commit
+
+Add Tanny to `.pre-commit-config.yaml`:
+
+```yaml
+repos:
+  - repo: https://github.com/soasme/tanny
+    rev: v0.3.0
+    hooks:
+      - id: tanny
+        args: [--root, src/]
 ```
 
 For larger state spaces, pass `--workers 4` (or the runner's core count) to parallelize state exploration deterministically across worker processes.

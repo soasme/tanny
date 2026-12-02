@@ -41,7 +41,35 @@ fn a_construct_outside_python_a_checker_accepts_is_an_error() {
     let out = Command::new(env!("CARGO_BIN_EXE_tanny")).args(["check", "--json"]).arg(&path).output().unwrap();
     let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(out.status.code(), Some(2));
+    assert_eq!(json["schema_version"], 1);
     assert_eq!(json["verdicts"][0]["kind"], "unsupported");
+}
+
+#[test]
+fn translate_json_emits_versioned_schema() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("counter.py");
+    std::fs::write(&path, SPEC).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_tanny")).args(["translate", "--json"]).arg(&path).output().unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(json["schema_version"], 1);
+    assert!(json["prelude"].is_string());
+    assert_eq!(json["models"][0]["model"], "model");
+    assert!(json["models"][0]["error"].is_null());
+    assert!(json["models"][0]["modules"].is_array());
+    assert!(json["models"][0]["cfg"].is_string());
+    assert_eq!(json["unread"], serde_json::json!([]));
+}
+
+#[test]
+fn published_json_schemas_are_valid_json() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for name in ["check.v1.json", "translate.v1.json"] {
+        let raw = std::fs::read_to_string(root.join("docs/schemas").join(name)).unwrap();
+        let schema: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(schema["properties"]["schema_version"]["const"], 1, "{name}");
+    }
 }
 
 #[test]
