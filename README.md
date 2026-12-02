@@ -27,7 +27,7 @@ Tanny is written in Rust and distributed as a self-contained CLI and Python pack
 
 ## Installation
 
-Prebuilt wheels are published to PyPI for Linux (`x86_64`, `aarch64`) and macOS (`arm64`, `x86_64`), requiring Python 3.10 or later.
+Prebuilt wheels are published to PyPI for Linux (`x86_64`, `aarch64`) macOS (`arm64`, `x86_64`), and Windows (`x86_64`), requiring Python 3.10 or later. On Windows a check runs with one worker: `--workers` is accepted and has no effect.
 
 Install globally with [uv](https://docs.astral.sh/uv/):
 

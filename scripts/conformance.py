@@ -40,7 +40,7 @@ def main(argv):
             want = expected(path)
             if not want:
                 continue
-            run = subprocess.run([tanny, "check", "--json", "--root", str(path.parent), str(path)], capture_output=True, text=True)
+            run = subprocess.run([tanny, "check", "--json", "--root", str(path.parent), str(path)], capture_output=True, encoding="utf-8")
             got = {v["model"]: v for v in json.loads(run.stdout)["verdicts"]}
             for name, (verdict, warns) in want.items():
                 total += 1

@@ -6,7 +6,7 @@ This manual covers installation, CLI commands and flags, file and import resolut
 
 ## Installation
 
-Prebuilt wheels are published on PyPI for Linux (`x86_64`, `aarch64`) and macOS (`arm64`, `x86_64`), supporting Python 3.10 and later.
+Prebuilt wheels are published on PyPI for Linux (`x86_64`, `aarch64`) macOS (`arm64`, `x86_64`), and Windows (`x86_64`), supporting Python 3.10 and later. On Windows a check runs with one worker: `--workers` is accepted and has no effect.
 
 ```sh
 # Install as a standalone CLI tool with uv

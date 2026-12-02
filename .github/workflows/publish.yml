@@ -123,6 +123,41 @@ jobs:
           name: dist-macos
           path: dist/*.whl
 
+  # Manyan's C builds on Windows with MinGW-w64, so the wheel is for
+  # x86_64-pc-windows-gnu. It is tested from Windows' own Python, outside MSYS2.
+  windows:
+    needs: version
+    runs-on: windows-latest
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          path-type: inherit
+          install: mingw-w64-x86_64-gcc
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
+      - uses: astral-sh/setup-uv@v6
+      - shell: msys2 {0}
+        run: uvx maturin build --release --locked --out dist --target x86_64-pc-windows-gnu
+      - run: |
+          uv venv .smoke
+          uv pip install --python .smoke\Scripts\python.exe (Get-Item dist\*.whl)
+          .smoke\Scripts\tanny.exe --version
+          if ($LASTEXITCODE) { exit 1 }
+          .smoke\Scripts\python.exe -m tanny --version
+          if ($LASTEXITCODE) { exit 1 }
+          python scripts\conformance.py .smoke\Scripts\tanny.exe tests\temporal-typing\tests\checker tests\temporal-typing\examples
+          if ($LASTEXITCODE) { exit 1 }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-windows
+          path: dist/*.whl
+
   sdist:
     needs: version
     runs-on: ubuntu-latest
@@ -141,7 +176,7 @@ jobs:
 
   pypi:
     if: github.ref_type == 'tag'
-    needs: [version, check, linux, macos, sdist]
+    needs: [version, check, linux, macos, windows, sdist]
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
@@ -160,7 +195,7 @@ jobs:
 
   release:
     if: github.ref_type == 'tag'
-    needs: [version, check, linux, macos, sdist, pypi]
+    needs: [version, check, linux, macos, windows, sdist, pypi]
     runs-on: ubuntu-latest
     permissions:
       contents: write
