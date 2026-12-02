@@ -62,7 +62,8 @@ coverage:
 	$(PY) tests/fuzz.py replay $(COV)/release/tanny tests/regress/*.py; \
 	$(PY) tests/fuzz.py matrix $(COV)/release/tanny > /dev/null; \
 	$(PY) tests/fuzz.py diff $(COV)/release/tanny --runs $(RUNS) --seed $(SEED); \
-	$(PY) tests/fuzz.py frontend $(COV)/release/tanny --runs $(RUNS) --seed $(SEED) > /dev/null || true
+	$(PY) tests/fuzz.py frontend $(COV)/release/tanny --runs $(RUNS) --seed $(SEED) > /dev/null || true; \
+	$(COV)/release/tanny mcp < tests/mcp/session.jsonl > /dev/null
 	$(LLVM)llvm-profdata merge -sparse $(COV)/prof/*.profraw -o $(COV)/tanny.profdata
 	$(LLVM)llvm-cov show $(COV)/release/tanny -instr-profile=$(COV)/tanny.profdata --sources $(wildcard crates/*/src/*.rs) > $(COV)/lines.txt
 	$(LLVM)llvm-cov report $(COV)/release/tanny -instr-profile=$(COV)/tanny.profdata --sources $(wildcard crates/*/src/*.rs) \
