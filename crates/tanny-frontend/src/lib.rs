@@ -31,6 +31,9 @@ pub struct Program {
     /// Each module's names for temporal_typing's members, as `prime` or
     /// `u` of `import unchanged as u`: (file, name, member).
     pub lib: Vec<(PathBuf, String, String)>,
+    /// Each module's names for functions of other modules, as `bump` of
+    /// `from helpers import bump`: (file, name, the function's qualname).
+    pub imported: Vec<(PathBuf, String, String)>,
 }
 
 impl Program {
@@ -45,6 +48,12 @@ impl Program {
 
     pub fn global(&self, path: &Path, name: &str) -> Option<&Result<Value, String>> {
         self.globals.iter().find(|g| g.0 == path && g.1 == name).map(|g| &g.2)
+    }
+
+    /// The function of another module a module's name is, if it is one.
+    pub fn imported(&self, path: &Path, name: &str) -> Option<&Function> {
+        let qualname = self.imported.iter().find(|i| i.0 == path && i.1 == name).map(|i| i.2.as_str())?;
+        self.function(qualname)
     }
 
     /// The member of temporal_typing a module's name is, if it is one.

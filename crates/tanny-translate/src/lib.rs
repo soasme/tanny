@@ -186,7 +186,7 @@ impl<'p> T<'p> {
 
     pub(crate) fn function_named(&self, cx: &Cx, name: &str) -> Option<&'p Function> {
         let module = self.program.modules.iter().find(|m| m.0 == cx.path).map(|m| m.1.as_str())?;
-        self.program.function(&format!("{module}.{name}"))
+        self.program.function(&format!("{module}.{name}")).or_else(|| self.program.imported(&cx.path, name))
     }
 
     /// Define a module-level function as an operator, once.
