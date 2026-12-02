@@ -162,9 +162,14 @@ pub fn translate(program: &Program, model: &Model) -> Result<Translation> {
         model_values_in(v, &mut mv);
     }
     *t.model_values.borrow_mut() = mv;
-    match model.unit.as_ref().expect("a model without errors has a unit") {
-        Unit::Spec(q) => t.spec_model(program.spec(q).expect("read")),
-        Unit::Contract(q) => t.contract_model(program.function(q).expect("read")),
+    let translation = match model.unit.as_ref().expect("a model without errors has a unit") {
+        Unit::Spec(q) => t.spec_model(program.spec(q).expect("read"))?,
+        Unit::Contract(q) => t.contract_model(program.function(q).expect("read"))?,
+    };
+    // a function called that has no operator: its body's error is the model's
+    match t.function_errors.into_inner().into_iter().next() {
+        Some(e) => Err(e),
+        None => Ok(translation),
     }
 }
 
@@ -706,9 +711,6 @@ impl<'p> T<'p> {
             guard.push(self.pred(None, r, &names, Pred::State, false)?);
         }
         self.need_function(f);
-        if let Some(e) = self.function_errors.borrow_mut().pop() {
-            return Err(e);
-        }
         let mut defs = Vec::new();
         let mut init = Vec::new();
         for p in &f.params {
