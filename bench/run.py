@@ -115,9 +115,9 @@ def main() -> int:
         "<!-- results -->",
         "",
         f"Measured on {platform.machine()} {platform.system()} {platform.release()}, best of {args.runs} runs, wall-clock seconds, one worker"
-        + (", each state count confirmed by TLC on tanny's translation." if args.tlc else "."),
+        + (", each state count confirmed by TLC on Tanny's translation." if args.tlc else "."),
         "",
-        "| spec | verdict | distinct states | tanny |",
+        "| spec | verdict | distinct states | Tanny |",
         "|---|---|---:|---:|",
     ]
     lines += [f"| {name} | {said} | {states} | {t:.2f} |" for name, said, states, t in rows]
