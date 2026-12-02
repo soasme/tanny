@@ -321,12 +321,12 @@ Or run directly with `uvx`:
 
 ### Pre-commit
 
-Add Tanny to `.pre-commit-config.yaml`:
+Add Tanny to `.pre-commit-config.yaml`. The hook lives in [tanny-pre-commit](https://github.com/soasme/tanny-pre-commit), which installs Tanny's prebuilt wheel; each tag `vX.Y.Z` runs Tanny `X.Y.Z`:
 
 ```yaml
 repos:
-  - repo: https://github.com/soasme/tanny
-    rev: v0.4.0
+  - repo: https://github.com/soasme/tanny-pre-commit
+    rev: v0.3.0
     hooks:
       - id: tanny
         args: [--root, src/]

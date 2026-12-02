@@ -60,3 +60,6 @@ by the task and do not require repeated confirmation.
    `make bench` and commit the report.
 5. CHANGELOG.md says what changed, and the numbers of 1 to 4.
 6. Tag and publish only with the maintainer's approval.
+7. After PyPI has the release, bump
+   [tanny-pre-commit](https://github.com/soasme/tanny-pre-commit) to it
+   (its README says how).

@@ -1,7 +1,0 @@
-- id: tanny
-  name: tanny check
-  description: Model-check Python Temporal Typing specifications with Tanny.
-  entry: tanny check
-  language: python
-  types: [python]
-  require_serial: true
