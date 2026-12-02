@@ -47,6 +47,13 @@ Or install into a Python environment with `pip`:
 pip install tanny
 ```
 
+Or with [Homebrew](https://brew.sh), built from source:
+
+```sh
+brew tap soasme/tanny https://github.com/soasme/tanny
+brew install tanny
+```
+
 When installed in a Python environment, `tanny` can also be invoked as a module:
 
 ```sh

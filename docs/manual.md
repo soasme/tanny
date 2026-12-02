@@ -19,6 +19,13 @@ uvx tanny check examples/
 pip install tanny
 ```
 
+Or with [Homebrew](https://brew.sh), built from source:
+
+```sh
+brew tap soasme/tanny https://github.com/soasme/tanny
+brew install tanny
+```
+
 When installed into a Python environment, `tanny` is available both as the `tanny` executable and as `python -m tanny`.
 
 ### Building from source
