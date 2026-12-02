@@ -178,6 +178,29 @@ fn never_equal(a: &Type, b: &Type) -> bool {
     matches!((kind(a), kind(b)), (Some(x), Some(y)) if x != y)
 }
 
+/// Whether some value of `ty` is no value of `declared`, down to the
+/// elements of a collection: `(1, (2,))` is no `tuple[int, ...]`.
+fn not_of(declared: &Type, ty: &Type) -> bool {
+    let parts = |t: &Type| match t.bare() {
+        Type::Union(ps) => ps.clone(),
+        t => vec![t.clone()],
+    };
+    let declared = parts(declared);
+    !declared.is_empty() && parts(ty).iter().any(|v| declared.iter().all(|d| apart(d, v)))
+}
+
+fn apart(d: &Type, v: &Type) -> bool {
+    never_equal(d, v)
+        || is_int(d) && is_bool(v)
+        || is_bool(d) && is_int(v)
+        || match (d.bare(), v.bare()) {
+            (Type::Seq { elem: a, list: x }, Type::Seq { elem: b, list: y }) => x == y && not_of(a, b),
+            (Type::Set { elem: a, .. }, Type::Set { elem: b, .. }) => not_of(a, b),
+            (Type::Dict(ak, av), Type::Dict(bk, bv)) => not_of(ak, bk) || not_of(av, bv),
+            _ => false,
+        }
+}
+
 impl<'p> T<'p> {
     pub(crate) fn unsupported(&self, cx: &Cx, at: &impl Ranged, what: impl Into<String>) -> crate::Error {
         crate::Error::User { code: "unsupported", loc: self.program.locate(&cx.path, at.range().start().to_usize()), message: what.into() }
@@ -239,13 +262,7 @@ impl<'p> T<'p> {
     /// A value stored is of its declared type: Python fails only where the
     /// value is used, Manyan wherever it is, and a bool is not its integer.
     pub(crate) fn of_type(&self, cx: &Cx, at: &impl Ranged, declared: &Type, ty: &Type) -> Result<()> {
-        let parts = |t: &Type| match t.bare() {
-            Type::Union(ps) => ps.clone(),
-            t => vec![t.clone()],
-        };
-        let apart = |d: &Type, v: &Type| never_equal(d, v) || is_int(d) && is_bool(v) || is_bool(d) && is_int(v);
-        let declared = parts(declared);
-        if !declared.is_empty() && parts(ty).iter().any(|v| declared.iter().all(|d| apart(d, v))) {
+        if not_of(declared, ty) {
             return Err(self.unsupported(cx, at, "a value not of its declared type"));
         }
         Ok(())
