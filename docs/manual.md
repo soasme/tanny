@@ -17,9 +17,6 @@ uvx tanny check examples/
 
 # Or install into a Python environment
 pip install tanny
-
-# Or install with Cargo (once published to crates.io)
-cargo install tanny
 ```
 
 When installed into a Python environment, `tanny` is available both as the `tanny` executable and as `python -m tanny`.
@@ -124,10 +121,10 @@ Example MCP client configuration:
 }
 ```
 
-The server exposes two tools whose `structuredContent` matches the versioned `--json` schemas:
+The server exposes two tools whose `structuredContent` is the same report as `--json`:
 
-- `check`: Model-check Python files/directories (`paths`) or inline Python source (`source`, optional `file` label), with optional `root`, `models`, and `workers`.
-- `translate`: Translate models in a Python file (`path`) or inline Python source (`source`, optional `file` label), with optional `model` and `root`.
+- `check`: `paths`, with optional `root`, `models`, and `workers`.
+- `translate`: `path`, with optional `root` and `model`.
 
 ## File Discovery and Import Resolution
 
@@ -308,7 +305,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: soasme/tanny@v0.3.0
+      - uses: soasme/tanny@v0.4.0
         with:
           root: src/
           paths: specs/
@@ -329,7 +326,7 @@ Add Tanny to `.pre-commit-config.yaml`:
 ```yaml
 repos:
   - repo: https://github.com/soasme/tanny
-    rev: v0.3.0
+    rev: v0.4.0
     hooks:
       - id: tanny
         args: [--root, src/]

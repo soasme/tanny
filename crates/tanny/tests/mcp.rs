@@ -67,15 +67,17 @@ fn run_mcp(messages: &[Value]) -> Vec<Value> {
 #[test]
 fn mcp_initialize_list_and_call_tools() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("counter.py");
-    std::fs::write(&path, FAILING_SPEC).unwrap();
+    let failing = dir.path().join("failing.py");
+    let passing = dir.path().join("passing.py");
+    std::fs::write(&failing, FAILING_SPEC).unwrap();
+    std::fs::write(&passing, PASSING_SPEC).unwrap();
 
     let responses = run_mcp(&[
         json!({
             "jsonrpc": "2.0",
             "id": 1,
             "method": "initialize",
-            "params": { "protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": { "name": "test", "version": "0.1" } }
+            "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "0.1" } }
         }),
         json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
         json!({ "jsonrpc": "2.0", "id": 2, "method": "ping" }),
@@ -84,19 +86,19 @@ fn mcp_initialize_list_and_call_tools() {
             "jsonrpc": "2.0",
             "id": 4,
             "method": "tools/call",
-            "params": { "name": "check", "arguments": { "paths": [path.to_str().unwrap()] } }
+            "params": { "name": "check", "arguments": { "paths": [failing] } }
         }),
         json!({
             "jsonrpc": "2.0",
             "id": 5,
             "method": "tools/call",
-            "params": { "name": "check", "arguments": { "source": PASSING_SPEC, "file": "ok.py" } }
+            "params": { "name": "check", "arguments": { "paths": [passing] } }
         }),
         json!({
             "jsonrpc": "2.0",
             "id": 6,
             "method": "tools/call",
-            "params": { "name": "translate", "arguments": { "source": PASSING_SPEC, "file": "ok.py", "model": "model" } }
+            "params": { "name": "translate", "arguments": { "path": passing, "model": "model" } }
         }),
     ]);
 
@@ -104,7 +106,7 @@ fn mcp_initialize_list_and_call_tools() {
     assert_eq!(responses.len(), 6);
 
     assert_eq!(responses[0]["id"], 1);
-    assert_eq!(responses[0]["result"]["protocolVersion"], "2025-03-26");
+    assert_eq!(responses[0]["result"]["protocolVersion"], "2025-06-18");
     assert_eq!(responses[0]["result"]["serverInfo"]["name"], "tanny");
 
     assert_eq!(responses[1]["id"], 2);
@@ -123,13 +125,12 @@ fn mcp_initialize_list_and_call_tools() {
     assert_eq!(check_fail["structuredContent"]["verdicts"][0]["name"], "small");
     assert!(check_fail["content"][0]["text"].as_str().unwrap().contains("4. inc(): n=3"));
 
-    // Inline source check -> PASS with clean filename label
+    // A passing model -> PASS
     let check_pass = &responses[4]["result"];
     assert_eq!(check_pass["isError"], false);
-    assert_eq!(check_pass["structuredContent"]["verdicts"][0]["file"], "ok.py");
     assert_eq!(check_pass["structuredContent"]["verdicts"][0]["verdict"], "PASS");
 
-    // Inline source translate -> TLA+ modules and cfg
+    // Translate -> TLA+ modules and cfg
     let translated = &responses[5]["result"];
     assert_eq!(translated["isError"], false);
     assert_eq!(translated["structuredContent"]["schema_version"], 1);
@@ -158,7 +159,7 @@ fn mcp_reports_invalid_requests_and_tool_arguments() {
             "jsonrpc": "2.0",
             "id": 4,
             "method": "tools/call",
-            "params": { "name": "check", "arguments": { "source": PASSING_SPEC, "file": "../escape.py" } }
+            "params": { "name": "check", "arguments": { "paths": ["a.py"], "source": "x = 1" } }
         }),
     ]);
 

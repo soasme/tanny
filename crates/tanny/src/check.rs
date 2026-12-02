@@ -85,14 +85,14 @@ fn diagnostic(d: &Diagnostic) -> String {
     format!("{}: {} {}", d.loc, d.code, d.message)
 }
 
-pub fn check_report(paths: &[PathBuf], roots: &[PathBuf], models: &[String], workers: u32) -> CheckReport {
+/// Check each selected model, telling `each` its verdict as soon as it is found.
+pub fn check_report(paths: &[PathBuf], roots: &[PathBuf], models: &[String], workers: u32, mut each: impl FnMut(&Verdict)) -> CheckReport {
     let program = tanny_frontend::load(paths, roots);
     let mut verdicts = Vec::new();
-    for model in &program.models {
-        if !models.is_empty() && !models.contains(&model.name) {
-            continue;
-        }
-        verdicts.push(verdict(&program, model, workers));
+    for model in program.models.iter().filter(|m| models.is_empty() || models.contains(&m.name)) {
+        let v = verdict(&program, model, workers);
+        each(&v);
+        verdicts.push(v);
     }
     let diagnostics = program.diagnostics.iter().map(diagnostic).collect();
     let unread = unread(&program).into_iter().map(diagnostic).collect();
@@ -100,37 +100,18 @@ pub fn check_report(paths: &[PathBuf], roots: &[PathBuf], models: &[String], wor
 }
 
 pub fn check(args: &CheckArgs) -> ExitCode {
-    if args.json {
-        let report = check_report(&args.paths, &args.root, &args.model, args.workers);
-        println!("{}", serde_json::to_string_pretty(&report).expect("json"));
-        return check_exit_code(&report);
-    }
-    let program = tanny_frontend::load(&args.paths, &args.root);
-    let mut verdicts = Vec::new();
-    for model in &program.models {
-        if !args.model.is_empty() && !args.model.contains(&model.name) {
-            continue;
-        }
-        let v = verdict(&program, model, args.workers);
-        if !(args.quiet && v.verdict == "PASS") {
+    let report = check_report(&args.paths, &args.root, &args.model, args.workers, |v| {
+        if !args.json && !(args.quiet && v.verdict == "PASS") {
             println!("{}", v.line());
         }
-        verdicts.push(v);
-    }
-    let unread = unread(&program);
-    for d in &unread {
-        println!("{}", diagnostic(d));
-    }
-    if verdicts.iter().any(|v| v.verdict == "ERROR") || !unread.is_empty() {
-        ExitCode::from(2)
-    } else if verdicts.iter().any(|v| v.verdict == "FAIL") {
-        ExitCode::from(1)
+    });
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&report).expect("json"));
     } else {
-        ExitCode::SUCCESS
+        for d in &report.unread {
+            println!("{d}");
+        }
     }
-}
-
-fn check_exit_code(report: &CheckReport) -> ExitCode {
     if report.verdicts.iter().any(|v| v.verdict == "ERROR") || !report.unread.is_empty() {
         ExitCode::from(2)
     } else if report.verdicts.iter().any(|v| v.verdict == "FAIL") {
