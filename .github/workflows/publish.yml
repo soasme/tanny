@@ -35,6 +35,9 @@ jobs:
               echo "::error::Cargo.toml $dep says $dep_ver, but pyproject.toml says $version"; exit 1
             fi
           done
+          if ! grep -q "tag: \"v$version\"" Formula/tanny.rb; then
+            echo "::error::Formula/tanny.rb does not build v$version"; exit 1
+          fi
           if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
             echo "::error::tag $GITHUB_REF_NAME does not match version $version"; exit 1
           fi

@@ -58,7 +58,9 @@ by the task and do not require repeated confirmation.
 4. `make bench-check` on the machine of `docs/benchmark.md`: 0 worse. A
    slower release, or new specs in `bench/`, is the maintainer's call; then
    `make bench` and commit the report.
-5. CHANGELOG.md says what changed, and the numbers of 1 to 4.
+5. CHANGELOG.md says what changed, and the numbers of 1 to 4. The version
+   is the same in pyproject.toml, Cargo.toml (the workspace and its three
+   crate dependencies), and the tag of Formula/tanny.rb; publish.yml checks.
 6. Tag and publish only with the maintainer's approval.
 7. After PyPI has the release, bump
    [tanny-pre-commit](https://github.com/soasme/tanny-pre-commit) to it
