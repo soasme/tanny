@@ -113,3 +113,38 @@ fn a_runtime_failure_after_a_list_is_emptied_is_named_for_its_action() {
     assert_eq!(code, Some(1), "{text}");
     assert!(text.contains("FAIL emptied.rs::model  runtime tick: integer overflow"), "{text}");
 }
+
+#[test]
+fn a_counterexample_s_steps_are_ir_values_of_their_types() {
+    let (code, text) = check(&fixture("steps.json"), &["--json"]);
+    assert_eq!(code, Some(1), "{text}");
+    let report: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let steps = &report["verdicts"][0]["steps"];
+    assert_eq!(steps.as_array().unwrap().len(), 3, "{steps}");
+    assert_eq!(steps[0]["action"], serde_json::Value::Null);
+    assert_eq!(
+        steps[0]["state"],
+        serde_json::json!({
+            "last": {"variant": ["None", []]}, "mode": {"variant": ["Idle", []]}, "owner": {"variant": ["None", []]},
+            "seen": {"map": []}, "pair": {"tuple": [0, false]}
+        })
+    );
+    assert_eq!(steps[1]["action"], "take");
+    assert_eq!(steps[1]["args"], serde_json::json!({"n": 1, "p": {"model": ["Proc", "p1"]}}));
+    assert_eq!(
+        steps[2]["state"],
+        serde_json::json!({
+            "last": {"variant": ["Some", [2]]}, "mode": {"variant": ["Busy", [2]]},
+            "owner": {"variant": ["Some", [{"model": ["Proc", "p1"]}]]},
+            "seen": {"map": [[1, true], [2, true]]}, "pair": {"tuple": [2, true]}
+        })
+    );
+}
+
+#[test]
+fn a_counterexample_s_steps_hold_a_sequence_a_step_built_as_a_function() {
+    // xs.reverse() of [] is a function of no arguments: it is still a sequence
+    let (_, text) = check(&fixture("emptied.json"), &["--json"]);
+    let report: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(report["verdicts"][0]["steps"][1]["state"], serde_json::json!({"n": 0, "xs": {"seq": []}}));
+}

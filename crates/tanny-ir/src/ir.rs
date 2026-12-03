@@ -1,7 +1,7 @@
 //! The Temporal IR, as temporal-typing's docs/ir.md defines it: what a
 //! front-end of any language hands a checker.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// The version of docs/ir.md this crate reads.
 pub const VERSION: u32 = 0;
@@ -65,7 +65,7 @@ pub struct Diagnostic {
     pub message: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum Value {
     None(()),
@@ -75,7 +75,7 @@ pub enum Value {
     Tagged(Tagged),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase", deny_unknown_fields)]
 pub enum Tagged {
     Tuple(Vec<Value>),

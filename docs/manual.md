@@ -283,6 +283,7 @@ With `--json`, `tanny check` prints a single JSON object to stdout (formal JSON 
 | `verdicts[].detail` | `string` | Summary (`PASS`), failure detail (`FAIL`), or diagnostic message (`ERROR`). |
 | `verdicts[].warnings` | `string[]` | Deduplicated warning codes associated with the model. |
 | `verdicts[].trace` | `string[]` | Counterexample steps in Python syntax (`FAIL` only; empty otherwise). |
+| `verdicts[].steps` | `object[]`, absent if empty | For a model of a Temporal IR document, the counterexample as IR values: each step's `action` (`null` for the initial state), its `args` and the `state` after it. A front-end reads it back to replay the trace as a test. |
 
 ### Translate Schema (`v1`)
 

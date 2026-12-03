@@ -69,6 +69,20 @@
           "type": "array",
           "description": "Counterexample trace steps in Python syntax (FAIL only; empty otherwise).",
           "items": { "type": "string" }
+        },
+        "steps": {
+          "type": "array",
+          "description": "The trace as Temporal IR values (temporal-typing docs/ir.md §2), for a model of an IR document only: each step's action and arguments, and the state after it. A front-end reads it back to replay the trace as a test.",
+          "items": {
+            "type": "object",
+            "required": ["action", "args", "state"],
+            "additionalProperties": false,
+            "properties": {
+              "action": { "type": ["string", "null"], "description": "The action taken; null for the initial state." },
+              "args": { "type": "object", "description": "Each argument of the action, by its parameter's name." },
+              "state": { "type": "object", "description": "Each variable after the step, by its name." }
+            }
+          }
         }
       }
     }

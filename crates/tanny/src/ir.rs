@@ -130,6 +130,7 @@ fn verdict(doc: &Document, model: &Model, workers: u32) -> Verdict {
         detail: String::new(),
         warnings: Vec::new(),
         trace: Vec::new(),
+        steps: Vec::new(),
     };
     let diagnostics: Vec<_> = model.diagnostics.iter().filter_map(|&i| doc.diagnostics.get(i)).collect();
     v.warnings = diagnostics.iter().filter(|d| d.severity == Severity::Warning).map(|d| d.code.clone()).collect();
@@ -146,6 +147,14 @@ fn verdict(doc: &Document, model: &Model, workers: u32) -> Verdict {
         language: doc.language,
         types: t.variables.iter().map(|(_, _, ty)| ty.clone()).collect(),
         model_values: t.model_values.clone(),
+        params: model
+            .spec
+            .as_ref()
+            .and_then(|q| doc.spec(q))
+            .map(|s| {
+                s.actions.iter().map(|a| (a.name.clone(), a.params.iter().map(|p| (p.name.clone(), p.ty.clone())).collect())).collect()
+            })
+            .unwrap_or_default(),
     };
     let job = Job {
         modules: t.modules,
@@ -168,6 +177,8 @@ struct IrShow {
     language: Language,
     types: Vec<Type>,
     model_values: Vec<(String, Value)>,
+    /// Each action's parameters, by the action's source name.
+    params: Vec<(String, Vec<(String, Type)>)>,
 }
 
 impl Show for IrShow {
@@ -177,9 +188,70 @@ impl Show for IrShow {
     fn any(&self, v: &Tla) -> String {
         self.tla(v, None)
     }
+    fn ir_var(&self, index: usize, v: &Tla) -> Option<serde_json::Value> {
+        serde_json::to_value(self.decode(v, self.types.get(index))).ok()
+    }
+    fn ir_arg(&self, action: &str, param: &str, v: &Tla) -> Option<serde_json::Value> {
+        let ty = self.params.iter().find(|(a, _)| a == action).and_then(|(_, ps)| ps.iter().find(|(p, _)| p == param)).map(|(_, t)| t);
+        serde_json::to_value(self.decode(v, ty)).ok()
+    }
 }
 
 impl IrShow {
+    /// The IR value a TLA⁺ value of type `ty` stands for (docs/ir.md §2).
+    fn decode(&self, v: &Tla, ty: Option<&Type>) -> Value {
+        // a union of none and one other type is that type, or none
+        let ty = match ty {
+            Some(Type::Union { of, .. }) => of.iter().find(|t| !matches!(t, Type::None { .. })),
+            t => t,
+        };
+        let elem = match ty {
+            Some(Type::Seq { of, .. } | Type::Set { of, .. }) => Some(&**of),
+            _ => None,
+        };
+        let seq = |xs: Vec<&Tla>| -> Value {
+            match ty {
+                Some(Type::Tuple { of, .. }) => {
+                    Value::Tagged(Tagged::Tuple(xs.iter().enumerate().map(|(i, x)| self.decode(x, of.get(i))).collect()))
+                }
+                _ => Value::Tagged(Tagged::Seq(xs.iter().map(|x| self.decode(x, elem)).collect())),
+            }
+        };
+        match v {
+            Tla::Bool(b) => Value::Bool(*b),
+            Tla::Int(i) => Value::Int(*i),
+            Tla::Str(s) => Value::Str(s.clone()),
+            Tla::Model(m) if m == "None" => Value::None(()),
+            Tla::Model(m) => self.model_values.iter().find(|(n, _)| n == m).map(|(_, v)| v.clone()).unwrap_or(Value::Str(m.clone())),
+            Tla::Other(s) => Value::Str(s.clone()),
+            Tla::Tuple(xs) => seq(xs.iter().collect()),
+            Tla::Set(xs) => Value::Tagged(Tagged::Set(xs.iter().map(|x| self.decode(x, elem)).collect())),
+            Tla::Function(kvs) => {
+                if let (Some(Tla::Str(tag)), Some(Tla::Tuple(of))) = (v.field("tag"), v.field("of"))
+                    && kvs.len() == 2
+                {
+                    let fields = match ty {
+                        Some(Type::Variants { cases, .. }) => cases.iter().find(|c| &c.tag == tag).map(|c| c.of.clone()),
+                        _ => None,
+                    };
+                    let of = of.iter().enumerate().map(|(i, x)| self.decode(x, fields.as_ref().and_then(|f| f.get(i)))).collect();
+                    return Value::Tagged(Tagged::Variant(tag.clone(), of));
+                }
+                // a sequence a step built as a function of 1..n
+                if matches!(ty, Some(Type::Seq { .. } | Type::Tuple { .. }))
+                    && kvs.iter().enumerate().all(|(i, (k, _))| *k == Tla::Int(i as i64 + 1))
+                {
+                    return seq(kvs.iter().map(|(_, x)| x).collect());
+                }
+                let (kt, vt) = match ty {
+                    Some(Type::Map { key, value, .. }) => (Some(&**key), Some(&**value)),
+                    _ => (None, None),
+                };
+                Value::Tagged(Tagged::Map(kvs.iter().map(|(k, x)| (self.decode(k, kt), self.decode(x, vt))).collect()))
+            }
+        }
+    }
+
     /// A domain as the verdict shows it: a run of integers as `lo..hi`.
     fn domain(&self, vs: &[Value], ty: &Type) -> String {
         let ints: Option<Vec<i64>> = vs.iter().map(|v| if let Value::Int(i) = v { Some(*i) } else { None }).collect();

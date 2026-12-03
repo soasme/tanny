@@ -1,0 +1,469 @@
+{
+ "temporal_ir": 0,
+ "language": "rust",
+ "files": [
+  "steps.rs"
+ ],
+ "specs": [
+  {
+   "name": "Steps",
+   "qualname": "steps.Steps",
+   "at": [
+    0,
+    14,
+    12
+   ],
+   "constants": [],
+   "variables": [
+    {
+     "name": "last",
+     "type": {
+      "t": "variants",
+      "name": "Option",
+      "cases": [
+       {
+        "tag": "None",
+        "of": []
+       },
+       {
+        "tag": "Some",
+        "of": [
+         {
+          "t": "int",
+          "name": "u8"
+         }
+        ]
+       }
+      ]
+     },
+     "wheres": [],
+     "at": [
+      0,
+      16,
+      5
+     ]
+    },
+    {
+     "name": "mode",
+     "type": {
+      "t": "variants",
+      "name": "Mode",
+      "cases": [
+       {
+        "tag": "Idle",
+        "of": []
+       },
+       {
+        "tag": "Busy",
+        "of": [
+         {
+          "t": "int",
+          "name": "u8"
+         }
+        ]
+       }
+      ]
+     },
+     "wheres": [],
+     "at": [
+      0,
+      18,
+      5
+     ]
+    },
+    {
+     "name": "owner",
+     "type": {
+      "t": "variants",
+      "name": "Option",
+      "cases": [
+       {
+        "tag": "None",
+        "of": []
+       },
+       {
+        "tag": "Some",
+        "of": [
+         {
+          "t": "sort",
+          "name": "Proc"
+         }
+        ]
+       }
+      ]
+     },
+     "wheres": [],
+     "at": [
+      0,
+      20,
+      5
+     ]
+    },
+    {
+     "name": "seen",
+     "type": {
+      "t": "map",
+      "key": {
+       "t": "int",
+       "name": "u8"
+      },
+      "value": {
+       "t": "bool"
+      },
+      "name": "BTreeMap"
+     },
+     "wheres": [],
+     "at": [
+      0,
+      22,
+      5
+     ]
+    },
+    {
+     "name": "pair",
+     "type": {
+      "t": "tuple",
+      "of": [
+       {
+        "t": "int",
+        "name": "u8"
+       },
+       {
+        "t": "bool"
+       }
+      ]
+     },
+     "wheres": [],
+     "at": [
+      0,
+      24,
+      5
+     ]
+    }
+   ],
+   "init": [
+    {
+     "expr": {
+      "k": "op",
+      "op": "and",
+      "args": [
+       {
+        "k": "op",
+        "op": "and",
+        "args": [
+         {
+          "k": "op",
+          "op": "and",
+          "args": [
+           {
+            "k": "op",
+            "op": "and",
+            "args": [
+             {
+              "k": "op",
+              "op": "eq",
+              "args": [
+               {
+                "k": "var",
+                "name": "last"
+               },
+               {
+                "k": "variant",
+                "tag": "None",
+                "of": []
+               }
+              ]
+             },
+             {
+              "k": "op",
+              "op": "eq",
+              "args": [
+               {
+                "k": "var",
+                "name": "mode"
+               },
+               {
+                "k": "variant",
+                "tag": "Idle",
+                "of": []
+               }
+              ]
+             }
+            ]
+           },
+           {
+            "k": "op",
+            "op": "eq",
+            "args": [
+             {
+              "k": "var",
+              "name": "owner"
+             },
+             {
+              "k": "variant",
+              "tag": "None",
+              "of": []
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "k": "op",
+          "op": "eq",
+          "args": [
+           {
+            "k": "var",
+            "name": "seen"
+           },
+           {
+            "k": "map",
+            "entries": []
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "k": "op",
+        "op": "eq",
+        "args": [
+         {
+          "k": "var",
+          "name": "pair"
+         },
+         {
+          "k": "tuple",
+          "items": [
+           {
+            "k": "lit",
+            "v": 0
+           },
+           {
+            "k": "lit",
+            "v": false
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     "at": [
+      0,
+      28,
+      18
+     ]
+    }
+   ],
+   "clauses": [
+    {
+     "kind": "invariant",
+     "name": "few",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "int.lt",
+       "args": [
+        {
+         "k": "op",
+         "op": "map.len",
+         "args": [
+          {
+           "k": "var",
+           "name": "seen"
+          }
+         ]
+        },
+        {
+         "k": "lit",
+         "v": 2
+        }
+       ]
+      },
+      "at": [
+       0,
+       29,
+       21
+      ]
+     }
+    }
+   ],
+   "operators": [],
+   "actions": [
+    {
+     "name": "take",
+     "params": [
+      {
+       "name": "n",
+       "type": {
+        "t": "int",
+        "name": "u8"
+       },
+       "wheres": []
+      },
+      {
+       "name": "p",
+       "type": {
+        "t": "sort",
+        "name": "Proc"
+       },
+       "wheres": []
+      }
+     ],
+     "returns": {
+      "t": "none",
+      "name": "()"
+     },
+     "return_wheres": [],
+     "requires": [],
+     "pred": null,
+     "ensures": [],
+     "frame": [
+      "last",
+      "mode",
+      "owner",
+      "pair",
+      "seen"
+     ],
+     "body": [
+      {
+       "k": "assign",
+       "var": "last",
+       "value": {
+        "k": "variant",
+        "tag": "Some",
+        "of": [
+         {
+          "k": "param",
+          "name": "n"
+         }
+        ]
+       }
+      },
+      {
+       "k": "assign",
+       "var": "mode",
+       "value": {
+        "k": "variant",
+        "tag": "Busy",
+        "of": [
+         {
+          "k": "param",
+          "name": "n"
+         }
+        ]
+       }
+      },
+      {
+       "k": "assign",
+       "var": "owner",
+       "value": {
+        "k": "variant",
+        "tag": "Some",
+        "of": [
+         {
+          "k": "param",
+          "name": "p"
+         }
+        ]
+       }
+      },
+      {
+       "k": "assign",
+       "var": "seen",
+       "value": {
+        "k": "op",
+        "op": "map.put",
+        "args": [
+         {
+          "k": "var",
+          "name": "seen"
+         },
+         {
+          "k": "param",
+          "name": "n"
+         },
+         {
+          "k": "lit",
+          "v": true
+         }
+        ]
+       }
+      },
+      {
+       "k": "assign",
+       "var": "pair",
+       "value": {
+        "k": "tuple",
+        "items": [
+         {
+          "k": "param",
+          "name": "n"
+         },
+         {
+          "k": "lit",
+          "v": true
+         }
+        ]
+       }
+      }
+     ],
+     "at": [
+      0,
+      33,
+      12
+     ]
+    }
+   ],
+   "refinements": []
+  }
+ ],
+ "functions": [],
+ "models": [
+  {
+   "name": "model",
+   "at": [
+    0,
+    42,
+    8
+   ],
+   "spec": "steps.Steps",
+   "contract": null,
+   "constants": [],
+   "domains": [
+    [
+     "Steps.take.n",
+     [
+      1,
+      2
+     ]
+    ],
+    [
+     "Steps.take.p",
+     [
+      {
+       "model": [
+        "Proc",
+        "p1"
+       ]
+      }
+     ]
+    ]
+   ],
+   "actions": [
+    "take"
+   ],
+   "invariants": [
+    "few"
+   ],
+   "properties": [],
+   "symmetry": [],
+   "state_constraint": null,
+   "action_constraint": null,
+   "check_deadlock": false,
+   "diagnostics": []
+  }
+ ],
+ "diagnostics": []
+}

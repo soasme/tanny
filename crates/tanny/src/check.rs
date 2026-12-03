@@ -58,6 +58,19 @@ pub struct Verdict {
     pub detail: String,
     pub warnings: Vec<String>,
     pub trace: Vec<String>,
+    /// The trace as values a front-end reads back (temporal-typing
+    /// docs/ir.md §8): each step's action and arguments, and the state after.
+    /// Only for an IR model.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<Step>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Step {
+    /// The action taken to reach the state; none for the initial state.
+    pub action: Option<String>,
+    pub args: serde_json::Map<String, serde_json::Value>,
+    pub state: serde_json::Map<String, serde_json::Value>,
 }
 
 impl Verdict {
@@ -222,6 +235,7 @@ fn verdict(program: &Program, model: &Model, workers: u32) -> Verdict {
         detail: String::new(),
         warnings: Vec::new(),
         trace: Vec::new(),
+        steps: Vec::new(),
     };
     let diagnostics = program.diagnostics_of(model);
     v.warnings = diagnostics.iter().filter(|d| d.severity == Severity::Warning).map(|d| d.code.to_string()).collect();
@@ -271,6 +285,14 @@ pub(crate) trait Show {
     fn var(&self, index: usize, v: &Tla) -> String;
     /// A value of no known type.
     fn any(&self, v: &Tla) -> String;
+    /// The variable at `index` as an IR value, where the job is of IR.
+    fn ir_var(&self, _index: usize, _v: &Tla) -> Option<serde_json::Value> {
+        None
+    }
+    /// The argument `param` of the action `action` as an IR value.
+    fn ir_arg(&self, _action: &str, _param: &str, _v: &Tla) -> Option<serde_json::Value> {
+        None
+    }
 }
 
 struct PythonShow(Translation);
@@ -395,6 +417,7 @@ fn tanny_message(output: &str) -> Option<Vec<String>> {
 
 fn judge(v: &mut Verdict, t: &Job, o: &manyan::Outcome) {
     v.trace = trace(t, o);
+    v.steps = steps(t, o);
     // a failure tanny's translation tags is the user's, however Manyan met it:
     // in a step, an invariant or an action property
     if o.status != Status::Ok
@@ -415,10 +438,12 @@ fn judge(v: &mut Verdict, t: &Job, o: &manyan::Outcome) {
                 v.kind = Some("vacuous".into());
                 v.detail = "no initial state".into();
                 v.trace.clear();
+                v.steps.clear();
                 return;
             }
             v.verdict = "PASS";
             v.trace.clear();
+            v.steps.clear();
             let mut parts = vec![format!("{} states", o.distinct.unwrap_or(0))];
             if !t.domains.is_empty() {
                 let shown: Vec<String> = t.domains.iter().map(|(k, vs)| format!("{k} ∈ {vs}")).collect();
@@ -543,6 +568,41 @@ fn trace(t: &Job, o: &manyan::Outcome) -> Vec<String> {
     }
     if let Some(l) = o.loop_to {
         out.push(format!("back to state {l}"));
+    }
+    out
+}
+
+/// The trace as IR values: none unless every value is one.
+fn steps(t: &Job, o: &manyan::Outcome) -> Vec<Step> {
+    let mut out = Vec::new();
+    for (i, state) in o.states.iter().enumerate() {
+        let (action, mut args) = (None, serde_json::Map::new());
+        let action = match (i, o.actions.get(i)) {
+            (0, _) | (_, None) => action,
+            (_, Some(a)) => {
+                let Some(Tla::Str(name)) = a.field("name") else { return Vec::new() };
+                let source = t.actions.iter().find(|(tla, _)| tla == name).map(|(_, p)| p.clone()).unwrap_or(name.clone());
+                if let Some(Tla::Function(kvs)) = a.field("context") {
+                    for (k, v) in kvs {
+                        if let Tla::Str(k) = k
+                            && let Some(p) = k.strip_prefix("a_")
+                        {
+                            let Some(v) = t.show.ir_arg(&source, p, v) else { return Vec::new() };
+                            args.insert(p.to_string(), v);
+                        }
+                    }
+                }
+                Some(source)
+            }
+        };
+        let mut vars = serde_json::Map::new();
+        for (j, (n, tla)) in t.variables.iter().enumerate() {
+            if let Some(v) = state.field(tla) {
+                let Some(v) = t.show.ir_var(j, v) else { return Vec::new() };
+                vars.insert(n.clone(), v);
+            }
+        }
+        out.push(Step { action, args, state: vars });
     }
     out
 }
