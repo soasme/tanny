@@ -173,6 +173,7 @@ Every obligation in the model held across all reachable states. The detail line 
 - Quantified action parameter domains (contiguous integer ranges of length > 2 are formatted as `lo..hi`, e.g., `deposit.amount ∈ 1..3`; other domains are formatted as sets).
 - `bounded by state_constraint` if the model declares a `state_constraint`.
 - `symmetry of <constants>` if symmetry reduction was applied.
+- `never taken: <actions>` for each action no reachable state enables, as Kani's vacuity check finds an assertion no run reaches: the `PASS` says nothing of them, which is often a `Requires` too strong. The verdict warns `never-taken`.
 
 If non-fatal warnings were attached to the model, ` (warns code1, code2)` is appended.
 
@@ -242,6 +243,7 @@ Diagnostics are reported either as an `ERROR` verdict's `kind` or in a verdict's
 | --- | --- |
 | `unannotated-mutator` | A method without an `Action` annotation mutates `self` state or calls mutating methods on state variables. |
 | `symmetry-dropped` | A `Symmetry` declaration was ignored because symmetry reduction is unsound for the model (for example, when checking temporal properties). |
+| `never-taken` | A `PASS` whose model has an action no reachable state enables; the detail names it. |
 
 ## JSON Output
 

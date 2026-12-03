@@ -329,6 +329,13 @@ pub(crate) fn judged(v: &mut Verdict, t: &Job, workers: u32) {
     match run(t, workers) {
         Ok(outcome) => {
             judge(v, t, &outcome);
+            if v.verdict == "PASS" {
+                let idle = never_taken(t, workers);
+                if !idle.is_empty() {
+                    v.detail.push_str(&format!("; never taken: {}", idle.join(", ")));
+                    v.warnings.push("never-taken".into());
+                }
+            }
             // a failure in what is checked is named for it: the contract, or the
             // action whose step fails, not an operator or function it calls
             if let Some(kind @ ("runtime" | "assertion")) = v.kind.clone().as_deref() {
@@ -404,6 +411,30 @@ fn failing_action(t: &Job, last: &manyan::Value, kind: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// The actions no state reached enables, as Kani's vacuity check finds an
+/// assertion no run reaches: a PASS that says nothing of them. Each action
+/// is checked alone, with no invariant or property: a state enabling it
+/// violates `~ENABLED`, which ends the check as soon as one is found.
+fn never_taken(t: &Job, workers: u32) -> Vec<String> {
+    let cfg: Vec<&str> = t.cfg.lines().filter(|l| !["INVARIANT", "PROPERTY"].iter().any(|k| l.starts_with(k))).collect();
+    let mut out = Vec::new();
+    for (_, python) in &t.actions {
+        let mut probe = t.clone();
+        let main = &mut probe.modules[0].1;
+        let Some(body) = main.trim_end().strip_suffix("====") else { continue };
+        *main = format!("{body}TannyIdle == ~ENABLED Step_{python}\n====\n");
+        probe.cfg = format!("{}\nINVARIANT TannyIdle\n", cfg.join("\n"));
+        probe.check_deadlock = false;
+        if let Ok(o) = run(&probe, workers)
+            && o.status == Status::Ok
+            && o.distinct.is_some_and(|n| n > 0)
+        {
+            out.push(python.clone());
+        }
+    }
+    out
 }
 
 /// The message of the first `Assert` tanny's translation failed:

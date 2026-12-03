@@ -117,3 +117,14 @@ fn a_boolean_an_init_negates_has_its_initial_state() {
     assert_eq!(out.status.code(), Some(0), "{text}");
     assert!(text.contains("::door_model  2 states"), "{text}");
 }
+
+#[test]
+fn an_action_no_state_reached_enables_is_a_warning_of_its_pass() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("door.py");
+    std::fs::write(&path, DOOR).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_tanny")).arg("check").arg(&path).output().unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(0), "{text}");
+    assert!(text.contains("::door_model  2 states; never taken: unlock (warns never-taken)"), "{text}");
+}

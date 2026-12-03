@@ -180,3 +180,24 @@ fn a_boolean_an_init_negates_has_its_initial_state() {
     assert_eq!(code, Some(0), "{text}");
     assert!(text.contains("PASS door.rs::door_model  2 states"), "{text}");
 }
+
+#[test]
+fn an_action_no_state_reached_enables_is_a_warning_of_its_pass() {
+    // as Kani's vacuity check: unlock's requires holds in no state reached
+    let (code, text) = check(&fixture("door.json"), &["--json"]);
+    assert_eq!(code, Some(0), "{text}");
+    let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(json["verdicts"][0]["warnings"], serde_json::json!(["never-taken"]));
+    assert_eq!(json["verdicts"][0]["detail"], "2 states; never taken: unlock");
+    // without unlock, every action is taken
+    let mut doc: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(fixture("door.json")).unwrap()).unwrap();
+    doc["specs"][0]["actions"].as_array_mut().unwrap().retain(|a| a["name"] != "unlock");
+    doc["models"][0]["actions"].as_array_mut().unwrap().retain(|a| a != "unlock");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("door.json");
+    std::fs::write(&path, doc.to_string()).unwrap();
+    let (code, text) = check(&path, &["--json"]);
+    assert_eq!(code, Some(0), "{text}");
+    let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(json["verdicts"][0]["warnings"], serde_json::json!([]), "{text}");
+}
