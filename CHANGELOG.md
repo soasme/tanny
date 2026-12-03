@@ -16,8 +16,8 @@
 
 Release checks (racknerd, x86_64 Linux, 4 cores):
 
-- `make check`: 385/385 verdicts as expected; 54 regressions and 300
-  random specifications agree with Python.
+- `make check`: 385/385 verdicts as expected; 173 regression models (36
+  files) and 300 random specifications agree with Python, 0 differ.
 - `make fuzz RUNS=10000 SEED=20261203`: 10000 random specifications, 0
   differ; 10000 mutants, no internal error, 3 timeouts, each of a model the
   mutant made unbounded or large (`cap = 1000000000`, `x += -1`, an
