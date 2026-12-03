@@ -333,7 +333,7 @@ Add Tanny to `.pre-commit-config.yaml`. The hook lives in [tanny-pre-commit](htt
 ```yaml
 repos:
   - repo: https://github.com/soasme/tanny-pre-commit
-    rev: v0.3.0
+    rev: v0.4.0
     hooks:
       - id: tanny
         args: [--root, src/]
