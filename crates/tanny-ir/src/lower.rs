@@ -628,13 +628,19 @@ impl<'d> T<'d> {
         let mut lets = Vec::new();
         let mut cur = st.to_string();
         let mut may_stop = false;
+        // each statement is an operator of the record before it: Manyan, as
+        // TLC, evaluates a LET definition each time it is named, where an
+        // operator's argument is evaluated once; a chain of definitions
+        // naming the one before twice would take time exponential in its length
         for s in body {
+            let p = self.fresh("p");
             let mut here = cx.clone();
-            here.mode = Mode::Body(cur.clone());
-            let (e, stops) = self.stmt(&here, s, &cur)?;
-            let next = self.fresh("st");
-            let e = if may_stop { format!("IF {cur}.o # \"go\" THEN {cur} ELSE {e}") } else { e };
-            lets.push(format!("{next} == {e}"));
+            here.mode = Mode::Body(p.clone());
+            let (e, stops) = self.stmt(&here, s, &p)?;
+            let e = if may_stop { format!("IF {p}.o # \"go\" THEN {p} ELSE {e}") } else { e };
+            let (step, next) = (self.fresh("S"), self.fresh("st"));
+            lets.push(format!("{step}({p}) == {e}"));
+            lets.push(format!("{next} == {step}({cur})"));
             cur = next;
             may_stop |= stops;
         }

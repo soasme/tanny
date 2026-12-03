@@ -148,3 +148,27 @@ fn a_counterexample_s_steps_hold_a_sequence_a_step_built_as_a_function() {
     let report: serde_json::Value = serde_json::from_str(&text).unwrap();
     assert_eq!(report["verdicts"][0]["steps"][1]["state"], serde_json::json!({"n": 0, "xs": {"seq": []}}));
 }
+
+#[test]
+fn a_loop_of_a_long_body_is_checked_in_time_linear_in_its_length() {
+    // rustc's MIR of a binary search: some forty statements in a loop; a
+    // chain of LET definitions naming the one before twice took time
+    // exponential in its length
+    let mut child = Command::new(env!("CARGO_BIN_EXE_tanny"))
+        .arg("check")
+        .arg(fixture("long_loop.json"))
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let start = std::time::Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if start.elapsed() > std::time::Duration::from_secs(60) {
+            child.kill().unwrap();
+            panic!("tanny check took more than a minute");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let out = child.wait_with_output().unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("PASS long_loop.rs::search_model  60 states"), "{text}");
+}
