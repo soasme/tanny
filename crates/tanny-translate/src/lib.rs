@@ -320,7 +320,8 @@ impl<'p> T<'p> {
             let start = self.start(&cx, |v| format!("S.s_{v}"), &locals);
             let b = self.lower_body(&mut cx, &op.body)?;
             let params: Vec<String> = std::iter::once("S".to_string()).chain(op.params.iter().map(|p| format!("a_{}", p.name))).collect();
-            defs.push(routine(&format!("P_{}", op.name), &op.name, &params, &start, &b));
+            // a helper, so before the action bodies that call it (#3)
+            self.helper(routine(&format!("P_{}", op.name), &op.name, &params, &start, &b));
         }
         let (selected, unselected): (Vec<&Action>, Vec<&Action>) =
             spec.actions.iter().partition(|a| !own || self.model.actions.contains(&a.name));

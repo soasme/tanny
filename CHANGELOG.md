@@ -9,13 +9,14 @@
 - Publish the `tanny`, `tanny-cli`, `tanny-frontend` and `tanny-translate` crates on crates.io.
 - Call a helper function imported from another module from a predicate or a body (#1).
 - Report a helper's refused body at its own line, not as an internal Manyan error (#2).
+- Call a `Pure` method from an action body (#3).
 - Refuse a stored value whose elements are not of the declared type, where it is stored, instead of an internal Manyan error.
 - Use Manyan 0.20.5. Liveness now evaluates every condition on every state, as TLC does, so checks with properties are slower (`bench/two_phase.py` 1.58 s to 3.80 s).
 - Publish the docs at tanny.julin.ai, with `llms.txt`, `llms-full.txt` and links to Temporal Typing and Manyan.
 
 Release checks (racknerd, x86_64 Linux, 4 cores):
 
-- `make check`: 383/383 verdicts as expected; 53 regressions and 300
+- `make check`: 385/385 verdicts as expected; 54 regressions and 300
   random specifications agree with Python.
 - `make fuzz RUNS=10000 SEED=20261203`: 10000 random specifications, 0
   differ; 10000 mutants, no internal error, 3 timeouts, each of a model the
