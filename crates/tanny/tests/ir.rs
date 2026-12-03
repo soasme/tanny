@@ -96,3 +96,11 @@ fn an_init_that_says_a_variable_is_empty_gives_its_value() {
     assert_eq!(code, Some(0), "{text}");
     assert!(text.contains("PASS empty_init.ts::model  3 states"), "{text}");
 }
+
+#[test]
+fn a_guard_s_or_does_not_evaluate_its_right_where_its_left_holds() {
+    // `s.o === undefined || s.o < p`: `undefined < p` is never evaluated
+    let (code, text) = check(&fixture("or_guard.json"), &[]);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(text.contains("PASS or_guard.ts::model  3 states"), "{text}");
+}

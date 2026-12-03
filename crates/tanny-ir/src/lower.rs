@@ -935,8 +935,11 @@ impl<'d> T<'d> {
         let args: Vec<String> = pcx.params.iter().map(|p| p.1.clone()).collect();
         let head = call(&format!("A_{}", ident(&a.name)), &args);
         let mut parts = Vec::new();
+        // a guard is of the state: TLC splits an action at a disjunction and
+        // evaluates each side, where `||` would not evaluate the right of a
+        // true left; under IF it is an expression, and short-circuits
         for r in &a.requires {
-            parts.push(self.pred(&pcx, r)?);
+            parts.push(format!("(IF {} THEN TRUE ELSE FALSE)", self.pred(&pcx, r)?));
         }
         let unchanged = |frame: &[String]| -> Vec<String> {
             spec.variables.iter().filter(|v| !frame.contains(&v.name)).map(|v| var(&v.name)).collect()
