@@ -17,6 +17,8 @@ IrLocal(v) == LET x == v IN IF x = Undef THEN IrFail("a local is read before it 
 
 IrIn(v, lo, hi) == LET x == v IN IF lo <= x /\ x <= hi THEN x ELSE IrFail("integer overflow")
 IrWrap(v, lo, hi) == lo + ((v - lo) % (hi - lo + 1))
+\* An integer past what TLC holds: evaluated, it is the overflow tanny reports as unsupported.
+IrPast == 2147483647 + 1
 
 IrPow(a, n) == LET x == a IN
                IF n < 0 THEN IrFail("a negative exponent") ELSE IF n = 0 THEN Strict(x, 1) ELSE x ^ n

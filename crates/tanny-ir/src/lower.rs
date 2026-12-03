@@ -98,7 +98,9 @@ fn model_value_name(sort: &str, name: &str) -> String {
 
 fn int(i: i64) -> String {
     match i {
+        // TLC reads a literal of 31 bits at most: -2147483648 is written as a difference
         i64::MIN => "(-9223372036854775807 - 1)".into(),
+        -2147483648 => "(-2147483647 - 1)".into(),
         i if i < 0 => format!("({i})"),
         i => i.to_string(),
     }
@@ -369,8 +371,15 @@ impl<'d> T<'d> {
         };
         let (lets, value) = match (op, args.len()) {
             ("int.wrap", 1) => {
-                let (Some(l), Some(h)) = (&lo, &hi) else { return Err("int.wrap past 32 bits".into()) };
-                return Ok(format!("IrWrap({}, {l}, {h})", self.expr(cx, &args[0])?));
+                let v = self.expr(cx, &args[0])?;
+                return Ok(match (&lo, &hi) {
+                    (Some(l), Some(h)) => format!("IrWrap({v}, {l}, {h})"),
+                    // a bound past 32 bits: every integer TLC holds is inside it, and
+                    // one past the other bound wraps to an integer TLC does not hold
+                    (Some(l), None) => format!("(LET {x} == {v} IN IF {x} < {l} THEN IrPast ELSE {x})"),
+                    (None, Some(h)) => format!("(LET {x} == {v} IN IF {x} > {h} THEN IrPast ELSE {x})"),
+                    (None, None) => v,
+                });
             }
             (_, 1) => {
                 let inner = cx.bind("#x", x.clone());

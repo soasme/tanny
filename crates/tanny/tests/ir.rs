@@ -42,3 +42,49 @@ fn a_document_of_another_version_is_refused() {
     assert_eq!(code, Some(2), "{text}");
     assert!(text.contains("version 99 is not read by this tanny"), "{text}");
 }
+
+/// hour_clock.json with `tick`'s `hr + 1` replaced by what `f` makes of it.
+fn with_tick(f: impl Fn(serde_json::Value) -> serde_json::Value) -> (tempfile::TempDir, std::path::PathBuf) {
+    let doc = std::fs::read_to_string(fixture("hour_clock.json")).unwrap();
+    let mut json: serde_json::Value = serde_json::from_str(&doc).unwrap();
+    let then = &mut json["specs"][0]["actions"][0]["body"][0]["value"]["then"];
+    *then = f(then.take());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tick.json");
+    std::fs::write(&path, json.to_string()).unwrap();
+    (dir, path)
+}
+
+#[test]
+fn a_wrap_whose_bounds_are_past_32_bits_keeps_a_value_inside_them() {
+    for range in [serde_json::json!([0, 4294967295u64]), serde_json::json!([i64::MIN, i64::MAX])] {
+        let (_dir, path) = with_tick(|x| serde_json::json!({"k": "op", "op": "int.wrap", "args": [x], "range": range}));
+        let (code, text) = check(&path, &["-m", "ok"]);
+        assert_eq!(code, Some(0), "{range}: {text}");
+        assert!(text.contains("PASS hour_clock.ts::ok  12 states"), "{range}: {text}");
+    }
+}
+
+#[test]
+fn a_wrap_to_a_value_past_32_bits_is_unsupported_not_tanny_s_bug() {
+    // u32's wrap of a negative number is past what TLA+ holds
+    let (_dir, path) = with_tick(|x| {
+        let less = serde_json::json!({"k": "op", "op": "int.sub", "args": [x, {"k": "lit", "v": 20}]});
+        serde_json::json!({"k": "op", "op": "int.wrap", "args": [less], "range": [0, 4294967295u64]})
+    });
+    let (code, text) = check(&path, &["-m", "ok"]);
+    assert_eq!(code, Some(2), "{text}");
+    assert!(text.contains("ERROR hour_clock.ts::ok  unsupported"), "{text}");
+}
+
+#[test]
+fn the_least_32_bit_integer_is_a_literal() {
+    let (_dir, path) = with_tick(|x| {
+        let least = serde_json::json!({"k": "lit", "v": -2147483648i64});
+        let above = serde_json::json!({"k": "op", "op": "int.lt", "args": [least, x.clone()]});
+        serde_json::json!({"k": "if", "cond": above, "then": x, "else": {"k": "lit", "v": 1}})
+    });
+    let (code, text) = check(&path, &["-m", "ok"]);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(text.contains("PASS hour_clock.ts::ok  12 states"), "{text}");
+}
