@@ -314,7 +314,7 @@ pub(crate) fn judged(v: &mut Verdict, t: &Job, workers: u32) {
                     t.obligations.iter().find_map(|(_, o)| if let Obligation::Assertion(f) = o { Some(f.clone()) } else { None });
                 let in_invariant = kind == "runtime" && outcome.output.contains("Evaluating invariant ");
                 let owner =
-                    if in_invariant { None } else { contract.or_else(|| outcome.states.last().and_then(|s| failing_action(&t, s, kind))) };
+                    if in_invariant { None } else { contract.or_else(|| outcome.states.last().and_then(|s| failing_action(t, s, kind))) };
                 if let Some(owner) = owner {
                     if kind == "assertion" && v.name.as_deref() != Some(&owner) {
                         v.detail = format!("{} in {}", v.detail, v.name.as_deref().unwrap_or(""));
