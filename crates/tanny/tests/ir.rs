@@ -104,3 +104,12 @@ fn a_guard_s_or_does_not_evaluate_its_right_where_its_left_holds() {
     assert_eq!(code, Some(0), "{text}");
     assert!(text.contains("PASS or_guard.ts::model  3 states"), "{text}");
 }
+
+#[test]
+fn a_runtime_failure_after_a_list_is_emptied_is_named_for_its_action() {
+    // `xs.reverse()` of [] is a function of no arguments, which Manyan
+    // writes `()`; the probe for the failing action must read it as <<>>
+    let (code, text) = check(&fixture("emptied.json"), &[]);
+    assert_eq!(code, Some(1), "{text}");
+    assert!(text.contains("FAIL emptied.rs::model  runtime tick: integer overflow"), "{text}");
+}

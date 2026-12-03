@@ -342,12 +342,28 @@ fn run(t: &Job, workers: u32) -> Result<manyan::Outcome, String> {
     manyan::check(&dir.path().join("Main"), &options).map_err(|e| e.to_string())
 }
 
+/// A value as TLA⁺ reads it. Manyan writes a function of no arguments `()`;
+/// it is the empty sequence, `<<>>`, which TLA⁺ holds equal to it.
+fn tla(v: &manyan::Value) -> String {
+    use manyan::Value::*;
+    let list = |xs: &[manyan::Value]| xs.iter().map(tla).collect::<Vec<_>>().join(", ");
+    match v {
+        Tuple(xs) => format!("<<{}>>", list(xs)),
+        Set(xs) => format!("{{{}}}", list(xs)),
+        Function(pairs) if pairs.is_empty() => "<<>>".into(),
+        Function(pairs) => {
+            format!("({})", pairs.iter().map(|(k, x)| format!("{} :> {}", tla(k), tla(x))).collect::<Vec<_>>().join(" @@ "))
+        }
+        _ => v.to_string(),
+    }
+}
+
 /// The action whose step fails, as `kind`, at `last`, the state the failure
 /// was met in: Manyan stops at that state, the end of the step before.
 /// Each action is checked alone from `last`, with no invariant.
 fn failing_action(t: &Job, last: &manyan::Value, kind: &str) -> Option<String> {
     let manyan::Value::Function(fields) = last else { return None };
-    let state: Vec<String> = fields.iter().map(|(n, v)| format!("{} = {v}", n.to_string().trim_matches('"'))).collect();
+    let state: Vec<String> = fields.iter().map(|(n, v)| format!("{} = {}", n.to_string().trim_matches('"'), tla(v))).collect();
     let init = format!("Probe == {}\nProbeStop == Strict(vars, FALSE)\n====", state.join(" /\\ "));
     let cfg: Vec<&str> = t
         .cfg

@@ -1,0 +1,184 @@
+{
+ "temporal_ir": 0,
+ "language": "rust",
+ "files": [
+  "emptied.rs"
+ ],
+ "specs": [
+  {
+   "name": "Countdown",
+   "qualname": "emptied.Countdown",
+   "at": [
+    0,
+    4,
+    12
+   ],
+   "constants": [],
+   "variables": [
+    {
+     "name": "n",
+     "type": {
+      "t": "int",
+      "name": "u16"
+     },
+     "wheres": [],
+     "at": [
+      0,
+      6,
+      5
+     ]
+    },
+    {
+     "name": "xs",
+     "type": {
+      "t": "seq",
+      "of": {
+       "t": "int",
+       "name": "u8"
+      },
+      "name": "Vec"
+     },
+     "wheres": [],
+     "at": [
+      0,
+      8,
+      5
+     ]
+    }
+   ],
+   "init": [
+    {
+     "expr": {
+      "k": "op",
+      "op": "and",
+      "args": [
+       {
+        "k": "op",
+        "op": "eq",
+        "args": [
+         {
+          "k": "var",
+          "name": "n"
+         },
+         {
+          "k": "lit",
+          "v": 1
+         }
+        ]
+       },
+       {
+        "k": "op",
+        "op": "eq",
+        "args": [
+         {
+          "k": "var",
+          "name": "xs"
+         },
+         {
+          "k": "seq",
+          "items": []
+         }
+        ]
+       }
+      ]
+     },
+     "at": [
+      0,
+      11,
+      21
+     ]
+    }
+   ],
+   "clauses": [],
+   "operators": [],
+   "actions": [
+    {
+     "name": "tick",
+     "params": [],
+     "returns": {
+      "t": "none",
+      "name": "()"
+     },
+     "return_wheres": [],
+     "requires": [],
+     "pred": null,
+     "ensures": [],
+     "frame": [
+      "n",
+      "xs"
+     ],
+     "body": [
+      {
+       "k": "assign",
+       "var": "n",
+       "value": {
+        "k": "op",
+        "op": "int.sub",
+        "args": [
+         {
+          "k": "var",
+          "name": "n"
+         },
+         {
+          "k": "lit",
+          "v": 1
+         }
+        ],
+        "range": [
+         0,
+         65535
+        ]
+       }
+      },
+      {
+       "k": "assign",
+       "var": "xs",
+       "value": {
+        "k": "op",
+        "op": "seq.reverse",
+        "args": [
+         {
+          "k": "var",
+          "name": "xs"
+         }
+        ]
+       }
+      }
+     ],
+     "at": [
+      0,
+      14,
+      12
+     ]
+    }
+   ],
+   "refinements": []
+  }
+ ],
+ "functions": [],
+ "models": [
+  {
+   "name": "model",
+   "at": [
+    0,
+    20,
+    8
+   ],
+   "spec": "emptied.Countdown",
+   "contract": null,
+   "constants": [],
+   "domains": [],
+   "actions": [
+    "tick"
+   ],
+   "invariants": [],
+   "properties": [],
+   "symmetry": [],
+   "state_constraint": null,
+   "action_constraint": null,
+   "check_deadlock": false,
+   "diagnostics": []
+  }
+ ],
+ "diagnostics": []
+}
