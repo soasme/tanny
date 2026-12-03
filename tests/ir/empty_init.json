@@ -1,0 +1,239 @@
+{
+ "temporal_ir": 0,
+ "language": "typescript",
+ "files": [
+  "empty_init.ts"
+ ],
+ "specs": [
+  {
+   "name": "Stack",
+   "qualname": "empty_init.Stack",
+   "at": [
+    0,
+    3,
+    14
+   ],
+   "constants": [],
+   "variables": [
+    {
+     "name": "xs",
+     "type": {
+      "t": "seq",
+      "of": {
+       "t": "int",
+       "name": "number"
+      },
+      "name": "Array"
+     },
+     "wheres": [],
+     "at": [
+      0,
+      4,
+      3
+     ]
+    },
+    {
+     "name": "seen",
+     "type": {
+      "t": "set",
+      "of": {
+       "t": "int",
+       "name": "number"
+      },
+      "name": "Set"
+     },
+     "wheres": [],
+     "at": [
+      0,
+      5,
+      3
+     ]
+    }
+   ],
+   "init": [
+    {
+     "expr": {
+      "k": "op",
+      "op": "and",
+      "args": [
+       {
+        "k": "op",
+        "op": "eq",
+        "args": [
+         {
+          "k": "op",
+          "op": "seq.len",
+          "args": [
+           {
+            "k": "var",
+            "name": "xs"
+           }
+          ]
+         },
+         {
+          "k": "lit",
+          "v": 0
+         }
+        ]
+       },
+       {
+        "k": "op",
+        "op": "eq",
+        "args": [
+         {
+          "k": "lit",
+          "v": 0
+         },
+         {
+          "k": "op",
+          "op": "set.card",
+          "args": [
+           {
+            "k": "var",
+            "name": "seen"
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     "at": [
+      0,
+      2,
+      21
+     ]
+    }
+   ],
+   "clauses": [],
+   "operators": [],
+   "actions": [
+    {
+     "name": "push",
+     "params": [],
+     "returns": {
+      "t": "none"
+     },
+     "return_wheres": [],
+     "requires": [
+      {
+       "expr": {
+        "k": "op",
+        "op": "int.lt",
+        "args": [
+         {
+          "k": "op",
+          "op": "seq.len",
+          "args": [
+           {
+            "k": "var",
+            "name": "xs"
+           }
+          ]
+         },
+         {
+          "k": "lit",
+          "v": 2
+         }
+        ]
+       },
+       "at": [
+        0,
+        7,
+        13
+       ]
+      }
+     ],
+     "pred": null,
+     "ensures": [],
+     "frame": [
+      "xs",
+      "seen"
+     ],
+     "body": [
+      {
+       "k": "assign",
+       "var": "xs",
+       "value": {
+        "k": "op",
+        "op": "seq.append",
+        "args": [
+         {
+          "k": "var",
+          "name": "xs"
+         },
+         {
+          "k": "op",
+          "op": "seq.len",
+          "args": [
+           {
+            "k": "var",
+            "name": "xs"
+           }
+          ]
+         }
+        ]
+       }
+      },
+      {
+       "k": "assign",
+       "var": "seen",
+       "value": {
+        "k": "op",
+        "op": "set.insert",
+        "args": [
+         {
+          "k": "var",
+          "name": "seen"
+         },
+         {
+          "k": "op",
+          "op": "seq.len",
+          "args": [
+           {
+            "k": "var",
+            "name": "xs"
+           }
+          ]
+         }
+        ]
+       }
+      }
+     ],
+     "at": [
+      0,
+      8,
+      3
+     ]
+    }
+   ],
+   "refinements": []
+  }
+ ],
+ "functions": [],
+ "models": [
+  {
+   "name": "model",
+   "at": [
+    0,
+    10,
+    14
+   ],
+   "spec": "empty_init.Stack",
+   "contract": null,
+   "constants": [],
+   "domains": [],
+   "actions": [
+    "push"
+   ],
+   "invariants": [],
+   "properties": [],
+   "symmetry": [],
+   "state_constraint": null,
+   "action_constraint": null,
+   "check_deadlock": false,
+   "diagnostics": []
+  }
+ ],
+ "diagnostics": []
+}

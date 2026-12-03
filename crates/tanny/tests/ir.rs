@@ -88,3 +88,11 @@ fn the_least_32_bit_integer_is_a_literal() {
     assert_eq!(code, Some(0), "{text}");
     assert!(text.contains("PASS hour_clock.ts::ok  12 states"), "{text}");
 }
+
+#[test]
+fn an_init_that_says_a_variable_is_empty_gives_its_value() {
+    // `s.xs.length === 0 && 0 === s.seen.size`: TLC enumerates `v = e` only
+    let (code, text) = check(&fixture("empty_init.json"), &[]);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(text.contains("PASS empty_init.ts::model  3 states"), "{text}");
+}

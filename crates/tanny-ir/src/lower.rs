@@ -884,7 +884,8 @@ impl<'d> T<'d> {
             init.push("v_ = 0".to_string());
         }
         for p in &spec.init {
-            init.push(self.pred(&cx, p)?);
+            let p = Pred { expr: enumerable(&p.expr), ..p.clone() };
+            init.push(self.pred(&cx, &p)?);
         }
         defs.push(format!("Init == {}", conj(&init)));
         defs.push(format!(
@@ -1297,4 +1298,32 @@ fn ghost_definitions<'a>(spec: &Spec, a: &'a Action, writes: &[String]) -> Vec<(
         }
     }
     out
+}
+
+/// An init predicate as TLC enumerates it: each conjunct that says a variable
+/// is empty, as `len(xs) == 0`, says what it is, `xs == []`. TLC finds an
+/// initial value in `v = e` or `v \in S` only.
+fn enumerable(e: &Expr) -> Expr {
+    let Expr::Op { op, args, range } = e else { return e.clone() };
+    match (op.as_str(), &args[..]) {
+        ("and", _) => Expr::Op { op: op.clone(), args: args.iter().map(enumerable).collect(), range: range.clone() },
+        ("eq", [a, b]) => emptiness(a, b).or_else(|| emptiness(b, a)).unwrap_or_else(|| e.clone()),
+        _ => e.clone(),
+    }
+}
+
+/// `var == empty`, where `size` is the size of a variable and `zero` is 0.
+fn emptiness(size: &Expr, zero: &Expr) -> Option<Expr> {
+    if !matches!(zero, Expr::Lit { v: Value::Int(0) }) {
+        return None;
+    }
+    let Expr::Op { op, args, .. } = size else { return None };
+    let [v @ Expr::Var { primed: false, .. }] = &args[..] else { return None };
+    let nothing = match op.as_str() {
+        "seq.len" => Expr::Seq { items: vec![] },
+        "set.card" => Expr::Set { items: vec![] },
+        "map.len" => Expr::Map { entries: vec![] },
+        _ => return None,
+    };
+    Some(Expr::Op { op: "eq".into(), args: vec![v.clone(), nothing], range: None })
 }
