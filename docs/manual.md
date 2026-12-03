@@ -26,6 +26,12 @@ brew tap soasme/tanny https://github.com/soasme/tanny
 brew install tanny
 ```
 
+Or with Cargo, built from source, which needs Rust 1.98 or later and a C11 compiler (for the `manyan` crate):
+
+```sh
+cargo install tanny
+```
+
 When installed into a Python environment, `tanny` is available both as the `tanny` executable and as `python -m tanny`.
 
 ### Building from source
