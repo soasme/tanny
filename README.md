@@ -51,6 +51,7 @@ Or with [Homebrew](https://brew.sh), built from source:
 
 ```sh
 brew tap soasme/tanny https://github.com/soasme/tanny
+brew trust soasme/tanny  # Homebrew 7 and later load formulae only from trusted taps
 brew install tanny
 ```
 
