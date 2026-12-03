@@ -83,3 +83,37 @@ fn a_file_only_the_compiler_rejects_is_an_error() {
     assert_eq!(out.status.code(), Some(2), "{text}");
     assert!(text.contains("counter.py:11:29: syntax-error"), "{text}");
 }
+
+const DOOR: &str = r#"
+from dataclasses import dataclass
+from typing import Annotated
+
+from temporal_typing import Action, Init, Model, Requires, State, prime, spec
+
+
+@spec(init=Init(lambda s: not s.open and not s.locked))
+@dataclass
+class Door:
+    open: State[bool]
+    locked: State[bool]
+
+    def open_it(self) -> Annotated[None, Requires(lambda s: not s.locked), Action(lambda s: prime(s.open))]:
+        self.open = True
+
+    def unlock(self) -> Annotated[None, Requires(lambda s: s.locked), Action(lambda s: not prime(s.locked))]:
+        self.locked = False
+
+
+door_model = Model(Door)
+"#;
+
+#[test]
+fn a_boolean_an_init_negates_has_its_initial_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("door.py");
+    std::fs::write(&path, DOOR).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_tanny")).arg("check").arg(&path).output().unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(0), "{text}");
+    assert!(text.contains("::door_model  2 states"), "{text}");
+}

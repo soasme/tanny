@@ -360,6 +360,10 @@ impl<'p> T<'p> {
             if !mentioned && let Some(d) = &v.default {
                 let cx = self.cx(Some(spec), &v.loc.path, Mode::Pred);
                 init.push(format!("{} = {}", var(&v.name), self.default(&cx, d, &v.ty)?));
+            } else if matches!(v.ty.bare(), Type::Bool) {
+                // a boolean is enumerated first: TLC finds no initial state
+                // of `~v` alone, which does not give `v` a value
+                init.push(format!("{} \\in BOOLEAN", var(&v.name)));
             }
         }
         for c in spec.clauses.iter().filter(|c| c.kind == ClauseKind::Init) {

@@ -1,0 +1,279 @@
+{
+ "temporal_ir": 0,
+ "language": "rust",
+ "files": [
+  "door.rs"
+ ],
+ "specs": [
+  {
+   "name": "Door",
+   "qualname": "door2.Door",
+   "at": [
+    0,
+    3,
+    12
+   ],
+   "constants": [],
+   "variables": [
+    {
+     "name": "open",
+     "type": {
+      "t": "bool"
+     },
+     "wheres": [],
+     "at": [
+      0,
+      5,
+      5
+     ]
+    },
+    {
+     "name": "locked",
+     "type": {
+      "t": "bool"
+     },
+     "wheres": [],
+     "at": [
+      0,
+      7,
+      5
+     ]
+    }
+   ],
+   "init": [
+    {
+     "expr": {
+      "k": "op",
+      "op": "and",
+      "args": [
+       {
+        "k": "op",
+        "op": "not",
+        "args": [
+         {
+          "k": "var",
+          "name": "open"
+         }
+        ]
+       },
+       {
+        "k": "op",
+        "op": "not",
+        "args": [
+         {
+          "k": "var",
+          "name": "locked"
+         }
+        ]
+       }
+      ]
+     },
+     "at": [
+      0,
+      9,
+      20
+     ]
+    }
+   ],
+   "clauses": [
+    {
+     "kind": "invariant",
+     "name": "shut",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "not",
+       "args": [
+        {
+         "k": "op",
+         "op": "and",
+         "args": [
+          {
+           "k": "var",
+           "name": "open"
+          },
+          {
+           "k": "var",
+           "name": "locked"
+          }
+         ]
+        }
+       ]
+      },
+      "at": [
+       0,
+       9,
+       64
+      ]
+     }
+    }
+   ],
+   "operators": [],
+   "actions": [
+    {
+     "name": "open_it",
+     "params": [],
+     "returns": {
+      "t": "none",
+      "name": "()"
+     },
+     "return_wheres": [],
+     "requires": [
+      {
+       "expr": {
+        "k": "op",
+        "op": "not",
+        "args": [
+         {
+          "k": "var",
+          "name": "locked"
+         }
+        ]
+       },
+       "at": [
+        0,
+        11,
+        16
+       ]
+      }
+     ],
+     "pred": null,
+     "ensures": [],
+     "frame": [
+      "open"
+     ],
+     "body": [
+      {
+       "k": "assign",
+       "var": "open",
+       "value": {
+        "k": "lit",
+        "v": true
+       }
+      }
+     ],
+     "at": [
+      0,
+      13,
+      12
+     ]
+    },
+    {
+     "name": "close",
+     "params": [],
+     "returns": {
+      "t": "none",
+      "name": "()"
+     },
+     "return_wheres": [],
+     "requires": [
+      {
+       "expr": {
+        "k": "var",
+        "name": "open"
+       },
+       "at": [
+        0,
+        14,
+        16
+       ]
+      }
+     ],
+     "pred": null,
+     "ensures": [],
+     "frame": [
+      "open"
+     ],
+     "body": [
+      {
+       "k": "assign",
+       "var": "open",
+       "value": {
+        "k": "lit",
+        "v": false
+       }
+      }
+     ],
+     "at": [
+      0,
+      16,
+      12
+     ]
+    },
+    {
+     "name": "unlock",
+     "params": [],
+     "returns": {
+      "t": "none",
+      "name": "()"
+     },
+     "return_wheres": [],
+     "requires": [
+      {
+       "expr": {
+        "k": "var",
+        "name": "locked"
+       },
+       "at": [
+        0,
+        18,
+        16
+       ]
+      }
+     ],
+     "pred": null,
+     "ensures": [],
+     "frame": [
+      "locked"
+     ],
+     "body": [
+      {
+       "k": "assign",
+       "var": "locked",
+       "value": {
+        "k": "lit",
+        "v": false
+       }
+      }
+     ],
+     "at": [
+      0,
+      20,
+      12
+     ]
+    }
+   ],
+   "refinements": []
+  }
+ ],
+ "functions": [],
+ "models": [
+  {
+   "name": "door_model",
+   "at": [
+    0,
+    22,
+    8
+   ],
+   "spec": "door2.Door",
+   "contract": null,
+   "constants": [],
+   "domains": [],
+   "actions": [
+    "open_it",
+    "close",
+    "unlock"
+   ],
+   "invariants": [
+    "shut"
+   ],
+   "properties": [],
+   "symmetry": [],
+   "state_constraint": null,
+   "action_constraint": null,
+   "check_deadlock": true,
+   "diagnostics": []
+  }
+ ],
+ "diagnostics": []
+}

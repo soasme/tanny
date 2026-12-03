@@ -889,6 +889,11 @@ impl<'d> T<'d> {
         if none {
             init.push("v_ = 0".to_string());
         }
+        // a boolean is enumerated first: TLC finds no initial state of `~v`
+        // alone, which does not give `v` a value
+        for v in spec.variables.iter().filter(|v| matches!(v.ty, Type::Bool { .. })) {
+            init.push(format!("{} \\in BOOLEAN", var(&v.name)));
+        }
         for p in &spec.init {
             let p = Pred { expr: enumerable(&p.expr), ..p.clone() };
             init.push(self.pred(&cx, &p)?);

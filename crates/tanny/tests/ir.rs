@@ -172,3 +172,11 @@ fn a_loop_of_a_long_body_is_checked_in_time_linear_in_its_length() {
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(text.contains("PASS long_loop.rs::search_model  60 states"), "{text}");
 }
+
+#[test]
+fn a_boolean_an_init_negates_has_its_initial_state() {
+    // Init `!s.open && !s.locked`: TLC finds no initial state of `~v` alone
+    let (code, text) = check(&fixture("door.json"), &[]);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(text.contains("PASS door.rs::door_model  2 states"), "{text}");
+}
