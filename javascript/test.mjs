@@ -5,6 +5,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { check } from "./index.js";
 
@@ -23,7 +24,9 @@ function tanny(args, cwd) {
 let models = 0;
 for (const dir of DIRS) {
   for (const name of fs.readdirSync(path.join(ROOT, dir)).filter((f) => f.endsWith(".py")).sort()) {
-    const cwd = path.join(ROOT, dir);
+    // the file alone, as WebAssembly has it: no module beside it to import
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "tanny-"));
+    fs.copyFileSync(path.join(ROOT, dir, name), path.join(cwd, name));
     const got = await check(fs.readFileSync(path.join(cwd, name), "utf8"), { file: name });
     const want = tanny(["check", "--json", name], cwd);
     const t = tanny(["translate", "--json", name], cwd);
@@ -35,6 +38,7 @@ for (const dir of DIRS) {
       t.models.map(({ model, error, modules, cfg }) => ({ model, error, modules, cfg })),
       `${dir}/${name}: translation`,
     );
+    fs.rmSync(cwd, { recursive: true });
     models += got.verdicts.length;
     console.log(`ok ${dir}/${name}: ${got.verdicts.map((v) => `${v.model} ${v.verdict}`).join(", ")}`);
   }
