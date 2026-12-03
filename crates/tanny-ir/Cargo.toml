@@ -1,0 +1,17 @@
+[package]
+name = "tanny-ir"
+description = "Give a model of the Temporal IR its meaning in TLA+."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+documentation.workspace = true
+repository.workspace = true
+authors.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+tanny-translate = { workspace = true }

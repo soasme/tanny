@@ -1,0 +1,293 @@
+{
+ "temporal_ir": 0,
+ "language": "typescript",
+ "files": [
+  "hour_clock.ts"
+ ],
+ "specs": [
+  {
+   "name": "HourClock",
+   "qualname": "hour_clock.HourClock",
+   "at": [
+    0,
+    5,
+    1
+   ],
+   "variables": [
+    {
+     "name": "hr",
+     "type": {
+      "t": "int",
+      "name": "number"
+     },
+     "at": [
+      0,
+      6,
+      3
+     ]
+    }
+   ],
+   "init": [
+    {
+     "expr": {
+      "k": "op",
+      "op": "seq.contains",
+      "args": [
+       {
+        "k": "op",
+        "op": "seq.range",
+        "args": [
+         {
+          "k": "lit",
+          "v": 1
+         },
+         {
+          "k": "lit",
+          "v": 13
+         }
+        ]
+       },
+       {
+        "k": "var",
+        "name": "hr"
+       }
+      ]
+     },
+     "at": [
+      0,
+      3,
+      1
+     ]
+    }
+   ],
+   "clauses": [
+    {
+     "kind": "invariant",
+     "name": "typeOk",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "and",
+       "args": [
+        {
+         "k": "op",
+         "op": "int.le",
+         "args": [
+          {
+           "k": "lit",
+           "v": 1
+          },
+          {
+           "k": "var",
+           "name": "hr"
+          }
+         ]
+        },
+        {
+         "k": "op",
+         "op": "int.le",
+         "args": [
+          {
+           "k": "var",
+           "name": "hr"
+          },
+          {
+           "k": "lit",
+           "v": 12
+          }
+         ]
+        }
+       ]
+      },
+      "at": [
+       0,
+       4,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "small",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "int.le",
+       "args": [
+        {
+         "k": "var",
+         "name": "hr"
+        },
+        {
+         "k": "lit",
+         "v": 11
+        }
+       ]
+      },
+      "at": [
+       0,
+       4,
+       1
+      ]
+     }
+    }
+   ],
+   "actions": [
+    {
+     "name": "tick",
+     "returns": {
+      "t": "none"
+     },
+     "frame": [
+      "hr"
+     ],
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "var",
+         "name": "hr",
+         "primed": true
+        },
+        {
+         "k": "if",
+         "cond": {
+          "k": "op",
+          "op": "ne",
+          "args": [
+           {
+            "k": "var",
+            "name": "hr"
+           },
+           {
+            "k": "lit",
+            "v": 12
+           }
+          ]
+         },
+         "then": {
+          "k": "op",
+          "op": "int.add",
+          "args": [
+           {
+            "k": "var",
+            "name": "hr"
+           },
+           {
+            "k": "lit",
+            "v": 1
+           }
+          ],
+          "range": [
+           -9007199254740991,
+           9007199254740991
+          ]
+         },
+         "else": {
+          "k": "lit",
+          "v": 1
+         }
+        }
+       ]
+      },
+      "at": [
+       0,
+       8,
+       3
+      ]
+     },
+     "body": [
+      {
+       "k": "assign",
+       "var": "hr",
+       "value": {
+        "k": "if",
+        "cond": {
+         "k": "op",
+         "op": "ne",
+         "args": [
+          {
+           "k": "var",
+           "name": "hr"
+          },
+          {
+           "k": "lit",
+           "v": 12
+          }
+         ]
+        },
+        "then": {
+         "k": "op",
+         "op": "int.add",
+         "args": [
+          {
+           "k": "var",
+           "name": "hr"
+          },
+          {
+           "k": "lit",
+           "v": 1
+          }
+         ]
+        },
+        "else": {
+         "k": "lit",
+         "v": 1
+        }
+       }
+      }
+     ],
+     "at": [
+      0,
+      9,
+      3
+     ]
+    }
+   ]
+  }
+ ],
+ "models": [
+  {
+   "name": "ok",
+   "at": [
+    0,
+    20,
+    1
+   ],
+   "spec": "hour_clock.HourClock",
+   "contract": null,
+   "actions": [
+    "tick"
+   ],
+   "invariants": [
+    "typeOk"
+   ],
+   "properties": [],
+   "state_constraint": null,
+   "action_constraint": null,
+   "check_deadlock": true
+  },
+  {
+   "name": "bad",
+   "at": [
+    0,
+    21,
+    1
+   ],
+   "spec": "hour_clock.HourClock",
+   "contract": null,
+   "actions": [
+    "tick"
+   ],
+   "invariants": [
+    "small"
+   ],
+   "properties": [],
+   "state_constraint": null,
+   "action_constraint": null,
+   "check_deadlock": true
+  }
+ ]
+}

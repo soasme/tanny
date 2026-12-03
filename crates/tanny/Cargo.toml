@@ -20,6 +20,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 tanny-cli = { workspace = true }
 tanny-frontend = { workspace = true }
+tanny-ir = { workspace = true }
 tanny-translate = { workspace = true }
 tempfile = { workspace = true }
 

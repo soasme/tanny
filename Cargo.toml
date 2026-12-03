@@ -16,6 +16,7 @@ categories = ["command-line-utilities", "development-tools::testing"]
 [workspace.dependencies]
 tanny-cli = { version = "0.4.0", path = "crates/tanny-cli" }
 tanny-frontend = { version = "0.4.0", path = "crates/tanny-frontend" }
+tanny-ir = { version = "0.4.0", path = "crates/tanny-ir" }
 tanny-translate = { version = "0.4.0", path = "crates/tanny-translate" }
 
 manyan = "0.20.5"

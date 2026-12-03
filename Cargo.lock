@@ -799,6 +799,7 @@ dependencies = [
  "serde_json",
  "tanny-cli",
  "tanny-frontend",
+ "tanny-ir",
  "tanny-translate",
  "tempfile",
 ]
@@ -818,6 +819,15 @@ dependencies = [
  "ruff_python_parser",
  "ruff_source_file",
  "ruff_text_size",
+]
+
+[[package]]
+name = "tanny-ir"
+version = "0.4.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tanny-translate",
 ]
 
 [[package]]

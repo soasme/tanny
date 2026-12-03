@@ -1,0 +1,319 @@
+//! `tanny check` of a Temporal IR document: the models a front-end of any
+//! language wrote (temporal-typing's docs/ir.md).
+
+use std::path::Path;
+use std::rc::Rc;
+
+use manyan::Value as Tla;
+use tanny_ir::ir::{Document, Language, Model, Severity, Tagged, Type, Value};
+
+use std::process::ExitCode;
+
+use tanny_cli::TranslateArgs;
+
+use crate::check::{CheckReport, Job, SCHEMA_VERSION, Show, TranslateError, TranslateReport, TranslatedModel, Verdict, judged};
+
+/// Whether a path is a Temporal IR document, not Python.
+pub(crate) fn is_document(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e == "json")
+}
+
+fn read(path: &Path) -> Result<Document, String> {
+    std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display())).and_then(|t| tanny_ir::parse(&t))
+}
+
+/// The errors no model of the document lists: outside every model.
+fn unread(doc: &Document) -> Vec<String> {
+    let listed: Vec<usize> = doc.models.iter().flat_map(|m| m.diagnostics.iter().copied()).collect();
+    doc.diagnostics
+        .iter()
+        .enumerate()
+        .filter(|(i, d)| d.severity == Severity::Error && !listed.contains(i))
+        .map(|(_, d)| diagnostic(doc, d))
+        .collect()
+}
+
+fn diagnostic(doc: &Document, d: &tanny_ir::ir::Diagnostic) -> String {
+    format!("{}: {} {}", doc.place(&d.at), d.code, d.message)
+}
+
+/// The model's translation, or what refuses it: a code and a detail.
+fn translated(doc: &Document, model: &Model) -> Result<tanny_ir::Translation, (String, String)> {
+    if let Some(d) = model.diagnostics.iter().filter_map(|&i| doc.diagnostics.get(i)).find(|d| d.severity == Severity::Error) {
+        return Err((d.code.clone(), format!("{}: {}", doc.place(&d.at), d.message)));
+    }
+    tanny_ir::translate(doc, model)
+        .map_err(|e| ("internal".into(), format!("tanny cannot translate the IR: {e}; this is the front-end's bug or tanny's")))
+}
+
+/// `tanny translate --json` of a document.
+pub(crate) fn translate_report(path: &Path, only: Option<&str>) -> TranslateReport {
+    let doc = match read(path) {
+        Ok(doc) => doc,
+        Err(e) => {
+            return TranslateReport {
+                schema_version: SCHEMA_VERSION,
+                prelude: tanny_ir::PRELUDE,
+                models: Vec::new(),
+                unread: vec![format!("{}: syntax-error {e}", path.display())],
+            };
+        }
+    };
+    let models = doc
+        .models
+        .iter()
+        .filter(|m| only.is_none_or(|n| m.name == n))
+        .map(|m| match translated(&doc, m) {
+            Ok(t) => TranslatedModel { model: m.name.clone(), error: None, modules: Some(t.modules), cfg: Some(t.cfg) },
+            Err((code, detail)) => {
+                TranslatedModel { model: m.name.clone(), error: Some(TranslateError { code, detail }), modules: None, cfg: None }
+            }
+        })
+        .collect();
+    TranslateReport { schema_version: SCHEMA_VERSION, prelude: tanny_ir::PRELUDE, models, unread: unread(&doc) }
+}
+
+/// `tanny translate` of a document.
+pub(crate) fn translate(args: &TranslateArgs) -> ExitCode {
+    let report = translate_report(&args.path, args.model.as_deref());
+    let refused = report.models.iter().any(|m| m.error.is_some()) || !report.unread.is_empty();
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&report).expect("json"));
+    } else {
+        let name = args.model.as_deref().expect("a model, without --json");
+        let Some(m) = report.models.first() else {
+            eprintln!("no model {name} in {}", args.path.display());
+            return ExitCode::from(2);
+        };
+        match (&m.error, &m.modules, &m.cfg) {
+            (Some(e), _, _) => eprintln!("{}: {}", e.code, e.detail),
+            (None, Some(modules), Some(cfg)) => {
+                for (name, text) in modules {
+                    println!("\\* {name}.tla\n{text}\n");
+                }
+                println!("\\* Main.cfg\n{cfg}");
+            }
+            _ => {}
+        }
+        for u in &report.unread {
+            eprintln!("{u}");
+        }
+    }
+    if refused { ExitCode::from(2) } else { ExitCode::SUCCESS }
+}
+
+/// A verdict for each model of the document at `path`.
+pub(crate) fn check(path: &Path, models: &[String], workers: u32, report: &mut CheckReport, each: &mut impl FnMut(&Verdict)) {
+    let doc = match read(path) {
+        Ok(doc) => doc,
+        Err(e) => {
+            report.unread.push(format!("{}: syntax-error {e}", path.display()));
+            return;
+        }
+    };
+    report.diagnostics.extend(doc.diagnostics.iter().map(|d| diagnostic(&doc, d)));
+    report.unread.extend(unread(&doc));
+    for model in doc.models.iter().filter(|m| models.is_empty() || models.contains(&m.name)) {
+        let v = verdict(&doc, model, workers);
+        each(&v);
+        report.verdicts.push(v);
+    }
+}
+
+fn verdict(doc: &Document, model: &Model, workers: u32) -> Verdict {
+    let mut v = Verdict {
+        file: doc.files.get(model.at.0).cloned().unwrap_or_default(),
+        model: model.name.clone(),
+        verdict: "ERROR",
+        kind: None,
+        name: None,
+        detail: String::new(),
+        warnings: Vec::new(),
+        trace: Vec::new(),
+    };
+    let diagnostics: Vec<_> = model.diagnostics.iter().filter_map(|&i| doc.diagnostics.get(i)).collect();
+    v.warnings = diagnostics.iter().filter(|d| d.severity == Severity::Warning).map(|d| d.code.clone()).collect();
+    v.warnings.dedup();
+    let t = match translated(doc, model) {
+        Ok(t) => t,
+        Err((code, detail)) => {
+            v.kind = Some(code);
+            v.detail = detail;
+            return v;
+        }
+    };
+    let show = IrShow {
+        language: doc.language,
+        types: t.variables.iter().map(|(_, _, ty)| ty.clone()).collect(),
+        model_values: t.model_values.clone(),
+    };
+    let job = Job {
+        modules: t.modules,
+        cfg: t.cfg,
+        check_deadlock: t.check_deadlock,
+        obligations: t.obligations,
+        actions: t.actions,
+        prelude: ("Ir", tanny_ir::PRELUDE),
+        variables: t.variables.iter().map(|(n, tla, _)| (n.clone(), tla.clone())).collect(),
+        domains: t.domains.iter().map(|(k, vs, ty)| (k.clone(), show.domain(vs, ty))).collect(),
+        bounded: model.state_constraint.is_some(),
+        symmetry: model.symmetry.clone(),
+        show: Rc::new(show),
+    };
+    judged(&mut v, &job, workers);
+    v
+}
+
+struct IrShow {
+    language: Language,
+    types: Vec<Type>,
+    model_values: Vec<(String, Value)>,
+}
+
+impl Show for IrShow {
+    fn var(&self, index: usize, v: &Tla) -> String {
+        self.tla(v, self.types.get(index))
+    }
+    fn any(&self, v: &Tla) -> String {
+        self.tla(v, None)
+    }
+}
+
+impl IrShow {
+    /// A domain as the verdict shows it: a run of integers as `lo..hi`.
+    fn domain(&self, vs: &[Value], ty: &Type) -> String {
+        let ints: Option<Vec<i64>> = vs.iter().map(|v| if let Value::Int(i) = v { Some(*i) } else { None }).collect();
+        if let Some(is) = ints
+            && is.len() > 2
+            && is.windows(2).all(|w| w[1] == w[0] + 1)
+        {
+            return format!("{}..{}", is[0], is[is.len() - 1]);
+        }
+        format!("{{{}}}", vs.iter().map(|v| self.value(v, Some(ty))).collect::<Vec<_>>().join(", "))
+    }
+
+    fn value(&self, v: &Value, ty: Option<&Type>) -> String {
+        let to_tla = |v: &Value| -> Tla {
+            fn go(v: &Value, mvs: &[(String, Value)]) -> Tla {
+                match v {
+                    Value::None(()) => Tla::Model("None".into()),
+                    Value::Bool(b) => Tla::Bool(*b),
+                    Value::Int(i) => Tla::Int(*i),
+                    Value::Str(s) => Tla::Str(s.clone()),
+                    Value::Tagged(Tagged::Tuple(xs) | Tagged::Seq(xs)) => Tla::Tuple(xs.iter().map(|x| go(x, mvs)).collect()),
+                    Value::Tagged(Tagged::Set(xs)) => Tla::Set(xs.iter().map(|x| go(x, mvs)).collect()),
+                    Value::Tagged(Tagged::Map(kvs)) => Tla::Function(kvs.iter().map(|(k, v)| (go(k, mvs), go(v, mvs))).collect()),
+                    Value::Tagged(Tagged::Model(..)) => {
+                        Tla::Model(mvs.iter().find(|(_, m)| m == v).map(|(n, _)| n.clone()).unwrap_or_default())
+                    }
+                    Value::Tagged(Tagged::Variant(tag, xs)) => Tla::Function(vec![
+                        (Tla::Str("of".into()), Tla::Tuple(xs.iter().map(|x| go(x, mvs)).collect())),
+                        (Tla::Str("tag".into()), Tla::Str(tag.clone())),
+                    ]),
+                }
+            }
+            go(v, &self.model_values)
+        };
+        self.tla(&to_tla(v), ty)
+    }
+
+    /// A TLA⁺ value as the source language prints the value it stands for.
+    fn tla(&self, v: &Tla, ty: Option<&Type>) -> String {
+        use Language::*;
+        let lang = self.language;
+        let elem = |ty: Option<&Type>| -> Option<Type> {
+            match ty {
+                Some(Type::Seq { of, .. } | Type::Set { of, .. }) => Some((**of).clone()),
+                _ => None,
+            }
+        };
+        let items = |xs: &[Tla], ty: Option<Type>| xs.iter().map(|x| self.tla(x, ty.as_ref())).collect::<Vec<_>>().join(", ");
+        let tuple_items = |xs: &[Tla], ty: Option<&Type>| match ty {
+            Some(Type::Tuple { of, .. }) => xs.iter().enumerate().map(|(i, x)| self.tla(x, of.get(i))).collect::<Vec<_>>().join(", "),
+            _ => items(xs, None),
+        };
+        match v {
+            Tla::Bool(b) => match (lang, b) {
+                (Python, true) => "True".into(),
+                (Python, false) => "False".into(),
+                (_, b) => b.to_string(),
+            },
+            Tla::Int(i) => match (lang, ty) {
+                (Typescript, Some(Type::Int { name: Some(n) })) if n == "bigint" => format!("{i}n"),
+                _ => i.to_string(),
+            },
+            Tla::Str(s) => match lang {
+                Python => format!("'{s}'"),
+                _ => format!("{s:?}"),
+            },
+            Tla::Model(m) if m == "None" => match lang {
+                Python => "None".into(),
+                Typescript => "undefined".into(),
+                Rust => "()".into(),
+            },
+            Tla::Model(m) => match self.model_values.iter().find(|(n, _)| n == m).map(|(_, v)| v) {
+                Some(Value::Tagged(Tagged::Model(sort, name))) => match lang {
+                    Python => format!("{sort}('{name}')"),
+                    Typescript => format!("{name:?}"),
+                    Rust => format!("{sort}({name:?})"),
+                },
+                _ => m.clone(),
+            },
+            Tla::Tuple(xs) => {
+                let is_tuple = matches!(ty, Some(Type::Tuple { .. }));
+                match lang {
+                    Python if is_tuple && xs.len() == 1 => format!("({},)", tuple_items(xs, ty)),
+                    Python if is_tuple => format!("({})", tuple_items(xs, ty)),
+                    Python if ty.and_then(Type::name) == Some("list") => format!("[{}]", items(xs, elem(ty))),
+                    Python if xs.len() == 1 => format!("({},)", items(xs, elem(ty))),
+                    Python => format!("({})", items(xs, elem(ty))),
+                    Rust if is_tuple && xs.len() == 1 => format!("({},)", tuple_items(xs, ty)),
+                    Rust if is_tuple => format!("({})", tuple_items(xs, ty)),
+                    Typescript if is_tuple => format!("[{}]", tuple_items(xs, ty)),
+                    _ => format!("[{}]", items(xs, elem(ty))),
+                }
+            }
+            Tla::Set(xs) => match lang {
+                Python if xs.is_empty() => "frozenset()".into(),
+                Python => format!("frozenset({{{}}})", items(xs, elem(ty))),
+                Typescript => format!("Set {{{}}}", items(xs, elem(ty))),
+                Rust => format!("{{{}}}", items(xs, elem(ty))),
+            },
+            Tla::Function(kvs) => {
+                // a variant is a record of its tag and fields
+                if let (Some(tag), Some(Tla::Tuple(of))) = (v.field("tag"), v.field("of"))
+                    && kvs.len() == 2
+                    && let Tla::Str(tag) = tag
+                {
+                    let fields = match ty {
+                        Some(Type::Variants { cases, .. }) => cases.iter().find(|c| &c.tag == tag).map(|c| c.of.clone()),
+                        _ => None,
+                    };
+                    let shown: Vec<String> =
+                        of.iter().enumerate().map(|(i, x)| self.tla(x, fields.as_ref().and_then(|f| f.get(i)))).collect();
+                    return if shown.is_empty() { tag.clone() } else { format!("{tag}({})", shown.join(", ")) };
+                }
+                if kvs.is_empty() && matches!(ty, Some(Type::Seq { .. } | Type::Tuple { .. })) {
+                    return match (lang, ty) {
+                        (Python, Some(t)) if t.name() == Some("list") => "[]".into(),
+                        (Python, _) => "()".into(),
+                        _ => "[]".into(),
+                    };
+                }
+                let (kt, vt) = match ty {
+                    Some(Type::Map { key, value, .. }) => (Some((**key).clone()), Some((**value).clone())),
+                    _ => (None, None),
+                };
+                let entries: Vec<(String, String)> =
+                    kvs.iter().map(|(k, v)| (self.tla(k, kt.as_ref()), self.tla(v, vt.as_ref()))).collect();
+                match lang {
+                    Typescript => {
+                        format!("Map {{{}}}", entries.iter().map(|(k, v)| format!("{k} => {v}")).collect::<Vec<_>>().join(", "))
+                    }
+                    _ => format!("{{{}}}", entries.iter().map(|(k, v)| format!("{k}: {v}")).collect::<Vec<_>>().join(", ")),
+                }
+            }
+            Tla::Other(s) => s.clone(),
+        }
+    }
+}
