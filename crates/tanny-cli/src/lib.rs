@@ -25,7 +25,7 @@ pub enum Command {
 
 #[derive(Debug, Args)]
 pub struct CheckArgs {
-    /// Python files and directories.
+    /// Python files and directories, TypeScript files, and Temporal IR documents (.json).
     #[arg(required = true)]
     pub paths: Vec<PathBuf>,
     /// A directory searched for imports before each file's own.
@@ -47,7 +47,7 @@ pub struct CheckArgs {
 
 #[derive(Debug, Args)]
 pub struct TranslateArgs {
-    /// The Python file that holds the model.
+    /// The Python file, TypeScript file or Temporal IR document that holds the model.
     pub path: PathBuf,
     /// The model's name; with --json, every model's when none is given.
     #[arg(required_unless_present = "json")]

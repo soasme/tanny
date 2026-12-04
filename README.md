@@ -7,7 +7,7 @@
 [![Python](https://img.shields.io/pypi/pyversions/tanny)](https://pypi.org/project/tanny/)
 [![License: MIT](https://img.shields.io/github/license/soasme/tanny)](https://github.com/soasme/tanny/blob/main/LICENSE)
 
-**Tanny** is a static model checker for Python specifications written with [Temporal Typing](https://github.com/soasme/temporal-typing).
+**Tanny** is a static model checker for Python and TypeScript specifications written with [Temporal Typing](https://github.com/soasme/temporal-typing).
 
 Website: [tanny.julin.ai](https://tanny.julin.ai), with the manual, a quick start, and the internals.
 
@@ -102,6 +102,20 @@ FAIL examples/die_hard.py::impl_model  invariant not_solved
 ```
 
 Each `Model(...)` discovered in the input paths receives one verdict (`PASS`, `FAIL`, or `ERROR`).
+
+### TypeScript
+
+Tanny checks a `.ts` file as the [Temporal IR](https://github.com/soasme/temporal-typing/blob/main/docs/ir.md) document that Temporal Typing's TypeScript front-end writes of it. The front-end type-checks the file with TypeScript's compiler. Install it in the project (`npm install temporal-typing`), and Tanny runs the `node_modules/.bin/temporal-typing` above the file, else the `temporal-typing` on `PATH`; `TANNY_TYPESCRIPT` names another command:
+
+```sh
+tanny check typescript/examples/hour_clock.ts
+```
+
+```text
+PASS typescript/examples/hour_clock.ts::hourClockModel  12 states
+```
+
+A Temporal IR document (`.json`) that any front-end wrote is checked the same way.
 
 ## Usage
 

@@ -201,3 +201,65 @@ fn an_action_no_state_reached_enables_is_a_warning_of_its_pass() {
     let json: serde_json::Value = serde_json::from_str(&text).unwrap();
     assert_eq!(json["verdicts"][0]["warnings"], serde_json::json!([]), "{text}");
 }
+
+/// A stand-in for temporal-typing's TypeScript front-end, at `bin`: it writes
+/// the arguments it was given to `args`, and hour_clock.json as its document.
+#[cfg(unix)]
+fn front_end(bin: &Path, args: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let script = format!("#!/bin/sh\necho \"$@\" > '{}'\ncat '{}'\n", args.display(), fixture("hour_clock.json").display());
+    std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+    std::fs::write(bin, script).unwrap();
+    std::fs::set_permissions(bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_typescript_file_is_checked_as_the_document_its_front_end_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let (bin, args, ts) = (dir.path().join("fe"), dir.path().join("args"), dir.path().join("hour_clock.ts"));
+    front_end(&bin, &args);
+    std::fs::write(&ts, "").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_tanny")).args(["check"]).arg(&ts).env("TANNY_TYPESCRIPT", &bin).output().unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(1), "{text}");
+    assert!(text.contains("PASS hour_clock.ts::ok  12 states"), "{text}");
+    assert!(text.contains("FAIL hour_clock.ts::bad  invariant small"), "{text}");
+    assert_eq!(std::fs::read_to_string(&args).unwrap().trim(), format!("--ir {}", ts.display()));
+
+    let out =
+        Command::new(env!("CARGO_BIN_EXE_tanny")).args(["translate", "--json"]).arg(&ts).env("TANNY_TYPESCRIPT", &bin).output().unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(json["models"].as_array().unwrap().len(), 2, "{json}");
+}
+
+#[cfg(unix)]
+#[test]
+fn the_front_end_is_the_package_s_own_in_a_node_modules_above_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let args = dir.path().join("args");
+    front_end(&dir.path().join("node_modules/.bin/temporal-typing"), &args);
+    let ts = dir.path().join("src/specs/hour_clock.ts");
+    std::fs::create_dir_all(ts.parent().unwrap()).unwrap();
+    std::fs::write(&ts, "").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_tanny")).arg("check").arg(&ts).env_remove("TANNY_TYPESCRIPT").output().unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("PASS hour_clock.ts::ok  12 states"), "{text}");
+}
+
+#[test]
+fn with_no_front_end_a_typescript_file_is_refused_saying_how_to_get_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let ts = dir.path().join("spec.ts");
+    std::fs::write(&ts, "").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_tanny"))
+        .arg("check")
+        .arg(&ts)
+        .env_remove("TANNY_TYPESCRIPT")
+        .env("PATH", dir.path())
+        .output()
+        .unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(2), "{text}");
+    assert!(text.contains("no-front-end") && text.contains("npm install temporal-typing"), "{text}");
+}

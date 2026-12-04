@@ -1,7 +1,8 @@
 //! `tanny check` of a Temporal IR document: the models a front-end of any
-//! language wrote (temporal-typing's docs/ir.md).
+//! language wrote (temporal-typing's docs/ir.md). A TypeScript file is the
+//! document temporal-typing's TypeScript front-end writes of it.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use manyan::Value as Tla;
@@ -13,13 +14,61 @@ use tanny_cli::TranslateArgs;
 
 use crate::check::{CheckReport, Job, SCHEMA_VERSION, Show, TranslateError, TranslateReport, TranslatedModel, Verdict, judged};
 
-/// Whether a path is a Temporal IR document, not Python.
+/// Whether a path is a Temporal IR document, or a TypeScript file read as one: not Python.
 pub(crate) fn is_document(path: &Path) -> bool {
-    path.extension().is_some_and(|e| e == "json")
+    path.extension().is_some_and(|e| e == "json") || is_typescript(path)
 }
 
+fn is_typescript(path: &Path) -> bool {
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    [".ts", ".mts", ".cts", ".tsx"].iter().any(|e| name.ends_with(e)) && ![".d.ts", ".d.mts", ".d.cts"].iter().any(|e| name.ends_with(e))
+}
+
+/// The document at `path`, or what keeps it from being read: a code and a detail.
 fn read(path: &Path) -> Result<Document, String> {
-    std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display())).and_then(|t| tanny_ir::parse(&t))
+    let text = if is_typescript(path) {
+        typescript(path)?
+    } else {
+        std::fs::read_to_string(path).map_err(|e| format!("syntax-error {}: {e}", path.display()))?
+    };
+    tanny_ir::parse(&text).map_err(|e| format!("syntax-error {e}"))
+}
+
+/// temporal-typing's TypeScript front-end: TANNY_TYPESCRIPT, the package's
+/// own in a node_modules/.bin above the file, or the one on PATH.
+fn front_end(path: &Path) -> PathBuf {
+    if let Some(p) = std::env::var_os("TANNY_TYPESCRIPT") {
+        return PathBuf::from(p);
+    }
+    let start = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    for dir in start.ancestors().skip(1) {
+        let bin = dir.join("node_modules").join(".bin").join("temporal-typing");
+        if bin.is_file() {
+            return bin;
+        }
+    }
+    PathBuf::from("temporal-typing")
+}
+
+/// The IR document the TypeScript front-end writes of a file: it type-checks
+/// the file with TypeScript's compiler, which tanny cannot do itself.
+fn typescript(path: &Path) -> Result<String, String> {
+    let program = front_end(path);
+    let out = std::process::Command::new(&program).arg("--ir").arg(path).output().map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            "no-front-end tanny reads TypeScript with temporal-typing's front-end, and finds none: \
+             npm install temporal-typing, or name its command in TANNY_TYPESCRIPT"
+                .to_string()
+        } else {
+            format!("no-front-end {}: {e}", program.display())
+        }
+    })?;
+    // Its status is 1 when the document has errors: the document says which.
+    if out.stdout.is_empty() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("no-front-end {} --ir {} wrote no document: {}", program.display(), path.display(), err.trim()));
+    }
+    String::from_utf8(out.stdout).map_err(|e| format!("no-front-end {} wrote no UTF-8: {e}", program.display()))
 }
 
 /// The errors no model of the document lists: outside every model.
@@ -55,7 +104,7 @@ pub(crate) fn translate_report(path: &Path, only: Option<&str>) -> TranslateRepo
                 schema_version: SCHEMA_VERSION,
                 prelude: tanny_ir::PRELUDE,
                 models: Vec::new(),
-                unread: vec![format!("{}: syntax-error {e}", path.display())],
+                unread: vec![format!("{}: {e}", path.display())],
             };
         }
     };
@@ -107,7 +156,7 @@ pub(crate) fn check(path: &Path, models: &[String], workers: u32, report: &mut C
     let doc = match read(path) {
         Ok(doc) => doc,
         Err(e) => {
-            report.unread.push(format!("{}: syntax-error {e}", path.display()));
+            report.unread.push(format!("{}: {e}", path.display()));
             return;
         }
     };

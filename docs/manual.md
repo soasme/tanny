@@ -65,7 +65,7 @@ Options:
 
 ### `tanny check`
 
-Check every `Model(...)` found in the supplied Python files and directories:
+Check every `Model(...)` found in the supplied Python files and directories, TypeScript files, and Temporal IR documents (`.json`). Tanny reads a `.ts` file with Temporal Typing's TypeScript front-end, which type-checks it with TypeScript's compiler and writes it as a Temporal IR document. Tanny runs the command `TANNY_TYPESCRIPT` names; without it, the `node_modules/.bin/temporal-typing` in the nearest directory above the file that has one, else the `temporal-typing` command on `PATH`. Directories are searched for Python files only.
 
 ```sh
 tanny check [OPTIONS] <PATHS>...
@@ -214,6 +214,7 @@ Diagnostics are reported either as an `ERROR` verdict's `kind` or in a verdict's
 | Category | Code | Meaning |
 | --- | --- | --- |
 | Parsing & modules | `syntax-error` | File could not be read or failed Python parsing. |
+| | `no-front-end` | A TypeScript file, and no TypeScript front-end to read it: `npm install temporal-typing`. |
 | | `duplicate-module` | Two loaded files resolve to the same dotted module name. |
 | | `unresolved-import` | A referenced symbol was imported from a module not found under `--root` or the package root. |
 | Specifications & clauses | `bad-clause` | Malformed `@spec` clause or `Refines` declaration (e.g., positional clause argument, non-lambda predicate, missing mapping). |
