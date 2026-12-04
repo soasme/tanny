@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tanny.julin.ai/schemas/check.v1.json",
+  "title": "Tanny Check Report (v1)",
+  "description": "Structured JSON output of `tanny check --json` and the `check` MCP tool.",
+  "type": "object",
+  "required": ["schema_version", "verdicts", "diagnostics", "unread"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "description": "Schema version. Additive fields may be introduced within v1; breaking changes increment this integer."
+    },
+    "verdicts": {
+      "type": "array",
+      "description": "One verdict per checked Temporal Typing Model.",
+      "items": {
+        "$ref": "#/$defs/verdict"
+      }
+    },
+    "diagnostics": {
+      "type": "array",
+      "description": "All frontend diagnostics across loaded files, formatted as `<path>:<line>:<col>: <code> <message>`.",
+      "items": { "type": "string" }
+    },
+    "unread": {
+      "type": "array",
+      "description": "Errors outside every model (for example, a file that failed to parse), formatted as `<path>:<line>:<col>: <code> <message>`.",
+      "items": { "type": "string" }
+    }
+  },
+  "$defs": {
+    "verdict": {
+      "type": "object",
+      "required": ["file", "model", "verdict", "kind", "name", "detail", "warnings", "trace"],
+      "additionalProperties": false,
+      "properties": {
+        "file": {
+          "type": "string",
+          "description": "Path to the Python file declaring the model."
+        },
+        "model": {
+          "type": "string",
+          "description": "Variable name of the Model declaration."
+        },
+        "verdict": {
+          "type": "string",
+          "enum": ["PASS", "FAIL", "ERROR"],
+          "description": "Verification outcome for the model."
+        },
+        "kind": {
+          "type": ["string", "null"],
+          "description": "Failure kind on FAIL (`invariant`, `action-invariant`, `property`, `assumption`, `refinement`, `contract`, `deadlock`, `conformance`, `assertion`, `runtime`), diagnostic code on ERROR, or null on PASS."
+        },
+        "name": {
+          "type": ["string", "null"],
+          "description": "Violated clause, action, refinement part, or function name on FAIL; null otherwise."
+        },
+        "detail": {
+          "type": "string",
+          "description": "State-space summary on PASS, failure detail on FAIL, or `<path>:<line>: <message>` on ERROR."
+        },
+        "warnings": {
+          "type": "array",
+          "description": "Deduplicated warning codes attached to this model.",
+          "items": { "type": "string" }
+        },
+        "trace": {
+          "type": "array",
+          "description": "Counterexample trace steps in Python syntax (FAIL only; empty otherwise).",
+          "items": { "type": "string" }
+        },
+        "steps": {
+          "type": "array",
+          "description": "The trace as Temporal IR values (temporal-typing docs/ir.md §2), for a model of an IR document only: each step's action and arguments, and the state after it. A front-end reads it back to replay the trace as a test.",
+          "items": {
+            "type": "object",
+            "required": ["action", "args", "state"],
+            "additionalProperties": false,
+            "properties": {
+              "action": { "type": ["string", "null"], "description": "The action taken; null for the initial state." },
+              "args": { "type": "object", "description": "Each argument of the action, by its parameter's name." },
+              "state": { "type": "object", "description": "Each variable after the step, by its name." }
+            }
+          }
+        }
+      }
+    }
+  }
+}

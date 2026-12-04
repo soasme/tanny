@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Commands — Tanny</title>
+<meta name="description" content="tanny check and tanny translate: their arguments, options and examples.">
+<link rel="canonical" href="https://tanny.julin.ai/manual/commands/">
+<link rel="icon" type="image/svg+xml" href="../../assets/logo.svg">
+<link rel="apple-touch-icon" sizes="180x180" href="../../assets/apple-touch-icon.png">
+<link rel="manifest" href="../../manifest.webmanifest">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141413" media="(prefers-color-scheme: dark)">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Tanny">
+<meta property="og:title" content="Commands — Tanny">
+<meta property="og:description" content="tanny check and tanny translate: their arguments, options and examples.">
+<meta property="og:url" content="https://tanny.julin.ai/manual/commands/">
+<meta property="og:image" content="https://tanny.julin.ai/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Tanny: A static model checker for Python specifications written with Temporal Typing.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Commands — Tanny">
+<meta name="twitter:description" content="tanny check and tanny translate: their arguments, options and examples.">
+<meta name="twitter:image" content="https://tanny.julin.ai/assets/og.png">
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "TechArticle", "headline": "Commands", "description": "tanny check and tanny translate: their arguments, options and examples.", "url": "https://tanny.julin.ai/manual/commands/", "image": "https://tanny.julin.ai/assets/og.png", "author": {"@type": "Person", "name": "Ju Lin"}, "publisher": {"@type": "Organization", "name": "Tanny", "url": "https://tanny.julin.ai/"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://tanny.julin.ai/"}, {"@type": "ListItem", "position": 2, "name": "Manual"}, {"@type": "ListItem", "position": 3, "name": "Commands", "item": "https://tanny.julin.ai/manual/commands/"}]}]}</script>
+<script>(function(){try{var t=localStorage.getItem("docs-theme");if(t)document.documentElement.setAttribute("data-theme",t);}catch(_){}})();</script>
+<link rel="stylesheet" href="../../assets/docs.css">
+</head>
+<body data-root="../../">
+<header class="site-header">
+  <div class="header-inner">
+    <div class="header-left">
+      <button class="menu-toggle" id="menu-toggle" type="button" aria-label="Menu">&#9776;</button>
+      <a class="brand" href="../../index.html"><svg class="brand-mark" viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true">
+  <rect x="3" y="3" width="18" height="18" rx="2" stroke="currentColor" stroke-width="2"/>
+  <path d="M8.5 6.5v11M8.5 10h7M8.5 14h7" stroke="var(--accent)" stroke-width="1.9"/>
+</svg><span>Tanny</span><span class="version-tag">0.4.0</span></a>
+      <nav class="top-nav" aria-label="Primary navigation">
+        <a href="../../index.html">Get Started</a><a href="../../manual/commands/index.html" class="active">Manual</a><a href="../../internals/architecture/index.html">Internals</a><a href="https://temporal-typing.julin.ai/tour/welcome/1.html">Tour</a><span class="nav-sep" aria-hidden="true"></span><a class="eco-link" href="https://temporal-typing.julin.ai/">Temporal Typing &nearr;</a><a class="eco-link" href="https://manyan.julin.ai/">Manyan &nearr;</a>
+      </nav>
+    </div>
+    <div class="header-right">
+      <button class="search-trigger" id="search-trigger" type="button"><span>Search</span><kbd>&#8984;K</kbd></button>
+      <button class="icon-btn" id="theme-toggle" type="button" title="Toggle theme" aria-label="Toggle theme">&#9790;</button>
+      <a class="icon-btn" href="https://github.com/soasme/tanny" target="_blank" rel="noopener" title="GitHub" aria-label="GitHub"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+  <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55v-1.94c-3.2.7-3.87-1.54-3.87-1.54-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.23-1.28-5.23-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.62 1.58.23 2.75.11 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.38-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.66.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/>
+</svg></a>
+    </div>
+  </div>
+</header>
+
+<div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+<div class="layout">
+  <nav class="sidebar" id="sidebar" aria-label="Documentation sidebar">
+    <div class="nav-group"><div class="nav-group-title">Get Started</div><ul class="nav-list"><li><a href="../../index.html">Tanny</a></li><li><a href="../../get-started/why/index.html">Why Tanny?</a></li><li><a href="../../get-started/install/index.html">Installation</a></li><li><a href="../../get-started/quickstart/index.html">Quick Start</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Manual</div><ul class="nav-list"><li><a href="../../manual/commands/index.html" class="active">Commands</a></li><li><a href="../../manual/discovery/index.html">Files &amp; Imports</a></li><li><a href="../../manual/verdicts/index.html">Verdicts</a></li><li><a href="../../manual/diagnostics/index.html">Diagnostics</a></li><li><a href="../../manual/json/index.html">JSON Output</a></li><li><a href="../../manual/exit-codes/index.html">Exit Codes</a></li><li><a href="../../manual/ci/index.html">CI Integration</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Internals</div><ul class="nav-list"><li><a href="../../internals/architecture/index.html">Architecture</a></li><li><a href="../../internals/testing/index.html">Testing</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Reference</div><ul class="nav-list"><li><a href="../../benchmarks/index.html">Benchmarks</a></li><li><a href="../../changelog/index.html">Changelog</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Interactive</div><ul class="nav-list"><li><a href="https://temporal-typing.julin.ai/tour/welcome/1.html">A Tour of Temporal Typing &nearr;</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Ecosystem</div><ul class="nav-list"><li><a href="https://temporal-typing.julin.ai/">Temporal Typing &nearr;</a></li><li><a href="../../index.html" class="active">Tanny</a></li><li><a href="https://manyan.julin.ai/">Manyan &nearr;</a></li></ul></div>
+  </nav>
+
+  <main class="content-col">
+    <article class="content-inner">
+      <div class="breadcrumbs">Manual</div>
+      <h1>Commands</h1>
+      <div class="code-wrap"><div class="code-head"><span class="code-label">text</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>tanny &lt;COMMAND&gt;
+
+Commands:
+  check      Check every model in the files and directories given
+  translate  Print the TLA+ a model is checked as
+  mcp        Run a Model Context Protocol (MCP) server over stdio
+  help       Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help     Print help
+  -V, --version  Print version
+</code></pre></div>
+<h2 id="tanny-check"><code>tanny check</code><a class="anchor" href="#tanny-check" aria-label="Link to tanny check">#</a></h2>
+<p>Check every <code>Model(...)</code> found in the supplied Python files and directories, TypeScript files, and Temporal IR documents (<code>.json</code>). Tanny reads a <code>.ts</code> file with Temporal Typing's TypeScript front-end, which type-checks it with TypeScript's compiler and writes it as a Temporal IR document. Tanny runs the command <code>TANNY_TYPESCRIPT</code> names; without it, the <code>node_modules/.bin/temporal-typing</code> in the nearest directory above the file that has one, else the <code>temporal-typing</code> command on <code>PATH</code>. Directories are searched for Python files only.</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">bash</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>tanny check [OPTIONS] &lt;PATHS&gt;...
+</code></pre></div>
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>Default</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>&lt;PATHS&gt;...</code></td>
+<td><em>(required)</em></td>
+<td>One or more Python files or directories to scan.</td>
+</tr>
+<tr>
+<td><code>--root &lt;DIR&gt;</code></td>
+<td><em>(none)</em></td>
+<td>Directory searched for absolute imports before each file's own package root. Repeat to pass multiple roots; searched in the order given.</td>
+</tr>
+<tr>
+<td><code>-m, --model &lt;NAME&gt;</code></td>
+<td><em>(all models)</em></td>
+<td>Check only models whose variable name equals <code>&lt;NAME&gt;</code>. Repeat to select multiple models.</td>
+</tr>
+<tr>
+<td><code>--json</code></td>
+<td><code>false</code></td>
+<td>Print verdicts and top-level diagnostics as JSON to stdout instead of human-readable text.</td>
+</tr>
+<tr>
+<td><code>-q, --quiet</code></td>
+<td><code>false</code></td>
+<td>Suppress <code>PASS</code> lines in human-readable text output (no effect with <code>--json</code>).</td>
+</tr>
+<tr>
+<td><code>--workers &lt;N&gt;</code></td>
+<td><code>1</code></td>
+<td>Number of worker processes expanding states in each check.</td>
+</tr>
+</tbody>
+</table>
+<p>Examples:</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">bash</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code><span class="tok-cmt"># Check an entire directory of specifications</span>
+tanny check examples/
+
+<span class="tok-cmt"># Resolve imports from src/ while checking specs under tests/specs/</span>
+tanny check --root src/ tests/specs/
+
+<span class="tok-cmt"># Check two specific models quietly with 4 workers</span>
+tanny check -q --workers 4 -m spec_model -m impl_model examples/die_hard.py
+
+<span class="tok-cmt"># Produce JSON for downstream tooling</span>
+tanny check --json examples/
+</code></pre></div>
+<h2 id="tanny-translate"><code>tanny translate</code><a class="anchor" href="#tanny-translate" aria-label="Link to tanny translate">#</a></h2>
+<p>Emit the generated TLA⁺ modules and <code>Main.cfg</code> configuration for a single model:</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">bash</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>tanny translate [--root &lt;DIR&gt;] &lt;PATH&gt; &lt;MODEL&gt;
+</code></pre></div>
+<table>
+<thead>
+<tr>
+<th>Argument / Option</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>&lt;PATH&gt;</code></td>
+<td>Python file defining the model.</td>
+</tr>
+<tr>
+<td><code>&lt;MODEL&gt;</code></td>
+<td>Variable name of the <code>Model(...)</code> to translate.</td>
+</tr>
+<tr>
+<td><code>--root &lt;DIR&gt;</code></td>
+<td>Directory searched for absolute imports before the file's own package root. May be repeated.</td>
+</tr>
+</tbody>
+</table>
+<p><code>tanny translate</code> writes each module (<code>Main.tla</code>, plus any refined abstract specification modules) and <code>Main.cfg</code> to stdout separated by TLA⁺ comments (<code>\* Main.tla</code>, <code>\* Main.cfg</code>). If the model is not found or has frontend or translation errors, diagnostics are written to stderr and <code>tanny</code> exits with status <code>2</code>.</p>
+<p>Note that the emitted <code>Main.tla</code> extends the built-in <code>Py</code> prelude module (<code>crates/tanny-translate/src/Py.tla</code>), which defines Python-compatible operators (<code>PyDiv</code>, <code>PyMod</code>, <code>PyIx</code>, <code>PySlice</code>, etc.).</p>
+<h2 id="tanny-mcp"><code>tanny mcp</code><a class="anchor" href="#tanny-mcp" aria-label="Link to tanny mcp">#</a></h2>
+<p>Run Tanny as a <a href="https://modelcontextprotocol.io/">Model Context Protocol (MCP)</a> server over newline-delimited JSON-RPC 2.0 on standard input and output:</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">bash</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>tanny mcp
+</code></pre></div>
+<p>Example MCP client configuration:</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">text</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>{
+  &quot;mcpServers&quot;: {
+    &quot;tanny&quot;: {
+      &quot;command&quot;: &quot;uvx&quot;,
+      &quot;args&quot;: [&quot;tanny&quot;, &quot;mcp&quot;]
+    }
+  }
+}
+</code></pre></div>
+<p>The server exposes two tools whose <code>structuredContent</code> is the same report as <code>--json</code>:</p>
+<ul>
+<li><code>check</code>: <code>paths</code>, with optional <code>root</code>, <code>models</code>, and <code>workers</code>.</li>
+<li><code>translate</code>: <code>path</code>, with optional <code>root</code> and <code>model</code>.</li>
+</ul>
+      <nav class="page-pager" aria-label="Page pagination">
+        <a class="pager-link" href="../../get-started/quickstart/index.html">&larr; Quick Start</a>
+        <a class="pager-link" href="../../manual/discovery/index.html">Files &amp; Imports &rarr;</a>
+      </nav>
+    </article>
+  </main>
+
+  <aside class="toc-col" aria-label="On this page"><div class="toc-title">On this page</div><ul class="toc-list"><li><a href="#tanny-check">tanny check</a></li><li><a href="#tanny-translate">tanny translate</a></li><li><a href="#tanny-mcp">tanny mcp</a></li></ul></aside>
+</div>
+
+<div class="search-backdrop" id="search-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
+  <div class="search-modal">
+    <div class="search-input-wrap">
+      <input class="search-input" id="search-input" type="search" placeholder="Search commands, verdicts, diagnostics..." autocomplete="off">
+    </div>
+    <div class="search-results" id="search-results"></div>
+  </div>
+</div>
+
+<script src="../../assets/docs.js"></script>
+</body>
+</html>

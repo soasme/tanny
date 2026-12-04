@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tanny.julin.ai/schemas/translate.v1.json",
+  "title": "Tanny Translate Report (v1)",
+  "description": "Structured JSON output of `tanny translate --json` and the `translate` MCP tool.",
+  "type": "object",
+  "required": ["schema_version", "prelude", "models", "unread"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "description": "Schema version. Additive fields may be introduced within v1; breaking changes increment this integer."
+    },
+    "prelude": {
+      "type": "string",
+      "description": "The built-in `Py.tla` prelude module shared by all translated models."
+    },
+    "models": {
+      "type": "array",
+      "description": "Translation output or refusal error for each selected model.",
+      "items": {
+        "$ref": "#/$defs/translated_model"
+      }
+    },
+    "unread": {
+      "type": "array",
+      "description": "Errors outside every model, formatted as `<path>:<line>:<col>: <code> <message>`.",
+      "items": { "type": "string" }
+    }
+  },
+  "$defs": {
+    "translate_error": {
+      "type": "object",
+      "required": ["code", "detail"],
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string",
+          "description": "Frontend or translation diagnostic code."
+        },
+        "detail": {
+          "type": "string",
+          "description": "Location and diagnostic message formatted as `<path>:<line>: <message>`."
+        }
+      }
+    },
+    "translated_model": {
+      "type": "object",
+      "required": ["model", "error"],
+      "additionalProperties": false,
+      "properties": {
+        "model": {
+          "type": "string",
+          "description": "Variable name of the Model declaration."
+        },
+        "error": {
+          "oneOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/translate_error" }
+          ]
+        },
+        "modules": {
+          "type": "array",
+          "description": "Generated `[module_name, tla_source]` pairs (present when `error` is null).",
+          "items": {
+            "type": "array",
+            "prefixItems": [
+              { "type": "string" },
+              { "type": "string" }
+            ],
+            "minItems": 2,
+            "maxItems": 2
+          }
+        },
+        "cfg": {
+          "type": "string",
+          "description": "Generated `Main.cfg` text (present when `error` is null)."
+        }
+      }
+    }
+  }
+}

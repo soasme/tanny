@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Architecture — Tanny</title>
+<meta name="description" content="Tanny&#x27;s crates, its front-end, the Python-to-TLA⁺ translation, and how it checks in process with Manyan.">
+<link rel="canonical" href="https://tanny.julin.ai/internals/architecture/">
+<link rel="icon" type="image/svg+xml" href="../../assets/logo.svg">
+<link rel="apple-touch-icon" sizes="180x180" href="../../assets/apple-touch-icon.png">
+<link rel="manifest" href="../../manifest.webmanifest">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141413" media="(prefers-color-scheme: dark)">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Tanny">
+<meta property="og:title" content="Architecture — Tanny">
+<meta property="og:description" content="Tanny&#x27;s crates, its front-end, the Python-to-TLA⁺ translation, and how it checks in process with Manyan.">
+<meta property="og:url" content="https://tanny.julin.ai/internals/architecture/">
+<meta property="og:image" content="https://tanny.julin.ai/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Tanny: A static model checker for Python specifications written with Temporal Typing.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Architecture — Tanny">
+<meta name="twitter:description" content="Tanny&#x27;s crates, its front-end, the Python-to-TLA⁺ translation, and how it checks in process with Manyan.">
+<meta name="twitter:image" content="https://tanny.julin.ai/assets/og.png">
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "TechArticle", "headline": "Architecture", "description": "Tanny's crates, its front-end, the Python-to-TLA⁺ translation, and how it checks in process with Manyan.", "url": "https://tanny.julin.ai/internals/architecture/", "image": "https://tanny.julin.ai/assets/og.png", "author": {"@type": "Person", "name": "Ju Lin"}, "publisher": {"@type": "Organization", "name": "Tanny", "url": "https://tanny.julin.ai/"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://tanny.julin.ai/"}, {"@type": "ListItem", "position": 2, "name": "Internals"}, {"@type": "ListItem", "position": 3, "name": "Architecture", "item": "https://tanny.julin.ai/internals/architecture/"}]}]}</script>
+<script>(function(){try{var t=localStorage.getItem("docs-theme");if(t)document.documentElement.setAttribute("data-theme",t);}catch(_){}})();</script>
+<link rel="stylesheet" href="../../assets/docs.css">
+</head>
+<body data-root="../../">
+<header class="site-header">
+  <div class="header-inner">
+    <div class="header-left">
+      <button class="menu-toggle" id="menu-toggle" type="button" aria-label="Menu">&#9776;</button>
+      <a class="brand" href="../../index.html"><svg class="brand-mark" viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true">
+  <rect x="3" y="3" width="18" height="18" rx="2" stroke="currentColor" stroke-width="2"/>
+  <path d="M8.5 6.5v11M8.5 10h7M8.5 14h7" stroke="var(--accent)" stroke-width="1.9"/>
+</svg><span>Tanny</span><span class="version-tag">0.4.0</span></a>
+      <nav class="top-nav" aria-label="Primary navigation">
+        <a href="../../index.html">Get Started</a><a href="../../manual/commands/index.html">Manual</a><a href="../../internals/architecture/index.html" class="active">Internals</a><a href="https://temporal-typing.julin.ai/tour/welcome/1.html">Tour</a><span class="nav-sep" aria-hidden="true"></span><a class="eco-link" href="https://temporal-typing.julin.ai/">Temporal Typing &nearr;</a><a class="eco-link" href="https://manyan.julin.ai/">Manyan &nearr;</a>
+      </nav>
+    </div>
+    <div class="header-right">
+      <button class="search-trigger" id="search-trigger" type="button"><span>Search</span><kbd>&#8984;K</kbd></button>
+      <button class="icon-btn" id="theme-toggle" type="button" title="Toggle theme" aria-label="Toggle theme">&#9790;</button>
+      <a class="icon-btn" href="https://github.com/soasme/tanny" target="_blank" rel="noopener" title="GitHub" aria-label="GitHub"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+  <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55v-1.94c-3.2.7-3.87-1.54-3.87-1.54-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.23-1.28-5.23-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.62 1.58.23 2.75.11 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.38-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.66.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/>
+</svg></a>
+    </div>
+  </div>
+</header>
+
+<div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+<div class="layout">
+  <nav class="sidebar" id="sidebar" aria-label="Documentation sidebar">
+    <div class="nav-group"><div class="nav-group-title">Get Started</div><ul class="nav-list"><li><a href="../../index.html">Tanny</a></li><li><a href="../../get-started/why/index.html">Why Tanny?</a></li><li><a href="../../get-started/install/index.html">Installation</a></li><li><a href="../../get-started/quickstart/index.html">Quick Start</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Manual</div><ul class="nav-list"><li><a href="../../manual/commands/index.html">Commands</a></li><li><a href="../../manual/discovery/index.html">Files &amp; Imports</a></li><li><a href="../../manual/verdicts/index.html">Verdicts</a></li><li><a href="../../manual/diagnostics/index.html">Diagnostics</a></li><li><a href="../../manual/json/index.html">JSON Output</a></li><li><a href="../../manual/exit-codes/index.html">Exit Codes</a></li><li><a href="../../manual/ci/index.html">CI Integration</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Internals</div><ul class="nav-list"><li><a href="../../internals/architecture/index.html" class="active">Architecture</a></li><li><a href="../../internals/testing/index.html">Testing</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Reference</div><ul class="nav-list"><li><a href="../../benchmarks/index.html">Benchmarks</a></li><li><a href="../../changelog/index.html">Changelog</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Interactive</div><ul class="nav-list"><li><a href="https://temporal-typing.julin.ai/tour/welcome/1.html">A Tour of Temporal Typing &nearr;</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Ecosystem</div><ul class="nav-list"><li><a href="https://temporal-typing.julin.ai/">Temporal Typing &nearr;</a></li><li><a href="../../index.html" class="active">Tanny</a></li><li><a href="https://manyan.julin.ai/">Manyan &nearr;</a></li></ul></div>
+  </nav>
+
+  <main class="content-col">
+    <article class="content-inner">
+      <div class="breadcrumbs">Internals</div>
+      <h1>Architecture</h1>
+      <p>Tanny is structured as a pipeline that takes Python source files, extracts Temporal Typing declarations statically, translates each model into TLA⁺ with Python semantics, runs Manyan in process, and maps Manyan's results back into Python-level verdicts and traces.</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">text</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>Python source (.py)
+       │
+       ▼
+ tanny-frontend    Parse with ruff_python_parser, resolve imports &amp; names, extract IR &amp; diagnostics
+       │
+       ▼
+ tanny-translate   Lower specs, bodies, refinements, and contracts to TLA⁺ + Main.cfg + Py.tla
+       │
+       ▼
+     manyan        Run Manyan C11 engine in process via manyan-sys FFI; capture output &amp; values
+       │
+       ▼
+     tanny         Decode obligations, tagged Asserts, and traces into PASS / FAIL / ERROR verdicts
+</code></pre></div>
+<h2 id="workspace-layout">Workspace Layout<a class="anchor" href="#workspace-layout" aria-label="Link to Workspace Layout">#</a></h2>
+<p>The Cargo workspace contains four crates, with <a href="https://crates.io/crates/manyan"><code>manyan</code></a> (from <a href="https://github.com/soasme/manyan"><code>soasme/manyan</code></a>) pulled from crates.io to embed the Manyan C11 engine in process:</p>
+<table>
+<thead>
+<tr>
+<th>Crate</th>
+<th>Path</th>
+<th>Role</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>tanny</code></td>
+<td><a href="https://github.com/soasme/tanny/blob/main/crates/tanny"><code>crates/tanny</code></a></td>
+<td>Binary crate. Drives the pipeline, formats text and JSON verdicts, decodes counterexamples into Python syntax, and maps outcomes to exit codes.</td>
+</tr>
+<tr>
+<td><code>tanny-cli</code></td>
+<td><a href="https://github.com/soasme/tanny/blob/main/crates/tanny-cli"><code>crates/tanny-cli</code></a></td>
+<td><code>clap</code> CLI definition for <code>tanny check</code> and <code>tanny translate</code>.</td>
+</tr>
+<tr>
+<td><code>tanny-frontend</code></td>
+<td><a href="https://github.com/soasme/tanny/blob/main/crates/tanny-frontend"><code>crates/tanny-frontend</code></a></td>
+<td>Static Python front-end implementing <a href="https://github.com/soasme/temporal-typing/blob/main/docs/checker.md">checker.md</a> §1–3 and §6.</td>
+</tr>
+<tr>
+<td><code>tanny-translate</code></td>
+<td><a href="https://github.com/soasme/tanny/blob/main/crates/tanny-translate"><code>crates/tanny-translate</code></a></td>
+<td>Translator from the front-end IR to TLA⁺ modules and model configurations (checker.md §4–5).</td>
+</tr>
+</tbody>
+</table>
+<p>Python packaging is handled by <code>maturin</code> (<code>bindings = "bin"</code> in <code>pyproject.toml</code>), with a thin wrapper in <a href="https://github.com/soasme/tanny/blob/main/python/tanny"><code>python/tanny</code></a> that locates the installed binary for <code>python -m tanny</code>.</p>
+<h2 id="front-end-tanny-frontend">Front-End (<code>tanny-frontend</code>)<a class="anchor" href="#front-end-tanny-frontend" aria-label="Link to Front-End (tanny-frontend)">#</a></h2>
+<p><code>tanny_frontend::load(paths, roots)</code> returns a <code>Program</code> without executing any Python code:</p>
+<ol>
+<li><strong>File collection &amp; parsing:</strong> Collects <code>.py</code> files from <code>paths</code> (recursively for directories, skipping dotfiles and <code>__pycache__</code>) and parses each file with <code>ruff_python_parser</code>.</li>
+<li><strong>Transitive imports:</strong> Scans <code>from ... import ...</code> statements and opens referenced local modules found under <code>--root</code> directories or the importing file's package root. Only files explicitly passed by the user have their <code>Model(...)</code> bindings checked.</li>
+<li><strong>Extraction into IR:</strong> Extracts <code>@spec</code> classes (<code>Spec</code>), module-level contract and helper functions (<code>Function</code>), <code>ModelValue</code> subclasses (<code>sorts</code>), and <code>Model(...)</code> bindings (<code>Model</code>). Python expressions and method bodies are preserved as <code>ruff_python_ast</code> nodes so translation can operate directly on the AST with accurate source locations.</li>
+<li><strong>Unit-scoped diagnostics:</strong> Diagnostics are tagged with the unit (specification, contract, or model) they invalidate, or <code>None</code> for file-wide errors such as syntax errors. <code>Program::diagnostics_of(model)</code> collects only the diagnostics belonging to that model, the unit it checks, and any specifications it transitively refines—so an error in one unrelated model does not block other models in the same run.</li>
+</ol>
+<h2 id="translation-tanny-translate">Translation (<code>tanny-translate</code>)<a class="anchor" href="#translation-tanny-translate" aria-label="Link to Translation (tanny-translate)">#</a></h2>
+<p><code>tanny_translate::translate(program, model)</code> produces a <code>Translation</code> containing:</p>
+<ul>
+<li><code>modules</code>: <code>Main.tla</code> plus one module (<code>Abs&lt;N&gt;_&lt;Name&gt;.tla</code>) for each refined abstract specification.</li>
+<li><code>cfg</code>: <code>Main.cfg</code> with <code>SPECIFICATION Spec</code>, <code>CONSTANTS</code>, <code>INVARIANT</code>, <code>PROPERTY</code>, <code>CONSTRAINT</code>, <code>ACTION_CONSTRAINT</code>, and <code>SYMMETRY</code>.</li>
+<li>Metadata maps (<code>obligations</code>, <code>variables</code>, <code>model_values</code>, <code>actions</code>, <code>domains</code>) used by Tanny to interpret Manyan's result and render Python traces.</li>
+</ul>
+<h3 id="value-mapping-and-pytla">Value Mapping and <code>Py.tla</code><a class="anchor" href="#value-mapping-and-pytla" aria-label="Link to Value Mapping and Py.tla">#</a></h3>
+<p>Every translated module extends <code>Integers</code>, <code>Sequences</code>, <code>FiniteSets</code>, <code>TLC</code>, and <code>Py</code> (<a href="https://github.com/soasme/tanny/blob/main/crates/tanny-translate/src/Py.tla"><code>crates/tanny-translate/src/Py.tla</code></a>).</p>
+<table>
+<thead>
+<tr>
+<th>Python type / value</th>
+<th>TLA⁺ representation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>bool</code> (<code>True</code>, <code>False</code>)</td>
+<td><code>TRUE</code>, <code>FALSE</code></td>
+</tr>
+<tr>
+<td><code>int</code></td>
+<td>TLA⁺ integer</td>
+</tr>
+<tr>
+<td><code>str</code></td>
+<td>TLA⁺ string</td>
+</tr>
+<tr>
+<td><code>None</code></td>
+<td>Model value <code>None</code></td>
+</tr>
+<tr>
+<td><code>ModelValue</code> subclass instance <code>S('a')</code></td>
+<td>Model value <code>S_a</code></td>
+</tr>
+<tr>
+<td><code>tuple[T, ...]</code>, <code>list[T]</code></td>
+<td>TLA⁺ sequence <code>&lt;&lt;...&gt;&gt;</code></td>
+</tr>
+<tr>
+<td><code>frozenset[T]</code>, <code>set[T]</code></td>
+<td>TLA⁺ set <code>{...}</code></td>
+</tr>
+<tr>
+<td><code>dict[K, V]</code></td>
+<td>TLA⁺ function (<code>PyEmpty</code> for <code>{}</code>)</td>
+</tr>
+</tbody>
+</table>
+<p>Because TLA⁺ and Python disagree on several operations, <code>Py.tla</code> supplies Python-compatible helpers:</p>
+<ul>
+<li><strong>Arithmetic:</strong> <code>PyDiv</code> (floor division, raising on zero) and <code>PyMod</code> (divisor-sign remainder).</li>
+<li><strong>Sequences:</strong> 0-based and negative indexing (<code>PyIx</code>, <code>PySetIx</code>), clamping slices (<code>PySlice</code>), <code>PyRange</code> / <code>PyRange3</code>, <code>PyIn</code>, <code>PyCount</code>, <code>PyIndex</code>, <code>PyTimes</code>, <code>PyPop</code>, <code>PyLast</code>, <code>PyReversed</code>, <code>PySum</code>, <code>PySortSeq</code>.</li>
+<li><strong>Sets &amp; dicts:</strong> <code>PySumSet</code>, <code>PyMinSet</code>, <code>PyMaxSet</code>, <code>PySorted</code>, <code>PyKey</code>, <code>PyGet</code>, <code>PyPut</code>, <code>PyDel</code>, <code>PyValues</code>, <code>PyItems</code>, <code>PyDiscard</code>, <code>PyRemove</code>.</li>
+<li><strong>Runtime errors:</strong> <code>PyFail(msg)</code> invokes <code>Assert(FALSE, "tanny|runtime|" \o msg)</code> so Python runtime errors (division by zero, out-of-range index, <code>KeyError</code>, empty <code>pop</code>) surface as <code>FAIL runtime</code> rather than opaque TLA⁺ evaluation errors.</li>
+</ul>
+<h3 id="method-body-lowering">Method Body Lowering<a class="anchor" href="#method-body-lowering" aria-label="Link to Method Body Lowering">#</a></h3>
+<p>Imperative Python method bodies (<code>crates/tanny-translate/src/body.rs</code>) are lowered to pure TLA⁺ expressions over a state record:</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">tla</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>[s_x |-&gt; x, ..., l_tmp |-&gt; Undef, o |-&gt; <span class="tok-str">&quot;go&quot;</span>, ret |-&gt; None, line |-&gt; <span class="tok-num">0</span>]
+</code></pre></div>
+<ul>
+<li><code>s_&lt;var&gt;</code> holds each specification variable; <code>l_&lt;name&gt;</code> holds each local variable assigned in the body (initialized to model value <code>Undef</code>).</li>
+<li><code>o</code> tracks control flow: <code>"go"</code> (normal execution), <code>"ret"</code> (with return value in <code>ret</code>), <code>"raise"</code>, <code>"assert"</code> (with source line in <code>line</code>), <code>"brk"</code>, or <code>"cnt"</code>.</li>
+<li>Statements chain via <code>LET st1 == ... st2 == ... IN ...</code>, short-circuiting whenever <code>o # "go"</code>.</li>
+<li><code>while</code> and <code>for</code> loops are lowered to <code>RECURSIVE</code> helper operators that handle <code>break</code> (<code>"brk"</code>), <code>continue</code> (<code>"cnt"</code>), <code>return</code>, <code>raise</code>, and <code>assert</code>.</li>
+<li>A <code>raise</code> sets <code>o = "raise"</code>, and the enclosing action requires <code>r.o # "raise"</code>, modeling raised exceptions as disabled transitions (consistent with Temporal Typing's semantics).</li>
+</ul>
+<p>Supported body statements include assignments (<code>=</code>, annotated assignment, augmented assignment, tuple unpacking, list/dict subscript assignment), <code>del d[k]</code>, in-place collection mutators (<code>list.append</code>/<code>extend</code>/<code>pop</code>/<code>clear</code>, <code>set.add</code>/<code>discard</code>/<code>remove</code>/<code>clear</code>/<code>update</code>, <code>dict.update</code>/<code>clear</code>/<code>pop</code>), <code>if</code>/<code>elif</code>/<code>else</code>, <code>while</code>, <code>for</code>, <code>break</code>, <code>continue</code>, <code>return</code>, <code>raise</code>, <code>assert</code>, and <code>pass</code>. Unsupported constructs (<code>try</code>, <code>with</code>, <code>match</code>, <code>global</code>/<code>nonlocal</code>, nested <code>def</code>/<code>class</code>, local <code>import</code>, <code>for</code>/<code>while ... else</code>, chained assignment) are rejected cleanly with <code>ERROR unsupported</code>.</p>
+<h3 id="operational-obligations-via-tagged-assert">Operational Obligations via Tagged <code>Assert</code><a class="anchor" href="#operational-obligations-via-tagged-assert" aria-label="Link to Operational Obligations via Tagged Assert">#</a></h3>
+<p>Invariants, <code>Where</code> type refinements on variables, <code>ActionInvariant</code>, <code>Assume</code>, and <code>Property</code> clauses map directly to TLA⁺ <code>INVARIANT</code>, <code>ASSUME</code>, and <code>PROPERTY</code> declarations and are recorded in <code>Translation::obligations</code>.</p>
+<p>Operational obligations inside an action step are encoded as <code>Assert(..., "tanny|&lt;kind&gt;|&lt;action&gt;|&lt;detail&gt;")</code>:</p>
+<ul>
+<li><code>tanny|assertion|&lt;action&gt;|&lt;line&gt;</code> — a Python <code>assert</code> failed.</li>
+<li><code>tanny|conformance|&lt;action&gt;|frame &lt;var&gt;</code> — a body modified a variable outside its <code>Modifies</code> frame.</li>
+<li><code>tanny|conformance|&lt;action&gt;|predicate</code> — a body's resulting state disagreed with its <code>Action</code> predicate.</li>
+<li><code>tanny|conformance|&lt;action&gt;|ensures</code> — an <code>Ensures</code> postcondition failed.</li>
+<li><code>tanny|conformance|&lt;action&gt;|result</code> — the return value violated a <code>Where</code> predicate on the return type.</li>
+<li><code>tanny|runtime|&lt;msg&gt;</code> — a Python runtime failure from <code>PyFail</code>.</li>
+</ul>
+<p>When Manyan reports an assertion failure, Tanny parses the <code>"tanny|..."</code> tag from the output to produce the exact <code>FAIL</code> kind, action name, and detail.</p>
+<h3 id="refinements">Refinements<a class="anchor" href="#refinements" aria-label="Link to Refinements">#</a></h3>
+<p>For each <code>-&gt; Refines[AbstractSpec]</code> mapping on a concrete specification:</p>
+<ol>
+<li><code>tanny-translate</code> emits a separate module <code>Abs&lt;N&gt;_&lt;AbstractSpec&gt;.tla</code> for the abstract specification.</li>
+<li><code>Main.tla</code> instantiates it via <code>R&lt;N&gt; == INSTANCE Abs&lt;N&gt;_&lt;AbstractSpec&gt; WITH &lt;mapping&gt;</code>.</li>
+<li>Each proof obligation is exported as an individual TLA⁺ <code>PROPERTY</code>—<code>R&lt;N&gt;_init</code>, <code>R&lt;N&gt;_step</code> (<code>[][R&lt;N&gt;!Next]_(R&lt;N&gt;!vars)</code>), and one property per abstract fairness clause, invariant, action invariant, and temporal property—so a failure identifies which refinement obligation broke.</li>
+</ol>
+<h3 id="function-contracts">Function Contracts<a class="anchor" href="#function-contracts" aria-label="Link to Function Contracts">#</a></h3>
+<p>A <code>Model</code> targeting a standalone function with <code>Requires</code> / <code>Ensures</code> translates to a single-step specification whose <code>Init</code> quantifies <code>arg_&lt;p&gt;</code> over each parameter's domain and sets <code>result = IF Guard THEN F_fn(...) ELSE None</code>, with <code>Next == UNCHANGED vars</code>, <code>check_deadlock = false</code>, and an invariant <code>Contract == Guard =&gt; &lt;ensures and return Where&gt;</code>.</p>
+<h2 id="checking-and-error-invariant-tanny--manyan">Checking and Error Invariant (<code>tanny</code> + <code>manyan</code>)<a class="anchor" href="#checking-and-error-invariant-tanny--manyan" aria-label="Link to Checking and Error Invariant (tanny + manyan)">#</a></h2>
+<p>Tanny writes <code>Py.tla</code>, the translated modules, and <code>Main.cfg</code> into a temporary directory and calls <code>manyan::check</code>.</p>
+<p>A core design invariant of Tanny is:</p>
+<blockquote>
+<p><strong>A translation that Manyan rejects with a parse, config, or untagged evaluation error is always Tanny's bug, reported as <code>ERROR internal</code>—never as a user <code>FAIL</code>.</strong></p>
+</blockquote>
+<p>Every user error is caught in <code>tanny-frontend</code> or <code>tanny-translate</code> with a source location, or turned into a tagged <code>Assert</code> / named obligation.</p>
+<h2 id="conformance-testing">Conformance Testing<a class="anchor" href="#conformance-testing" aria-label="Link to Conformance Testing">#</a></h2>
+<p>Tanny is validated against Temporal Typing's conformance suite, pinned as a Git submodule at <a href="https://github.com/soasme/tanny/blob/main/tests/temporal-typing"><code>tests/temporal-typing</code></a>.</p>
+<ul>
+<li><a href="https://github.com/soasme/tanny/blob/main/scripts/conformance.py"><code>scripts/conformance.py</code></a> parses the <code>Expected:</code> block from each <code>.py</code> file's module docstring in <code>tests/temporal-typing/tests/checker</code> and <code>tests/temporal-typing/examples</code>, runs <code>tanny check --json</code>, and asserts that every model's verdict, failure/error kind, failing name, and warnings match.</li>
+<li>Any intentional divergence from the pinned upstream suite must be documented with rationale in <code>KNOWN</code> inside <code>scripts/conformance.py</code>.</li>
+<li><code>make check</code> runs <code>cargo fmt --check</code>, <code>cargo clippy --workspace --all-targets -- -D warnings</code>, <code>cargo test --workspace</code>, and <code>make conformance</code>.</li>
+</ul>
+      <nav class="page-pager" aria-label="Page pagination">
+        <a class="pager-link" href="../../manual/ci/index.html">&larr; CI Integration</a>
+        <a class="pager-link" href="../../internals/testing/index.html">Testing &rarr;</a>
+      </nav>
+    </article>
+  </main>
+
+  <aside class="toc-col" aria-label="On this page"><div class="toc-title">On this page</div><ul class="toc-list"><li><a href="#workspace-layout">Workspace Layout</a></li><li><a href="#front-end-tanny-frontend">Front-End (tanny-frontend)</a></li><li><a href="#translation-tanny-translate">Translation (tanny-translate)</a></li><li class="toc-h3"><a href="#value-mapping-and-pytla">Value Mapping and Py.tla</a></li><li class="toc-h3"><a href="#method-body-lowering">Method Body Lowering</a></li><li class="toc-h3"><a href="#operational-obligations-via-tagged-assert">Operational Obligations via Tagged Assert</a></li><li class="toc-h3"><a href="#refinements">Refinements</a></li><li class="toc-h3"><a href="#function-contracts">Function Contracts</a></li><li><a href="#checking-and-error-invariant-tanny--manyan">Checking and Error Invariant (tanny + manyan)</a></li><li><a href="#conformance-testing">Conformance Testing</a></li></ul></aside>
+</div>
+
+<div class="search-backdrop" id="search-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
+  <div class="search-modal">
+    <div class="search-input-wrap">
+      <input class="search-input" id="search-input" type="search" placeholder="Search commands, verdicts, diagnostics..." autocomplete="off">
+    </div>
+    <div class="search-results" id="search-results"></div>
+  </div>
+</div>
+
+<script src="../../assets/docs.js"></script>
+</body>
+</html>

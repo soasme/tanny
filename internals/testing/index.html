@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Testing — Tanny</title>
+<meta name="description" content="Each layer of Tanny&#x27;s test harness: conformance, the Python oracle, coverage, TLA⁺ models and benchmarks.">
+<link rel="canonical" href="https://tanny.julin.ai/internals/testing/">
+<link rel="icon" type="image/svg+xml" href="../../assets/logo.svg">
+<link rel="apple-touch-icon" sizes="180x180" href="../../assets/apple-touch-icon.png">
+<link rel="manifest" href="../../manifest.webmanifest">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141413" media="(prefers-color-scheme: dark)">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Tanny">
+<meta property="og:title" content="Testing — Tanny">
+<meta property="og:description" content="Each layer of Tanny&#x27;s test harness: conformance, the Python oracle, coverage, TLA⁺ models and benchmarks.">
+<meta property="og:url" content="https://tanny.julin.ai/internals/testing/">
+<meta property="og:image" content="https://tanny.julin.ai/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Tanny: A static model checker for Python specifications written with Temporal Typing.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Testing — Tanny">
+<meta name="twitter:description" content="Each layer of Tanny&#x27;s test harness: conformance, the Python oracle, coverage, TLA⁺ models and benchmarks.">
+<meta name="twitter:image" content="https://tanny.julin.ai/assets/og.png">
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "TechArticle", "headline": "Testing", "description": "Each layer of Tanny's test harness: conformance, the Python oracle, coverage, TLA⁺ models and benchmarks.", "url": "https://tanny.julin.ai/internals/testing/", "image": "https://tanny.julin.ai/assets/og.png", "author": {"@type": "Person", "name": "Ju Lin"}, "publisher": {"@type": "Organization", "name": "Tanny", "url": "https://tanny.julin.ai/"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://tanny.julin.ai/"}, {"@type": "ListItem", "position": 2, "name": "Internals"}, {"@type": "ListItem", "position": 3, "name": "Testing", "item": "https://tanny.julin.ai/internals/testing/"}]}]}</script>
+<script>(function(){try{var t=localStorage.getItem("docs-theme");if(t)document.documentElement.setAttribute("data-theme",t);}catch(_){}})();</script>
+<link rel="stylesheet" href="../../assets/docs.css">
+</head>
+<body data-root="../../">
+<header class="site-header">
+  <div class="header-inner">
+    <div class="header-left">
+      <button class="menu-toggle" id="menu-toggle" type="button" aria-label="Menu">&#9776;</button>
+      <a class="brand" href="../../index.html"><svg class="brand-mark" viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true">
+  <rect x="3" y="3" width="18" height="18" rx="2" stroke="currentColor" stroke-width="2"/>
+  <path d="M8.5 6.5v11M8.5 10h7M8.5 14h7" stroke="var(--accent)" stroke-width="1.9"/>
+</svg><span>Tanny</span><span class="version-tag">0.4.0</span></a>
+      <nav class="top-nav" aria-label="Primary navigation">
+        <a href="../../index.html">Get Started</a><a href="../../manual/commands/index.html">Manual</a><a href="../../internals/architecture/index.html" class="active">Internals</a><a href="https://temporal-typing.julin.ai/tour/welcome/1.html">Tour</a><span class="nav-sep" aria-hidden="true"></span><a class="eco-link" href="https://temporal-typing.julin.ai/">Temporal Typing &nearr;</a><a class="eco-link" href="https://manyan.julin.ai/">Manyan &nearr;</a>
+      </nav>
+    </div>
+    <div class="header-right">
+      <button class="search-trigger" id="search-trigger" type="button"><span>Search</span><kbd>&#8984;K</kbd></button>
+      <button class="icon-btn" id="theme-toggle" type="button" title="Toggle theme" aria-label="Toggle theme">&#9790;</button>
+      <a class="icon-btn" href="https://github.com/soasme/tanny" target="_blank" rel="noopener" title="GitHub" aria-label="GitHub"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+  <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55v-1.94c-3.2.7-3.87-1.54-3.87-1.54-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.23-1.28-5.23-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.62 1.58.23 2.75.11 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.38-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.66.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/>
+</svg></a>
+    </div>
+  </div>
+</header>
+
+<div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+<div class="layout">
+  <nav class="sidebar" id="sidebar" aria-label="Documentation sidebar">
+    <div class="nav-group"><div class="nav-group-title">Get Started</div><ul class="nav-list"><li><a href="../../index.html">Tanny</a></li><li><a href="../../get-started/why/index.html">Why Tanny?</a></li><li><a href="../../get-started/install/index.html">Installation</a></li><li><a href="../../get-started/quickstart/index.html">Quick Start</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Manual</div><ul class="nav-list"><li><a href="../../manual/commands/index.html">Commands</a></li><li><a href="../../manual/discovery/index.html">Files &amp; Imports</a></li><li><a href="../../manual/verdicts/index.html">Verdicts</a></li><li><a href="../../manual/diagnostics/index.html">Diagnostics</a></li><li><a href="../../manual/json/index.html">JSON Output</a></li><li><a href="../../manual/exit-codes/index.html">Exit Codes</a></li><li><a href="../../manual/ci/index.html">CI Integration</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Internals</div><ul class="nav-list"><li><a href="../../internals/architecture/index.html">Architecture</a></li><li><a href="../../internals/testing/index.html" class="active">Testing</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Reference</div><ul class="nav-list"><li><a href="../../benchmarks/index.html">Benchmarks</a></li><li><a href="../../changelog/index.html">Changelog</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Interactive</div><ul class="nav-list"><li><a href="https://temporal-typing.julin.ai/tour/welcome/1.html">A Tour of Temporal Typing &nearr;</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Ecosystem</div><ul class="nav-list"><li><a href="https://temporal-typing.julin.ai/">Temporal Typing &nearr;</a></li><li><a href="../../index.html" class="active">Tanny</a></li><li><a href="https://manyan.julin.ai/">Manyan &nearr;</a></li></ul></div>
+  </nav>
+
+  <main class="content-col">
+    <article class="content-inner">
+      <div class="breadcrumbs">Internals</div>
+      <h1>Testing</h1>
+      <p>Tanny's claim is checker.md's rule: a verdict is Python's meaning of the
+model, and never a PASS for a check it did not make. Each layer below checks
+that claim against something Tanny does not share code with.</p>
+<table>
+<thead>
+<tr>
+<th>layer</th>
+<th>run</th>
+<th>what it checks Tanny against</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>conformance</td>
+<td><code>make conformance</code></td>
+<td>the verdicts Temporal Typing's suite states, and Tanny's own regressions</td>
+</tr>
+<tr>
+<td>oracle</td>
+<td><code>make oracle</code></td>
+<td>Python itself: <code>tests/reference.py</code> runs each model's code in CPython</td>
+</tr>
+<tr>
+<td>fuzz</td>
+<td><code>make fuzz RUNS=5000 SEED=n</code></td>
+<td>the oracle on random specifications, and mutants that must not crash</td>
+</tr>
+<tr>
+<td>TLA⁺ models</td>
+<td><code>make tla</code>, <code>make tla-oracle</code></td>
+<td>models of Tanny's logic, with bugs planted that each must catch</td>
+</tr>
+<tr>
+<td>benchmark</td>
+<td><code>make bench</code>, <code>make bench-check</code></td>
+<td>its own last report, with TLC counting the states</td>
+</tr>
+<tr>
+<td>coverage</td>
+<td><code>make coverage</code></td>
+<td>which of Tanny's code the layers above run at all</td>
+</tr>
+<tr>
+<td>WebAssembly</td>
+<td><code>make test-javascript</code></td>
+<td>Tanny's own binary: <code>javascript/</code> gives the same verdicts, diagnostics and TLA⁺ for each example and regression</td>
+</tr>
+</tbody>
+</table>
+<p><code>make check</code> runs lint, tests, conformance, oracle and <code>tla</code>: about two
+minutes. It must pass before a push or a release.</p>
+<h2 id="conformance">Conformance<a class="anchor" href="#conformance" aria-label="Link to Conformance">#</a></h2>
+<p><code>scripts/conformance.py</code> checks each file's <code>Expected:</code> docstring:
+<code>name: PASS</code>, <code>name: FAIL kind name</code> or <code>name: ERROR code</code>. The suite's
+files are Temporal Typing's (<code>tests/temporal-typing</code>, a submodule at a
+release); <code>tests/regress/</code> are Tanny's, one model a fixed bug. A verdict the
+suite does not expect is Tanny's bug, unless <code>KNOWN</code> lists it with why.</p>
+<h2 id="oracle">Oracle<a class="anchor" href="#oracle" aria-label="Link to Oracle">#</a></h2>
+<p><code>tests/reference.py FILE MODEL</code> checks a model by running it: it imports
+the file, reads the model with Temporal Typing's front-end, and explores
+the states breadth-first in CPython, with TLC's meaning of a <code>.cfg</code>
+(each rule measured against TLC 1.8.0: a state outside the constraint is
+checked, not explored; a raise disables the step). What it skips (a
+property, fairness, refinement, symmetry, more than 20000 states) it says.</p>
+<p><code>tests/fuzz.py</code> compares Tanny with it:</p>
+<ul>
+<li><code>diff</code>: random specifications from <code>tests/generate.py</code>, typed, with
+  bodies of every statement Tanny takes and module constants (a dict key
+  twice, <code>True</code> among <code>1</code>s, a name bound again). Most count their steps in
+  <code>tick</code>, and their random parts hold only after one to three of them:
+  else nearly every one fails in its first state, and no step is compared.
+  Tanny and Python must agree: a PASS on as many states, a FAIL of the
+  kind, name and trace length the reference finds first. Tanny may refuse
+  (an ERROR a user can read), never give an internal error or another
+  verdict.</li>
+<li><code>matrix</code>: <code>tests/matrix.py</code>, every operation Tanny translates applied
+  to every kind of value a state holds, and each binary one to each pair
+  that may meet (the same kind, a bool and an int, an item and each
+  collection), in an invariant and in a body; every mutator on each. Random
+  specifications reach a pair when their weights say so; here each is
+  reached, about 5700 cases in 15 seconds. Judged as <code>diff</code> judges.</li>
+<li><code>replay FILE...</code>: the same, for each model of saved files: what
+  <code>make oracle</code> does for <code>tests/regress</code>.</li>
+<li><code>crash</code>: mutants of the suite's files; Tanny exits 0, 1 or 2 within 60s,
+  with no internal error. A mutant of a file that has no verdict in time
+  itself (alone, <code>duplicate/a</code> is an unbounded counter) is not counted.</li>
+<li><code>frontend</code>: Tanny's front-end against Temporal Typing's, the reference
+  of checker.md §1, model by model, as the checker acts: a model the
+  reference refuses, Tanny refuses with one of its errors (line and code)
+  or as <code>unsupported</code>; one it reads, Tanny refuses only as <code>unsupported</code>;
+  the errors Tanny's front-end gives are among the reference's, and the
+  warnings of models Tanny checks are the same. Each file of the suite as
+  it is, in <code>make oracle</code>; then <code>--runs</code> mutants and random ones.
+  <code>scripts/names.py</code> writes the names each module the reference knows has,
+  from the reference: run it when the suite's pin moves.</li>
+</ul>
+<p>A case that differs is saved to <code>.obj/fuzz/</code>, with why, for <code>replay</code>.</p>
+<h2 id="coverage">Coverage<a class="anchor" href="#coverage" aria-label="Link to Coverage">#</a></h2>
+<p><code>make coverage</code> builds Tanny for llvm-cov (rustc's LLVM: Homebrew's
+<code>llvm</code>, or <code>LLVM=dir/</code>), runs conformance, the oracle and the front-end's
+mutants with it, and reports each file's regions run; <code>.obj/cov/lines.txt</code>
+marks each line by how often, 0 for never. It fails when fewer than
+<code>FLOOR</code> percent of the regions run (89: 89.7% ran when it was set); raise
+it as coverage rises, never lower it to pass. A line no layer runs is Python
+Tanny translates and nothing compares with Python: there the fuzzer found
+<code>any((1, 0))</code>, <code>set.update</code> of a tuple and <code>{*xs}</code>. Give the generator the
+construct, or a model in <code>tests/regress/</code>; a branch nothing can reach is
+deleted.</p>
+<h2 id="tla-models">TLA⁺ models<a class="anchor" href="#tla-models" aria-label="Link to TLA⁺ models">#</a></h2>
+<p><code>tests/tla/</code> holds what Tanny's translation rests on, as TLA⁺:</p>
+<ul>
+<li><code>Lowering.tla</code>: how <code>body.rs</code> lowers a body (a block threads a record,
+  a loop is a recursive helper, <code>break</code>, <code>continue</code>, <code>return</code>, <code>raise</code> and
+  <code>assert</code> set its <code>o</code>), against a machine running the same statements one
+  at a time, as Python does. <code>MCLowering</code> checks every body of its shapes
+  from every start: 70545 cases.</li>
+<li><code>MCPy.tla</code>, written by <code>py_cases.py</code>: Py.tla's 35 operators against the
+  7122 values CPython gives them.</li>
+</ul>
+<p><code>check.py</code> checks both with Manyan (and TLC, for <code>tla-oracle</code>: the same
+states), then plants 16 bugs, each a line of a model or of Py.tla, and each
+must be found. A new rule of the lowering or a new Py.tla operator goes in
+a model, with a mutant that breaks it.</p>
+<h2 id="benchmark">Benchmark<a class="anchor" href="#benchmark" aria-label="Link to Benchmark">#</a></h2>
+<p><code>bench/*.py</code> are models heavy enough to time, each with its <code>Expected:</code>
+verdict; <code>bench/run.py</code> times them and the front-end reading
+<code>limits.py</code>, built to be slow. <code>docs/benchmark.md</code> is the last report.
+TLC checks each of Tanny's translations and must count the same states.</p>
+<h2 id="when-a-layer-fails">When a layer fails<a class="anchor" href="#when-a-layer-fails" aria-label="Link to When a layer fails">#</a></h2>
+<ul>
+<li><strong>A verdict differs from the suite.</strong> Find whose meaning is Python's:
+  <code>tests/reference.py</code> on the model, and semantics.md. If Tanny's, fix
+  Tanny; if the suite's, list it in <code>KNOWN</code> with the section that says so.</li>
+<li><strong>The oracle differs.</strong> <code>replay</code> the saved case; shrink it to the
+  construct; fix the translation, or the reference if it is the one wrong
+  (it has been: list defaults, a progress line read as a count). Then add
+  the shrunk case to <code>tests/regress/</code> with its <code>Expected:</code> verdict.</li>
+<li><strong>An internal error.</strong> Always Tanny's bug: Manyan refused what Tanny
+  wrote. <code>tanny translate FILE MODEL</code> gives the TLA⁺; TLC on it, with
+  <code>Py.tla</code> beside, names the expression Manyan only calls an exception.</li>
+<li><strong>A mutant is not found.</strong> The model no longer covers that rule: widen
+  its shapes or its domains.</li>
+<li><strong>WebAssembly differs.</strong> The same code, built for another machine: what
+  differs is the machine's. Run <code>node target/wasm32-unknown-emscripten/release/tanny.js
+  check FILE</code> beside <code>tanny check FILE</code>; a stack that runs out is the
+  worker's (<code>STACK_MB</code> in <code>javascript/index.js</code>), a crash in Manyan its
+  longjmp, which <code>.cargo/config.toml</code> builds as WebAssembly's.</li>
+<li><strong>The benchmark is slower.</strong> Measure again on an idle machine; then bisect
+  (<code>git stash</code>, <code>make bench-check</code>). A slower release is the user's call.</li>
+</ul>
+<h2 id="known-gaps">Known gaps<a class="anchor" href="#known-gaps" aria-label="Link to Known gaps">#</a></h2>
+<ul>
+<li>The front-end is a port of Temporal Typing's. On the suite's files they
+  agree, by model, and on their mutants: <code>fuzz.py frontend --runs 200</code>,
+  seeds 1 to 120, 0 of 28,680 differ against Temporal Typing's main. A
+  refined action's parameter Tanny needs a domain for, the reference does
+  not; Tanny refuses it as unsupported.</li>
+<li>TLA⁺ compares values of one kind only, tells a bool from an integer, and
+  bounds its integers (to 2³¹); Python does none of these. Comparing values
+  of two kinds (1 and "1", a list and a tuple inside a value), a bool
+  stored where an int is declared, compared with one, or in a set or dict's
+  keys with one, and an integer past Manyan's range, are refused. So is
+  what Python raises a TypeError on, which a type checker would refuse: a
+  list as a key, <code>frozenset.add</code>, <code>len</code> of an int.</li>
+<li>A while loop is followed for <code>Turns</code> (1000) turns, then reported.</li>
+<li>Manyan (0.19.1 and 0.20.1) slows by a thousand times on nested loops
+  past 64 calls (<code>docs/upstream/manyan-cliff.md</code>, soasme/manyan#43).</li>
+</ul>
+      <nav class="page-pager" aria-label="Page pagination">
+        <a class="pager-link" href="../../internals/architecture/index.html">&larr; Architecture</a>
+        <a class="pager-link" href="../../benchmarks/index.html">Benchmarks &rarr;</a>
+      </nav>
+    </article>
+  </main>
+
+  <aside class="toc-col" aria-label="On this page"><div class="toc-title">On this page</div><ul class="toc-list"><li><a href="#conformance">Conformance</a></li><li><a href="#oracle">Oracle</a></li><li><a href="#coverage">Coverage</a></li><li><a href="#tla-models">TLA⁺ models</a></li><li><a href="#benchmark">Benchmark</a></li><li><a href="#when-a-layer-fails">When a layer fails</a></li><li><a href="#known-gaps">Known gaps</a></li></ul></aside>
+</div>
+
+<div class="search-backdrop" id="search-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
+  <div class="search-modal">
+    <div class="search-input-wrap">
+      <input class="search-input" id="search-input" type="search" placeholder="Search commands, verdicts, diagnostics..." autocomplete="off">
+    </div>
+    <div class="search-results" id="search-results"></div>
+  </div>
+</div>
+
+<script src="../../assets/docs.js"></script>
+</body>
+</html>
