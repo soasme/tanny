@@ -330,11 +330,20 @@ impl Job {
 
 /// Run the job and give the verdict it finds.
 pub(crate) fn judged(v: &mut Verdict, t: &Job, workers: u32) {
-    match run(t, workers) {
+    let (outcome, taken) = match taken_job(t).map(|job| run(&job, workers)) {
+        Some(Ok(o)) if matches!(o.status, Status::Ok | Status::Safety | Status::Liveness | Status::Deadlock) => {
+            let taken = taken(&o.output);
+            (Ok(o), Some(taken))
+        }
+        _ => (run(t, workers), None),
+    };
+    match outcome {
         Ok(outcome) => {
             judge(v, t, &outcome);
-            if v.verdict == "PASS" {
-                let idle = never_taken(t, workers);
+            if v.verdict == "PASS"
+                && let Some(taken) = taken
+            {
+                let idle: Vec<String> = t.actions.iter().map(|(_, a)| a.clone()).filter(|a| !taken.contains(a)).collect();
                 if !idle.is_empty() {
                     v.detail.push_str(&format!("; never taken: {}", idle.join(", ")));
                     v.warnings.push("never-taken".into());
@@ -417,28 +426,27 @@ fn failing_action(t: &Job, last: &manyan::Value, kind: &str) -> Option<String> {
     None
 }
 
-/// The actions no state reached enables, as Kani's vacuity check finds an
-/// assertion no run reaches: a PASS that says nothing of them. Each action
-/// is checked alone, with no invariant or property: a state enabling it
-/// violates `~ENABLED`, which ends the check as soon as one is found.
-fn never_taken(t: &Job, workers: u32) -> Vec<String> {
-    let cfg: Vec<&str> = t.cfg.lines().filter(|l| !["INVARIANT", "PROPERTY"].iter().any(|k| l.starts_with(k))).collect();
-    let mut out = Vec::new();
-    for (_, python) in &t.actions {
-        let mut probe = t.clone();
-        let main = &mut probe.modules[0].1;
-        let Some(body) = main.trim_end().strip_suffix("====") else { continue };
-        *main = format!("{body}TannyIdle == ~ENABLED Step_{python}\n====\n");
-        probe.cfg = format!("{}\nINVARIANT TannyIdle\n", cfg.join("\n"));
-        probe.check_deadlock = false;
-        if let Ok(o) = run(&probe, workers)
-            && o.status == Status::Ok
-            && o.distinct.is_some_and(|n| n > 0)
-        {
-            out.push(python.clone());
-        }
-    }
-    out
+fn taken_job(t: &Job) -> Option<Job> {
+    let mut job = t.clone();
+    let main = &mut job.modules[0].1;
+    let body = main.trim_end().strip_suffix("====")?;
+    let seen: Vec<String> = t
+        .actions
+        .iter()
+        .enumerate()
+        .map(|(i, (_, a))| {
+            let k = i + 1;
+            format!("    /\\ (TLCGet({k}) = 1 \\/ ~ENABLED Step_{a} \\/ (PrintT(\"tanny-taken|{a}\") /\\ TLCSet({k}, 1)))")
+        })
+        .collect();
+    let set: String = (1..=t.actions.len()).map(|k| format!("ASSUME TLCSet({k}, 0)\n")).collect();
+    *main = format!("{body}{set}TannySeen ==\n    /\\ TRUE\n{}\n====\n", seen.join("\n"));
+    job.cfg = format!("{}\nINVARIANT TannySeen\n", t.cfg);
+    Some(job)
+}
+
+fn taken(output: &str) -> Vec<String> {
+    output.split("\"tanny-taken|").skip(1).filter_map(|r| r.split_once('"')).map(|(a, _)| a.to_string()).collect()
 }
 
 /// The message of the first `Assert` tanny's translation failed:
