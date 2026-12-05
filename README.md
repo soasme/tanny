@@ -115,7 +115,7 @@ tanny check typescript/examples/hour_clock.ts
 PASS typescript/examples/hour_clock.ts::hourClockModel  12 states
 ```
 
-A Temporal IR document (`.json`) that any front-end wrote is checked the same way.
+A directory is checked with each TypeScript file under it that imports from `temporal-typing`, as with each Python file. A Temporal IR document (`.json`) that any front-end wrote is checked the same way.
 
 ## Usage
 

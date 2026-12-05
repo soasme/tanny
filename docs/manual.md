@@ -65,7 +65,7 @@ Options:
 
 ### `tanny check`
 
-Check every `Model(...)` found in the supplied Python files and directories, TypeScript files, and Temporal IR documents (`.json`). Tanny reads a `.ts` file with Temporal Typing's TypeScript front-end, which type-checks it with TypeScript's compiler and writes it as a Temporal IR document. Tanny runs the command `TANNY_TYPESCRIPT` names; without it, the `node_modules/.bin/temporal-typing` in the nearest directory above the file that has one, else the `temporal-typing` command on `PATH`. Directories are searched for Python files only.
+Check every `Model(...)` found in the supplied Python files and directories, TypeScript files, and Temporal IR documents (`.json`). Tanny reads a `.ts` file with Temporal Typing's TypeScript front-end, which type-checks it with TypeScript's compiler and writes it as a Temporal IR document. Tanny runs the command `TANNY_TYPESCRIPT` names; without it, the `node_modules/.bin/temporal-typing` in the nearest directory above the file that has one, else the `temporal-typing` command on `PATH`. A directory gives its Python files, and its TypeScript files that import from `temporal-typing`; hidden directories and `node_modules` are not searched.
 
 ```sh
 tanny check [OPTIONS] <PATHS>...

@@ -25,7 +25,7 @@ pub enum Command {
 
 #[derive(Debug, Args)]
 pub struct CheckArgs {
-    /// Python files and directories, TypeScript files, and Temporal IR documents (.json).
+    /// Python and TypeScript files, directories of them, and Temporal IR documents (.json).
     #[arg(required = true)]
     pub paths: Vec<PathBuf>,
     /// A directory searched for imports before each file's own.

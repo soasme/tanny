@@ -19,6 +19,31 @@ pub(crate) fn is_document(path: &Path) -> bool {
     path.extension().is_some_and(|e| e == "json") || is_typescript(path)
 }
 
+/// The TypeScript specifications under a directory, in order: each `.ts`
+/// file that imports temporal-typing, as a directory of Python is each
+/// `.py` file. Hidden directories and node_modules are not read.
+pub(crate) fn typescript_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let mut entries: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+    entries.sort();
+    for p in entries {
+        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if name.starts_with('.') || name == "node_modules" {
+            continue;
+        }
+        if p.is_dir() {
+            typescript_files(&p, out);
+        } else if is_typescript(&p) && std::fs::read_to_string(&p).is_ok_and(|t| imports_temporal_typing(&t)) {
+            out.push(p);
+        }
+    }
+}
+
+/// Whether TypeScript source imports from temporal-typing.
+fn imports_temporal_typing(text: &str) -> bool {
+    ["from \"temporal-typing\"", "from 'temporal-typing'"].iter().any(|i| text.contains(i))
+}
+
 fn is_typescript(path: &Path) -> bool {
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
     [".ts", ".mts", ".cts", ".tsx"].iter().any(|e| name.ends_with(e)) && ![".d.ts", ".d.mts", ".d.cts"].iter().any(|e| name.ends_with(e))

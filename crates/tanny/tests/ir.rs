@@ -202,12 +202,13 @@ fn an_action_no_state_reached_enables_is_a_warning_of_its_pass() {
     assert_eq!(json["verdicts"][0]["warnings"], serde_json::json!([]), "{text}");
 }
 
-/// A stand-in for temporal-typing's TypeScript front-end, at `bin`: it writes
-/// the arguments it was given to `args`, and hour_clock.json as its document.
+/// A stand-in for temporal-typing's TypeScript front-end, at `bin`: it adds
+/// the arguments it was given to `args`, a line a call, and writes
+/// hour_clock.json as its document.
 #[cfg(unix)]
 fn front_end(bin: &Path, args: &Path) {
     use std::os::unix::fs::PermissionsExt;
-    let script = format!("#!/bin/sh\necho \"$@\" > '{}'\ncat '{}'\n", args.display(), fixture("hour_clock.json").display());
+    let script = format!("#!/bin/sh\necho \"$@\" >> '{}'\ncat '{}'\n", args.display(), fixture("hour_clock.json").display());
     std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
     std::fs::write(bin, script).unwrap();
     std::fs::set_permissions(bin, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -245,6 +246,33 @@ fn the_front_end_is_the_package_s_own_in_a_node_modules_above_the_file() {
     let out = Command::new(env!("CARGO_BIN_EXE_tanny")).arg("check").arg(&ts).env_remove("TANNY_TYPESCRIPT").output().unwrap();
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(text.contains("PASS hour_clock.ts::ok  12 states"), "{text}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_directory_is_checked_with_each_typescript_file_under_it_that_imports_temporal_typing() {
+    let dir = tempfile::tempdir().unwrap();
+    let (bin, args) = (dir.path().join("fe"), dir.path().join("args"));
+    front_end(&bin, &args);
+    let specs = dir.path().join("specs");
+    let spec = "import { spec } from \"temporal-typing\";\n";
+    for (file, text) in [
+        ("a.ts", spec),
+        ("sub/b.ts", "import { spec } from 'temporal-typing';\n"),
+        ("plain.ts", "export const name = \"temporal-typing\";\n"),
+        ("types.d.ts", spec),
+        ("node_modules/pkg/c.ts", spec),
+        (".cache/d.ts", spec),
+    ] {
+        let path = specs.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, text).unwrap();
+    }
+    let out = Command::new(env!("CARGO_BIN_EXE_tanny")).arg("check").arg(&specs).env("TANNY_TYPESCRIPT", &bin).output().unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(text.matches("PASS hour_clock.ts::ok").count(), 2, "{text}");
+    let read: Vec<String> = std::fs::read_to_string(&args).unwrap().lines().map(String::from).collect();
+    assert_eq!(read, [format!("--ir {}", specs.join("a.ts").display()), format!("--ir {}", specs.join("sub/b.ts").display())]);
 }
 
 #[test]

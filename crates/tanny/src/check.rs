@@ -101,7 +101,11 @@ fn diagnostic(d: &Diagnostic) -> String {
 
 /// Check each selected model, telling `each` its verdict as soon as it is found.
 pub fn check_report(paths: &[PathBuf], roots: &[PathBuf], models: &[String], workers: u32, mut each: impl FnMut(&Verdict)) -> CheckReport {
-    let (documents, python): (Vec<PathBuf>, Vec<PathBuf>) = paths.iter().cloned().partition(|p| crate::ir::is_document(p));
+    let (mut documents, python): (Vec<PathBuf>, Vec<PathBuf>) = paths.iter().cloned().partition(|p| crate::ir::is_document(p));
+    // a directory's TypeScript specifications, after its Python ones
+    for dir in python.iter().filter(|p| p.is_dir()) {
+        crate::ir::typescript_files(dir, &mut documents);
+    }
     let mut report = CheckReport { schema_version: SCHEMA_VERSION, verdicts: Vec::new(), diagnostics: Vec::new(), unread: Vec::new() };
     if !python.is_empty() {
         let program = tanny_frontend::load(&python, roots);
