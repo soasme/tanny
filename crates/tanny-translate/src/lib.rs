@@ -279,7 +279,9 @@ impl<'p> T<'p> {
             }
         }
         let body = l.body.as_ref().map_err(|m| Error::User { code: "unsupported", loc: l.loc.clone(), message: m.clone() })?;
-        if cx.temporal { self.expr(&cx, body).map(|r| r.0) } else { self.truth(&cx, body) }
+        // Python's truth of every clause, a property's too: a formula of
+        // no temporal operator is a state predicate, of the first state
+        self.truth(&cx, body)
     }
 
     /// A `Where` predicate applied to a TLA⁺ value.
