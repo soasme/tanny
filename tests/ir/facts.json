@@ -26,6 +26,24 @@
       1,
       1
      ]
+    },
+    {
+     "name": "e",
+     "type": {
+      "t": "map",
+      "key": {
+       "t": "int"
+      },
+      "value": {
+       "t": "int"
+      }
+     },
+     "wheres": [],
+     "at": [
+      0,
+      1,
+      1
+     ]
     }
    ],
    "init": [
@@ -37,6 +55,33 @@
        {
         "k": "var",
         "name": "n"
+       },
+       {
+        "k": "lit",
+        "v": 0
+       }
+      ]
+     },
+     "at": [
+      0,
+      1,
+      1
+     ]
+    },
+    {
+     "expr": {
+      "k": "op",
+      "op": "eq",
+      "args": [
+       {
+        "k": "op",
+        "op": "map.len",
+        "args": [
+         {
+          "k": "var",
+          "name": "e"
+         }
+        ]
        },
        {
         "k": "lit",
@@ -1786,6 +1831,526 @@
     },
     {
      "kind": "invariant",
+     "name": "symdiff",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "op",
+         "op": "set.symdiff",
+         "args": [
+          {
+           "k": "lit",
+           "v": {
+            "set": [
+             1,
+             2
+            ]
+           }
+          },
+          {
+           "k": "lit",
+           "v": {
+            "set": [
+             2,
+             3
+            ]
+           }
+          }
+         ]
+        },
+        {
+         "k": "lit",
+         "v": {
+          "set": [
+           1,
+           3
+          ]
+         }
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "psubset",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "op",
+         "op": "set.psubset",
+         "args": [
+          {
+           "k": "lit",
+           "v": {
+            "set": [
+             1
+            ]
+           }
+          },
+          {
+           "k": "lit",
+           "v": {
+            "set": [
+             1,
+             2
+            ]
+           }
+          }
+         ]
+        },
+        {
+         "k": "lit",
+         "v": true
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "discard",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "op",
+         "op": "set.discard",
+         "args": [
+          {
+           "k": "lit",
+           "v": {
+            "set": [
+             1,
+             2
+            ]
+           }
+          },
+          {
+           "k": "lit",
+           "v": 5
+          }
+         ]
+        },
+        {
+         "k": "lit",
+         "v": {
+          "set": [
+           1,
+           2
+          ]
+         }
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "set_range",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "op",
+         "op": "set.range",
+         "args": [
+          {
+           "k": "lit",
+           "v": 1
+          },
+          {
+           "k": "lit",
+           "v": 3
+          }
+         ]
+        },
+        {
+         "k": "lit",
+         "v": {
+          "set": [
+           1,
+           2
+          ]
+         }
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "set_map",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "op",
+         "op": "set.map",
+         "args": [
+          {
+           "k": "lit",
+           "v": {
+            "set": [
+             1,
+             2
+            ]
+           }
+          },
+          {
+           "k": "fn",
+           "params": [
+            "x"
+           ],
+           "body": {
+            "k": "op",
+            "op": "int.mul",
+            "args": [
+             {
+              "k": "local",
+              "name": "x"
+             },
+             {
+              "k": "lit",
+              "v": 10
+             }
+            ]
+           }
+          }
+         ]
+        },
+        {
+         "k": "lit",
+         "v": {
+          "set": [
+           10,
+           20
+          ]
+         }
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "set_filter",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "op",
+         "op": "set.filter",
+         "args": [
+          {
+           "k": "lit",
+           "v": {
+            "set": [
+             1,
+             2,
+             3
+            ]
+           }
+          },
+          {
+           "k": "fn",
+           "params": [
+            "x"
+           ],
+           "body": {
+            "k": "op",
+            "op": "int.gt",
+            "args": [
+             {
+              "k": "local",
+              "name": "x"
+             },
+             {
+              "k": "lit",
+              "v": 1
+             }
+            ]
+           }
+          }
+         ]
+        },
+        {
+         "k": "lit",
+         "v": {
+          "set": [
+           2,
+           3
+          ]
+         }
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "choose",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "op",
+         "op": "set.choose",
+         "args": [
+          {
+           "k": "lit",
+           "v": {
+            "set": [
+             1,
+             2,
+             3
+            ]
+           }
+          },
+          {
+           "k": "fn",
+           "params": [
+            "x"
+           ],
+           "body": {
+            "k": "op",
+            "op": "int.gt",
+            "args": [
+             {
+              "k": "local",
+              "name": "x"
+             },
+             {
+              "k": "lit",
+              "v": 2
+             }
+            ]
+           }
+          }
+         ]
+        },
+        {
+         "k": "lit",
+         "v": 3
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "has",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "op",
+         "op": "map.has",
+         "args": [
+          {
+           "k": "lit",
+           "v": {
+            "map": [
+             [
+              1,
+              2
+             ]
+            ]
+           }
+          },
+          {
+           "k": "lit",
+           "v": 1
+          }
+         ]
+        },
+        {
+         "k": "lit",
+         "v": true
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "keys",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "op",
+         "op": "map.keys",
+         "args": [
+          {
+           "k": "lit",
+           "v": {
+            "map": [
+             [
+              1,
+              2
+             ],
+             [
+              3,
+              4
+             ]
+            ]
+           }
+          }
+         ]
+        },
+        {
+         "k": "lit",
+         "v": {
+          "set": [
+           1,
+           3
+          ]
+         }
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "variant_is",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "op",
+         "op": "variant.is",
+         "args": [
+          {
+           "k": "variant",
+           "tag": "Some",
+           "of": [
+            {
+             "k": "lit",
+             "v": 1
+            }
+           ]
+          },
+          {
+           "k": "lit",
+           "v": "Some"
+          }
+         ]
+        },
+        {
+         "k": "lit",
+         "v": true
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "wrap_unbounded",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "op",
+         "op": "int.wrap",
+         "args": [
+          {
+           "k": "lit",
+           "v": 5
+          }
+         ]
+        },
+        {
+         "k": "lit",
+         "v": 5
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
      "name": "bounded",
      "pred": {
       "expr": {
@@ -1799,6 +2364,33 @@
         {
          "k": "lit",
          "v": 3
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "e_empty",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "var",
+         "name": "e"
+        },
+        {
+         "k": "lit",
+         "v": {
+          "map": []
+         }
         }
        ]
       },
@@ -2310,7 +2902,19 @@
     "variant",
     "let",
     "apply",
+    "symdiff",
+    "psubset",
+    "discard",
+    "set_range",
+    "set_map",
+    "set_filter",
+    "choose",
+    "has",
+    "keys",
+    "variant_is",
+    "wrap_unbounded",
     "bounded",
+    "e_empty",
     "steps"
    ],
    "properties": [
