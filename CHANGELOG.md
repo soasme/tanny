@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.5.0
+
+- Check TypeScript specifications: `tanny check` and `tanny translate` read a `.ts` file, and a directory gives its `.ts` files that import from `temporal-typing`. Tanny reads each with Temporal Typing's TypeScript front-end: `npm install temporal-typing` in the project, or name its command in `TANNY_TYPESCRIPT`.
+- Check Temporal IR documents: `tanny check` and `tanny translate` read the `.json` model that any language's front-end writes.
+- Give an IR model's counterexample as IR values in `tanny check --json`, for a front-end to replay.
+- Warn `never-taken` where a model passes with an action that no reachable state enables, and name the action. The check's own run finds them.
+- Give a `Property` with no temporal operator Python's truth, where a value that is not a bool gave `ERROR internal`.
+- Give a model whose init negates a boolean its initial states, where Manyan rejected the translation.
+- Name the action of a runtime failure in a state that holds an empty list a step made.
+- Publish the `tanny-ir` crate on crates.io.
+- Check with Manyan 0.21.0.
+- Install with `cargo install`, and trust the Homebrew tap first, as Homebrew 7 requires.
+
+Release checks (racknerd, x86_64 Linux, 4 cores):
+
+- `make check`: 387/387 verdicts as expected; 175 regression models (37
+  files) and 300 random specifications agree with Python, 0 differ.
+- `make fuzz RUNS=10000 SEED=20261206`: 10000 random specifications, 0
+  differ; 10000 mutants, no internal error, 8 timeouts, each of a model the
+  mutant made unbounded by removing what ended it (a failing division or
+  index, `x -= 1`, a bound's check), as Tanny's code before 0.5.0's last
+  change times out on them too. Seed 20261205 found the `Property` bug
+  above, now a regression.
+- `make tla-oracle`: TLC 1.7.4, downloaded by its pin; Manyan and TLC agree
+  on MCLowering (70545 states) and MCPy (7214); 19/19 planted bugs found.
+- `make coverage`: 89.40% of regions (floor 89%), with the IR documents,
+  TypeScript specifications and the tests of the `tanny` command now run.
+- `make bench-check`: 0 worse (two_phase 3.99 s, was 3.75 s; counters
+  2.49 s; `limits.py` read in 0.38 s).
+
 ## 0.4.0
 
 - Add `tanny mcp`, a Model Context Protocol server (2025-06-18) with `check` and `translate` tools that return the `--json` reports.
