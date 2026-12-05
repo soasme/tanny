@@ -52,9 +52,10 @@ fuzz: release
 	$(PY) tests/fuzz.py diff $(TANNY) --runs $(RUNS) --seed $(SEED) -v
 	$(PY) tests/fuzz.py crash $(TANNY) --runs $(RUNS) --seed $(SEED) -v
 
-# which of tanny's code conformance, the oracle and the front-end's mutants
-# run: $(COV)/lines.txt marks each line by how often, 0 for never; fails
-# when fewer than FLOOR% of its regions run
+# which of tanny's code conformance, the oracle, the front-end's mutants,
+# the IR documents, random TypeScript specifications (node) and the tests
+# of the tanny command run: $(COV)/lines.txt marks each line by how often,
+# 0 for never; fails when fewer than FLOOR% of its regions run
 coverage:
 	rm -rf $(COV)/prof
 	LLVM_PROFILE_FILE=$(abspath $(COV))/build/%p-%m.profraw RUSTFLAGS="-C instrument-coverage" CARGO_TARGET_DIR=$(COV) cargo build --release -p tanny
@@ -64,7 +65,15 @@ coverage:
 	$(PY) tests/fuzz.py matrix $(COV)/release/tanny > /dev/null; \
 	$(PY) tests/fuzz.py diff $(COV)/release/tanny --runs $(RUNS) --seed $(SEED); \
 	$(PY) tests/fuzz.py frontend $(COV)/release/tanny --runs $(RUNS) --seed $(SEED) > /dev/null || true; \
-	$(COV)/release/tanny mcp < tests/mcp/session.jsonl > /dev/null
+	$(COV)/release/tanny mcp < tests/mcp/session.jsonl > /dev/null; \
+	for f in tests/ir/*.json; do $(COV)/release/tanny check $$f; $(COV)/release/tanny translate --json $$f; \
+	  for m in $$($(COV)/release/tanny translate --json $$f | python3 -c 'import json, sys; print(*(m["model"] for m in json.load(sys.stdin)["models"]))'); do \
+	    $(COV)/release/tanny translate $$f $$m; done; done > /dev/null; \
+	echo '{' > $(COV)/unread.json; $(COV)/release/tanny check $(COV)/unread.json > /dev/null; \
+	(cd $(SUITE)/typescript && { [ -d node_modules ] || npm ci; } && npm run -s build && chmod +x dist/src/cli.js); \
+	TANNY_TYPESCRIPT=$(abspath $(SUITE))/typescript/dist/src/cli.js $(COV)/release/tanny check $(SUITE)/typescript/examples > /dev/null; \
+	python3 $(SUITE)/typescript/fuzz/diff.py --tanny $(abspath $(COV))/release/tanny --runs 20 --seed $(SEED) > /dev/null || true; \
+	RUSTFLAGS="-C instrument-coverage" CARGO_TARGET_DIR=$(COV) cargo test -q --release -p tanny > /dev/null
 	$(LLVM)llvm-profdata merge -sparse $(COV)/prof/*.profraw -o $(COV)/tanny.profdata
 	$(LLVM)llvm-cov show $(COV)/release/tanny -instr-profile=$(COV)/tanny.profdata --sources $(wildcard crates/*/src/*.rs) > $(COV)/lines.txt
 	$(LLVM)llvm-cov report $(COV)/release/tanny -instr-profile=$(COV)/tanny.profdata --sources $(wildcard crates/*/src/*.rs) \
