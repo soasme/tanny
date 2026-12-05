@@ -291,3 +291,13 @@ fn with_no_front_end_a_typescript_file_is_refused_saying_how_to_get_one() {
     assert_eq!(out.status.code(), Some(2), "{text}");
     assert!(text.contains("no-front-end") && text.contains("npm install temporal-typing"), "{text}");
 }
+
+#[test]
+fn typescript_s_operations_check_as_python_s() {
+    // ops.ts, of shift, flatMap, Math.abs, **=, bigint /, Map.get and
+    // isDisjointFrom; its Python twin passes with as many states: 8 lists,
+    // 3 values of n, 4 of b and 3 of m
+    let (code, text) = check(&fixture("ops.json"), &[]);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(text.contains("PASS ops.ts::opsModel  288 states"), "{text}");
+}

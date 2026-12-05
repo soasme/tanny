@@ -1,0 +1,805 @@
+{
+ "temporal_ir": 0,
+ "language": "typescript",
+ "files": [
+  "ops.ts"
+ ],
+ "specs": [
+  {
+   "name": "Ops",
+   "qualname": "ops.Ops",
+   "at": [
+    0,
+    8,
+    14
+   ],
+   "constants": [],
+   "variables": [
+    {
+     "name": "xs",
+     "type": {
+      "t": "seq",
+      "of": {
+       "t": "int",
+       "name": "number"
+      },
+      "name": "Array"
+     },
+     "wheres": [],
+     "at": [
+      0,
+      9,
+      3
+     ]
+    },
+    {
+     "name": "n",
+     "type": {
+      "t": "int",
+      "name": "number"
+     },
+     "wheres": [],
+     "at": [
+      0,
+      10,
+      3
+     ]
+    },
+    {
+     "name": "b",
+     "type": {
+      "t": "int",
+      "name": "bigint"
+     },
+     "wheres": [],
+     "at": [
+      0,
+      11,
+      3
+     ]
+    },
+    {
+     "name": "m",
+     "type": {
+      "t": "map",
+      "key": {
+       "t": "int",
+       "name": "number"
+      },
+      "value": {
+       "t": "int",
+       "name": "number"
+      },
+      "name": "Map"
+     },
+     "wheres": [],
+     "at": [
+      0,
+      12,
+      3
+     ]
+    }
+   ],
+   "init": [
+    {
+     "expr": {
+      "k": "op",
+      "op": "eq",
+      "args": [
+       {
+        "k": "var",
+        "name": "xs"
+       },
+       {
+        "k": "lit",
+        "v": {
+         "seq": [
+          1,
+          2
+         ]
+        }
+       }
+      ]
+     },
+     "at": [
+      0,
+      9,
+      3
+     ]
+    },
+    {
+     "expr": {
+      "k": "op",
+      "op": "eq",
+      "args": [
+       {
+        "k": "var",
+        "name": "n"
+       },
+       {
+        "k": "lit",
+        "v": -2
+       }
+      ]
+     },
+     "at": [
+      0,
+      10,
+      3
+     ]
+    },
+    {
+     "expr": {
+      "k": "op",
+      "op": "eq",
+      "args": [
+       {
+        "k": "var",
+        "name": "b"
+       },
+       {
+        "k": "lit",
+        "v": 9
+       }
+      ]
+     },
+     "at": [
+      0,
+      11,
+      3
+     ]
+    },
+    {
+     "expr": {
+      "k": "op",
+      "op": "eq",
+      "args": [
+       {
+        "k": "var",
+        "name": "m"
+       },
+       {
+        "k": "lit",
+        "v": {
+         "map": [
+          [
+           1,
+           1
+          ]
+         ]
+        }
+       }
+      ]
+     },
+     "at": [
+      0,
+      12,
+      3
+     ]
+    }
+   ],
+   "clauses": [
+    {
+     "kind": "invariant",
+     "name": "small",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "and",
+       "args": [
+        {
+         "k": "op",
+         "op": "int.le",
+         "args": [
+          {
+           "k": "op",
+           "op": "seq.len",
+           "args": [
+            {
+             "k": "var",
+             "name": "xs"
+            }
+           ]
+          },
+          {
+           "k": "lit",
+           "v": 4
+          }
+         ]
+        },
+        {
+         "k": "op",
+         "op": "int.le",
+         "args": [
+          {
+           "k": "op",
+           "op": "int.abs",
+           "args": [
+            {
+             "k": "var",
+             "name": "n"
+            }
+           ]
+          },
+          {
+           "k": "lit",
+           "v": 4
+          }
+         ]
+        }
+       ]
+      },
+      "at": [
+       0,
+       4,
+       20
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "apart",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "op",
+         "op": "set.card",
+         "args": [
+          {
+           "k": "op",
+           "op": "set.inter",
+           "args": [
+            {
+             "k": "op",
+             "op": "seq.elems",
+             "args": [
+              {
+               "k": "var",
+               "name": "xs"
+              }
+             ]
+            },
+            {
+             "k": "set",
+             "items": [
+              {
+               "k": "lit",
+               "v": 7
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "k": "lit",
+         "v": 0
+        }
+       ]
+      },
+      "at": [
+       0,
+       5,
+       20
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "kept",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "int.ge",
+       "args": [
+        {
+         "k": "op",
+         "op": "map.get",
+         "args": [
+          {
+           "k": "var",
+           "name": "m"
+          },
+          {
+           "k": "lit",
+           "v": 1
+          }
+         ]
+        },
+        {
+         "k": "lit",
+         "v": 1
+        }
+       ]
+      },
+      "at": [
+       0,
+       6,
+       19
+      ]
+     }
+    }
+   ],
+   "operators": [],
+   "actions": [
+    {
+     "name": "shift",
+     "params": [],
+     "returns": {
+      "t": "none"
+     },
+     "return_wheres": [],
+     "requires": [],
+     "pred": null,
+     "ensures": [],
+     "frame": [
+      "xs"
+     ],
+     "body": [
+      {
+       "k": "assign",
+       "local": "xs",
+       "value": {
+        "k": "var",
+        "name": "xs"
+       }
+      },
+      {
+       "k": "assign",
+       "local": "xs",
+       "value": {
+        "k": "if",
+        "cond": {
+         "k": "op",
+         "op": "eq",
+         "args": [
+          {
+           "k": "op",
+           "op": "seq.len",
+           "args": [
+            {
+             "k": "local",
+             "name": "xs"
+            }
+           ]
+          },
+          {
+           "k": "lit",
+           "v": 0
+          }
+         ]
+        },
+        "then": {
+         "k": "local",
+         "name": "xs"
+        },
+        "else": {
+         "k": "op",
+         "op": "seq.drop_first",
+         "args": [
+          {
+           "k": "local",
+           "name": "xs"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "k": "assign",
+       "var": "xs",
+       "value": {
+        "k": "local",
+        "name": "xs"
+       }
+      }
+     ],
+     "at": [
+      0,
+      15,
+      3
+     ]
+    },
+    {
+     "name": "twice",
+     "params": [],
+     "returns": {
+      "t": "none"
+     },
+     "return_wheres": [],
+     "requires": [
+      {
+       "expr": {
+        "k": "op",
+        "op": "int.le",
+        "args": [
+         {
+          "k": "op",
+          "op": "seq.len",
+          "args": [
+           {
+            "k": "var",
+            "name": "xs"
+           }
+          ]
+         },
+         {
+          "k": "lit",
+          "v": 2
+         }
+        ]
+       },
+       "at": [
+        0,
+        21,
+        13
+       ]
+      }
+     ],
+     "pred": null,
+     "ensures": [],
+     "frame": [
+      "xs"
+     ],
+     "body": [
+      {
+       "k": "assign",
+       "var": "xs",
+       "value": {
+        "k": "op",
+        "op": "seq.flat_map",
+        "args": [
+         {
+          "k": "var",
+          "name": "xs"
+         },
+         {
+          "k": "fn",
+          "params": [
+           "x#1"
+          ],
+          "body": {
+           "k": "seq",
+           "items": [
+            {
+             "k": "local",
+             "name": "x#1"
+            },
+            {
+             "k": "local",
+             "name": "x#1"
+            }
+           ]
+          }
+         }
+        ]
+       }
+      }
+     ],
+     "at": [
+      0,
+      23,
+      3
+     ]
+    },
+    {
+     "name": "flip",
+     "params": [],
+     "returns": {
+      "t": "none"
+     },
+     "return_wheres": [],
+     "requires": [
+      {
+       "expr": {
+        "k": "op",
+        "op": "int.lt",
+        "args": [
+         {
+          "k": "var",
+          "name": "n"
+         },
+         {
+          "k": "lit",
+          "v": 0
+         }
+        ]
+       },
+       "at": [
+        0,
+        27,
+        13
+       ]
+      }
+     ],
+     "pred": null,
+     "ensures": [],
+     "frame": [
+      "n"
+     ],
+     "body": [
+      {
+       "k": "assign",
+       "var": "n",
+       "value": {
+        "k": "op",
+        "op": "int.abs",
+        "args": [
+         {
+          "k": "var",
+          "name": "n"
+         }
+        ]
+       }
+      }
+     ],
+     "at": [
+      0,
+      29,
+      3
+     ]
+    },
+    {
+     "name": "square",
+     "params": [],
+     "returns": {
+      "t": "none"
+     },
+     "return_wheres": [],
+     "requires": [
+      {
+       "expr": {
+        "k": "op",
+        "op": "and",
+        "args": [
+         {
+          "k": "op",
+          "op": "int.gt",
+          "args": [
+           {
+            "k": "var",
+            "name": "n"
+           },
+           {
+            "k": "lit",
+            "v": 0
+           }
+          ]
+         },
+         {
+          "k": "op",
+          "op": "int.lt",
+          "args": [
+           {
+            "k": "var",
+            "name": "n"
+           },
+           {
+            "k": "lit",
+            "v": 3
+           }
+          ]
+         }
+        ]
+       },
+       "at": [
+        0,
+        33,
+        13
+       ]
+      }
+     ],
+     "pred": null,
+     "ensures": [],
+     "frame": [
+      "n"
+     ],
+     "body": [
+      {
+       "k": "assign",
+       "var": "n",
+       "value": {
+        "k": "op",
+        "op": "int.pow",
+        "args": [
+         {
+          "k": "var",
+          "name": "n"
+         },
+         {
+          "k": "lit",
+          "v": 2
+         }
+        ],
+        "range": [
+         -9007199254740991,
+         9007199254740991
+        ]
+       }
+      }
+     ],
+     "at": [
+      0,
+      35,
+      3
+     ]
+    },
+    {
+     "name": "halve",
+     "params": [],
+     "returns": {
+      "t": "none"
+     },
+     "return_wheres": [],
+     "requires": [
+      {
+       "expr": {
+        "k": "op",
+        "op": "int.gt",
+        "args": [
+         {
+          "k": "var",
+          "name": "b"
+         },
+         {
+          "k": "lit",
+          "v": 1
+         }
+        ]
+       },
+       "at": [
+        0,
+        39,
+        13
+       ]
+      }
+     ],
+     "pred": null,
+     "ensures": [],
+     "frame": [
+      "b"
+     ],
+     "body": [
+      {
+       "k": "assign",
+       "var": "b",
+       "value": {
+        "k": "op",
+        "op": "int.div_trunc",
+        "args": [
+         {
+          "k": "var",
+          "name": "b"
+         },
+         {
+          "k": "lit",
+          "v": 2
+         }
+        ]
+       }
+      }
+     ],
+     "at": [
+      0,
+      41,
+      3
+     ]
+    },
+    {
+     "name": "bump",
+     "params": [],
+     "returns": {
+      "t": "none"
+     },
+     "return_wheres": [],
+     "requires": [],
+     "pred": null,
+     "ensures": [],
+     "frame": [
+      "m"
+     ],
+     "body": [
+      {
+       "k": "assign",
+       "var": "m",
+       "value": {
+        "k": "map",
+        "entries": [
+         [
+          {
+           "k": "lit",
+           "v": 1
+          },
+          {
+           "k": "op",
+           "op": "int.add",
+           "args": [
+            {
+             "k": "op",
+             "op": "int.rem_trunc",
+             "args": [
+              {
+               "k": "op",
+               "op": "map.get",
+               "args": [
+                {
+                 "k": "var",
+                 "name": "m"
+                },
+                {
+                 "k": "lit",
+                 "v": 1
+                }
+               ]
+              },
+              {
+               "k": "lit",
+               "v": 3
+              }
+             ]
+            },
+            {
+             "k": "lit",
+             "v": 1
+            }
+           ],
+           "range": [
+            -9007199254740991,
+            9007199254740991
+           ]
+          }
+         ]
+        ]
+       }
+      }
+     ],
+     "at": [
+      0,
+      46,
+      3
+     ]
+    }
+   ],
+   "refinements": []
+  }
+ ],
+ "functions": [],
+ "models": [
+  {
+   "name": "opsModel",
+   "at": [
+    0,
+    51,
+    14
+   ],
+   "spec": "ops.Ops",
+   "contract": null,
+   "constants": [],
+   "domains": [],
+   "actions": [
+    "shift",
+    "twice",
+    "flip",
+    "square",
+    "halve",
+    "bump"
+   ],
+   "invariants": [
+    "small",
+    "apart",
+    "kept"
+   ],
+   "properties": [],
+   "symmetry": [],
+   "state_constraint": null,
+   "action_constraint": null,
+   "check_deadlock": true,
+   "diagnostics": []
+  }
+ ],
+ "diagnostics": []
+}
