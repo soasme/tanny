@@ -343,3 +343,44 @@ fn a_python_document_s_counterexample_is_printed_in_python() {
                 frozen=(3,), s=frozenset({1, 2}), none_set=frozenset(), m={1: 'c'}, who=Proc('p2'), opt=None";
     assert!(text.contains(step), "{text}");
 }
+
+#[test]
+fn a_model_whose_document_has_an_error_is_an_error_and_the_others_are_checked() {
+    // diagnosed.ts: Broken's step has a try, which the front-end refuses
+    let (code, text) = check(&fixture("diagnosed.json"), &[]);
+    assert_eq!(code, Some(2), "{text}");
+    assert!(text.contains("PASS diagnosed.ts::clockModel  2 states"), "{text}");
+    assert!(text.contains("ERROR diagnosed.ts::brokenModel  unsupported: diagnosed.ts:24: try is not supported in a body"), "{text}");
+    let out = Command::new(env!("CARGO_BIN_EXE_tanny")).args(["translate", "--json"]).arg(fixture("diagnosed.json")).output().unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(json["models"][1]["error"]["code"], "unsupported", "{json}");
+    let out =
+        Command::new(env!("CARGO_BIN_EXE_tanny")).arg("translate").arg(fixture("diagnosed.json")).arg("brokenModel").output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("unsupported: diagnosed.ts:24"));
+    // an error no model lists is outside every model: reported, and an error
+    let mut doc: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(fixture("diagnosed.json")).unwrap()).unwrap();
+    doc["models"].as_array_mut().unwrap().retain(|m| m["name"] != "brokenModel");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("diagnosed.json");
+    std::fs::write(&path, doc.to_string()).unwrap();
+    let (code, text) = check(&path, &[]);
+    assert_eq!(code, Some(2), "{text}");
+    assert!(text.contains("PASS diagnosed.ts::clockModel  2 states"), "{text}");
+    assert!(text.contains("diagnosed.ts:24: unsupported try is not supported in a body"), "{text}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_front_end_that_writes_no_document_is_an_error_saying_what_it_said() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let (bin, ts) = (dir.path().join("fe"), dir.path().join("spec.ts"));
+    std::fs::write(&bin, "#!/bin/sh\necho 'tsc: out of memory' >&2\nexit 1\n").unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(&ts, "").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_tanny")).arg("check").arg(&ts).env("TANNY_TYPESCRIPT", &bin).output().unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(2), "{text}");
+    assert!(text.contains("no-front-end") && text.contains("wrote no document: tsc: out of memory"), "{text}");
+}
