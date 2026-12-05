@@ -29,7 +29,7 @@ jobs:
           if [ "$cargo" != "$version" ]; then
             echo "::error::Cargo.toml says $cargo, but pyproject.toml says $version"; exit 1
           fi
-          for dep in tanny-cli tanny-frontend tanny-translate; do
+          for dep in tanny-cli tanny-frontend tanny-translate tanny-ir; do
             dep_ver=$(sed -n "s/^$dep = { version = \"\([^\"]*\)\".*/\1/p" Cargo.toml)
             if [ "$dep_ver" != "$version" ]; then
               echo "::error::Cargo.toml $dep says $dep_ver, but pyproject.toml says $version"; exit 1
@@ -247,7 +247,7 @@ jobs:
               sleep 5
             done
           }
-          for crate in tanny-cli tanny-frontend tanny-translate tanny; do
+          for crate in tanny-cli tanny-frontend tanny-translate tanny-ir tanny; do
             if published "$crate"; then
               echo "$crate $VERSION is already on crates.io"
             else
