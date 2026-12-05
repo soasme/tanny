@@ -1,0 +1,2326 @@
+{
+ "temporal_ir": 0,
+ "language": "typescript",
+ "files": [
+  "facts.ts"
+ ],
+ "specs": [
+  {
+   "name": "Facts",
+   "qualname": "facts.Facts",
+   "at": [
+    0,
+    1,
+    1
+   ],
+   "constants": [],
+   "variables": [
+    {
+     "name": "n",
+     "type": {
+      "t": "int"
+     },
+     "wheres": [],
+     "at": [
+      0,
+      1,
+      1
+     ]
+    }
+   ],
+   "init": [
+    {
+     "expr": {
+      "k": "op",
+      "op": "eq",
+      "args": [
+       {
+        "k": "var",
+        "name": "n"
+       },
+       {
+        "k": "lit",
+        "v": 0
+       }
+      ]
+     },
+     "at": [
+      0,
+      1,
+      1
+     ]
+    }
+   ],
+   "clauses": [
+    {
+     "kind": "invariant",
+     "name": "count",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "op",
+         "op": "seq.count",
+         "args": [
+          {
+           "k": "lit",
+           "v": {
+            "seq": [
+             1,
+             2,
+             1
+            ]
+           }
+          },
+          {
+           "k": "lit",
+           "v": 1
+          }
+         ]
+        },
+        {
+         "k": "lit",
+         "v": 2
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "repeat",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "op",
+         "op": "seq.repeat",
+         "args": [
+          {
+           "k": "lit",
+           "v": {
+            "seq": [
+             1,
+             2
+            ]
+           }
+          },
+          {
+           "k": "lit",
+           "v": 2
+          }
+         ]
+        },
+        {
+         "k": "lit",
+         "v": {
+          "seq": [
+           1,
+           2,
+           1,
+           2
+          ]
+         }
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "first",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "op",
+         "op": "seq.first",
+         "args": [
+          {
+           "k": "lit",
+           "v": {
+            "seq": [
+             5,
+             6
+            ]
+           }
+          }
+         ]
+        },
+        {
+         "k": "lit",
+         "v": 5
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "last",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "op",
+         "op": "seq.last",
+         "args": [
+          {
+           "k": "lit",
+           "v": {
+            "seq": [
+             5,
+             6
+            ]
+           }
+          }
+         ]
+        },
+        {
+         "k": "lit",
+         "v": 6
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "drop_last",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "op",
+         "op": "seq.drop_last",
+         "args": [
+          {
+           "k": "lit",
+           "v": {
+            "seq": [
+             5,
+             6
+            ]
+           }
+          }
+         ]
+        },
+        {
+         "k": "lit",
+         "v": {
+          "seq": [
+           5
+          ]
+         }
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "index_of",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "op",
+         "op": "seq.index_of",
+         "args": [
+          {
+           "k": "lit",
+           "v": {
+            "seq": [
+             5,
+             6
+            ]
+           }
+          },
+          {
+           "k": "lit",
+           "v": 6
+          }
+         ]
+        },
+        {
+         "k": "lit",
+         "v": 1
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "index_of_none",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "op",
+         "op": "seq.index_of",
+         "args": [
+          {
+           "k": "lit",
+           "v": {
+            "seq": [
+             5,
+             6
+            ]
+           }
+          },
+          {
+           "k": "lit",
+           "v": 7
+          }
+         ]
+        },
+        {
+         "k": "lit",
+         "v": -1
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "at_py",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "op",
+         "op": "seq.at_py",
+         "args": [
+          {
+           "k": "lit",
+           "v": {
+            "seq": [
+             5,
+             6,
+             7
+            ]
+           }
+          },
+          {
+           "k": "lit",
+           "v": -1
+          }
+         ]
+        },
+        {
+         "k": "lit",
+         "v": 7
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "set_py",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "op",
+         "op": "seq.set_py",
+         "args": [
+          {
+           "k": "lit",
+           "v": {
+            "seq": [
+             5,
+             6
+            ]
+           }
+          },
+          {
+           "k": "lit",
+           "v": -1
+          },
+          {
+           "k": "lit",
+           "v": 9
+          }
+         ]
+        },
+        {
+         "k": "lit",
+         "v": {
+          "seq": [
+           5,
+           9
+          ]
+         }
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "sort",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "op",
+         "op": "seq.sort",
+         "args": [
+          {
+           "k": "lit",
+           "v": {
+            "seq": [
+             3,
+             1,
+             2
+            ]
+           }
+          }
+         ]
+        },
+        {
+         "k": "lit",
+         "v": {
+          "seq": [
+           1,
+           2,
+           3
+          ]
+         }
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "seq_sum",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "op",
+         "op": "seq.sum",
+         "args": [
+          {
+           "k": "lit",
+           "v": {
+            "seq": [
+             1,
+             2,
+             3
+            ]
+           }
+          }
+         ]
+        },
+        {
+         "k": "lit",
+         "v": 6
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "seq_min",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "op",
+         "op": "seq.min",
+         "args": [
+          {
+           "k": "lit",
+           "v": {
+            "seq": [
+             2,
+             1,
+             3
+            ]
+           }
+          }
+         ]
+        },
+        {
+         "k": "lit",
+         "v": 1
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "seq_max",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "op",
+         "op": "seq.max",
+         "args": [
+          {
+           "k": "lit",
+           "v": {
+            "seq": [
+             2,
+             3,
+             1
+            ]
+           }
+          }
+         ]
+        },
+        {
+         "k": "lit",
+         "v": 3
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "zip",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "op",
+         "op": "seq.zip",
+         "args": [
+          {
+           "k": "lit",
+           "v": {
+            "seq": [
+             1,
+             2
+            ]
+           }
+          },
+          {
+           "k": "lit",
+           "v": {
+            "seq": [
+             3,
+             4
+            ]
+           }
+          }
+         ]
+        },
+        {
+         "k": "lit",
+         "v": {
+          "seq": [
+           {
+            "tuple": [
+             1,
+             3
+            ]
+           },
+           {
+            "tuple": [
+             2,
+             4
+            ]
+           }
+          ]
+         }
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "enumerate",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "op",
+         "op": "seq.enumerate",
+         "args": [
+          {
+           "k": "lit",
+           "v": {
+            "seq": [
+             7,
+             8
+            ]
+           }
+          }
+         ]
+        },
+        {
+         "k": "lit",
+         "v": {
+          "seq": [
+           {
+            "tuple": [
+             0,
+             7
+            ]
+           },
+           {
+            "tuple": [
+             1,
+             8
+            ]
+           }
+          ]
+         }
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "filter",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "op",
+         "op": "seq.filter",
+         "args": [
+          {
+           "k": "lit",
+           "v": {
+            "seq": [
+             1,
+             2,
+             3
+            ]
+           }
+          },
+          {
+           "k": "fn",
+           "params": [
+            "x"
+           ],
+           "body": {
+            "k": "op",
+            "op": "int.gt",
+            "args": [
+             {
+              "k": "local",
+              "name": "x"
+             },
+             {
+              "k": "lit",
+              "v": 1
+             }
+            ]
+           }
+          }
+         ]
+        },
+        {
+         "k": "lit",
+         "v": {
+          "seq": [
+           2,
+           3
+          ]
+         }
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "any",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "op",
+         "op": "seq.any",
+         "args": [
+          {
+           "k": "lit",
+           "v": {
+            "seq": [
+             1,
+             2
+            ]
+           }
+          },
+          {
+           "k": "fn",
+           "params": [
+            "x"
+           ],
+           "body": {
+            "k": "op",
+            "op": "eq",
+            "args": [
+             {
+              "k": "local",
+              "name": "x"
+             },
+             {
+              "k": "lit",
+              "v": 2
+             }
+            ]
+           }
+          }
+         ]
+        },
+        {
+         "k": "lit",
+         "v": true
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "set_remove",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "op",
+         "op": "set.remove",
+         "args": [
+          {
+           "k": "lit",
+           "v": {
+            "set": [
+             1,
+             2
+            ]
+           }
+          },
+          {
+           "k": "lit",
+           "v": 1
+          }
+         ]
+        },
+        {
+         "k": "lit",
+         "v": {
+          "set": [
+           2
+          ]
+         }
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "sorted",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "op",
+         "op": "set.sorted",
+         "args": [
+          {
+           "k": "lit",
+           "v": {
+            "set": [
+             3,
+             1
+            ]
+           }
+          }
+         ]
+        },
+        {
+         "k": "lit",
+         "v": {
+          "seq": [
+           1,
+           3
+          ]
+         }
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "set_sum",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "op",
+         "op": "set.sum",
+         "args": [
+          {
+           "k": "lit",
+           "v": {
+            "set": [
+             1,
+             2
+            ]
+           }
+          }
+         ]
+        },
+        {
+         "k": "lit",
+         "v": 3
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "set_min",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "op",
+         "op": "set.min",
+         "args": [
+          {
+           "k": "lit",
+           "v": {
+            "set": [
+             2,
+             1
+            ]
+           }
+          }
+         ]
+        },
+        {
+         "k": "lit",
+         "v": 1
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "set_max",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "op",
+         "op": "set.max",
+         "args": [
+          {
+           "k": "lit",
+           "v": {
+            "set": [
+             1,
+             2
+            ]
+           }
+          }
+         ]
+        },
+        {
+         "k": "lit",
+         "v": 2
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "del",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "op",
+         "op": "map.del",
+         "args": [
+          {
+           "k": "lit",
+           "v": {
+            "map": [
+             [
+              1,
+              2
+             ],
+             [
+              3,
+              4
+             ]
+            ]
+           }
+          },
+          {
+           "k": "lit",
+           "v": 1
+          }
+         ]
+        },
+        {
+         "k": "lit",
+         "v": {
+          "map": [
+           [
+            3,
+            4
+           ]
+          ]
+         }
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "remove_absent",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "op",
+         "op": "map.remove",
+         "args": [
+          {
+           "k": "lit",
+           "v": {
+            "map": [
+             [
+              1,
+              2
+             ]
+            ]
+           }
+          },
+          {
+           "k": "lit",
+           "v": 5
+          }
+         ]
+        },
+        {
+         "k": "lit",
+         "v": {
+          "map": [
+           [
+            1,
+            2
+           ]
+          ]
+         }
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "items",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "op",
+         "op": "map.items",
+         "args": [
+          {
+           "k": "lit",
+           "v": {
+            "map": [
+             [
+              1,
+              2
+             ]
+            ]
+           }
+          }
+         ]
+        },
+        {
+         "k": "lit",
+         "v": {
+          "set": [
+           {
+            "tuple": [
+             1,
+             2
+            ]
+           }
+          ]
+         }
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "map_len",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "op",
+         "op": "map.len",
+         "args": [
+          {
+           "k": "lit",
+           "v": {
+            "map": [
+             [
+              1,
+              2
+             ],
+             [
+              3,
+              4
+             ]
+            ]
+           }
+          }
+         ]
+        },
+        {
+         "k": "lit",
+         "v": 2
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "values",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "op",
+         "op": "map.values",
+         "args": [
+          {
+           "k": "lit",
+           "v": {
+            "map": [
+             [
+              1,
+              2
+             ]
+            ]
+           }
+          }
+         ]
+        },
+        {
+         "k": "lit",
+         "v": {
+          "seq": [
+           2
+          ]
+         }
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "mod_floor",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "op",
+         "op": "int.mod_floor",
+         "args": [
+          {
+           "k": "lit",
+           "v": -7
+          },
+          {
+           "k": "lit",
+           "v": 3
+          }
+         ]
+        },
+        {
+         "k": "lit",
+         "v": 2
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "max",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "op",
+         "op": "int.max",
+         "args": [
+          {
+           "k": "lit",
+           "v": 2
+          },
+          {
+           "k": "lit",
+           "v": 5
+          }
+         ]
+        },
+        {
+         "k": "lit",
+         "v": 5
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "pow",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "op",
+         "op": "int.pow",
+         "args": [
+          {
+           "k": "lit",
+           "v": 2
+          },
+          {
+           "k": "lit",
+           "v": 3
+          }
+         ]
+        },
+        {
+         "k": "lit",
+         "v": 8
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "abs_ranged",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "op",
+         "op": "int.abs",
+         "args": [
+          {
+           "k": "lit",
+           "v": -5
+          }
+         ],
+         "range": [
+          -128,
+          127
+         ]
+        },
+        {
+         "k": "lit",
+         "v": 5
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "neg_ranged",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "op",
+         "op": "int.neg",
+         "args": [
+          {
+           "k": "lit",
+           "v": 5
+          }
+         ],
+         "range": [
+          -128,
+          127
+         ]
+        },
+        {
+         "k": "lit",
+         "v": -5
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "sub_ranged",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "op",
+         "op": "int.sub",
+         "args": [
+          {
+           "k": "lit",
+           "v": -100
+          },
+          {
+           "k": "lit",
+           "v": 28
+          }
+         ],
+         "range": [
+          -128,
+          127
+         ]
+        },
+        {
+         "k": "lit",
+         "v": -128
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "div_trunc_ranged",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "op",
+         "op": "int.div_trunc",
+         "args": [
+          {
+           "k": "lit",
+           "v": -7
+          },
+          {
+           "k": "lit",
+           "v": 2
+          }
+         ],
+         "range": [
+          -128,
+          127
+         ]
+        },
+        {
+         "k": "lit",
+         "v": -3
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "wrap",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "op",
+         "op": "int.wrap",
+         "args": [
+          {
+           "k": "op",
+           "op": "int.add",
+           "args": [
+            {
+             "k": "lit",
+             "v": 250
+            },
+            {
+             "k": "lit",
+             "v": 10
+            }
+           ]
+          }
+         ],
+         "range": [
+          0,
+          255
+         ]
+        },
+        {
+         "k": "lit",
+         "v": 4
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "wrap_low_only",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "op",
+         "op": "int.wrap",
+         "args": [
+          {
+           "k": "op",
+           "op": "int.add",
+           "args": [
+            {
+             "k": "lit",
+             "v": 1
+            },
+            {
+             "k": "lit",
+             "v": 2
+            }
+           ]
+          }
+         ],
+         "range": [
+          0,
+          1099511627776
+         ]
+        },
+        {
+         "k": "lit",
+         "v": 3
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "wrap_high_only",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "op",
+         "op": "int.wrap",
+         "args": [
+          {
+           "k": "op",
+           "op": "int.add",
+           "args": [
+            {
+             "k": "lit",
+             "v": 1
+            },
+            {
+             "k": "lit",
+             "v": 2
+            }
+           ]
+          }
+         ],
+         "range": [
+          -1099511627776,
+          255
+         ]
+        },
+        {
+         "k": "lit",
+         "v": 3
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "map_display",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "map",
+         "entries": [
+          [
+           {
+            "k": "lit",
+            "v": 1
+           },
+           {
+            "k": "lit",
+            "v": 2
+           }
+          ],
+          [
+           {
+            "k": "lit",
+            "v": 1
+           },
+           {
+            "k": "lit",
+            "v": 3
+           }
+          ]
+         ]
+        },
+        {
+         "k": "lit",
+         "v": {
+          "map": [
+           [
+            1,
+            3
+           ]
+          ]
+         }
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "variant",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "variant",
+         "tag": "Some",
+         "of": [
+          {
+           "k": "lit",
+           "v": 1
+          }
+         ]
+        },
+        {
+         "k": "lit",
+         "v": {
+          "variant": [
+           "Some",
+           [
+            1
+           ]
+          ]
+         }
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "let",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "let",
+         "name": "y",
+         "value": {
+          "k": "lit",
+          "v": 4
+         },
+         "body": {
+          "k": "op",
+          "op": "int.mul",
+          "args": [
+           {
+            "k": "local",
+            "name": "y"
+           },
+           {
+            "k": "local",
+            "name": "y"
+           }
+          ]
+         }
+        },
+        {
+         "k": "lit",
+         "v": 16
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "apply",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "apply",
+         "operator": "double",
+         "args": [
+          {
+           "k": "lit",
+           "v": 3
+          }
+         ]
+        },
+        {
+         "k": "lit",
+         "v": 6
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "bounded",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "int.le",
+       "args": [
+        {
+         "k": "var",
+         "name": "n"
+        },
+        {
+         "k": "lit",
+         "v": 3
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "action_invariant",
+     "name": "steps",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "or",
+       "args": [
+        {
+         "k": "op",
+         "op": "eq",
+         "args": [
+          {
+           "k": "var",
+           "name": "n",
+           "primed": true
+          },
+          {
+           "k": "op",
+           "op": "int.add",
+           "args": [
+            {
+             "k": "var",
+             "name": "n"
+            },
+            {
+             "k": "lit",
+             "v": 1
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "k": "prime",
+         "arg": {
+          "k": "op",
+          "op": "eq",
+          "args": [
+           {
+            "k": "var",
+            "name": "n"
+           },
+           {
+            "k": "lit",
+            "v": 0
+           }
+          ]
+         }
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "fairness",
+     "name": "fair_tick",
+     "pred": {
+      "expr": {
+       "k": "fair",
+       "strong": false,
+       "action": "tick",
+       "args": []
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "fairness",
+     "name": "fair_reset",
+     "pred": {
+      "expr": {
+       "k": "fair",
+       "strong": false,
+       "action": "reset",
+       "args": []
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "kind": "property",
+     "name": "returns",
+     "pred": {
+      "expr": {
+       "k": "always",
+       "arg": {
+        "k": "eventually",
+        "arg": {
+         "k": "op",
+         "op": "eq",
+         "args": [
+          {
+           "k": "var",
+           "name": "n"
+          },
+          {
+           "k": "lit",
+           "v": 0
+          }
+         ]
+        }
+       }
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     }
+    }
+   ],
+   "actions": [
+    {
+     "name": "tick",
+     "params": [],
+     "returns": {
+      "t": "none"
+     },
+     "return_wheres": [],
+     "requires": [
+      {
+       "expr": {
+        "k": "op",
+        "op": "int.lt",
+        "args": [
+         {
+          "k": "var",
+          "name": "n"
+         },
+         {
+          "k": "lit",
+          "v": 3
+         }
+        ]
+       },
+       "at": [
+        0,
+        1,
+        1
+       ]
+      }
+     ],
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "var",
+         "name": "n",
+         "primed": true
+        },
+        {
+         "k": "op",
+         "op": "int.add",
+         "args": [
+          {
+           "k": "var",
+           "name": "n"
+          },
+          {
+           "k": "lit",
+           "v": 1
+          }
+         ]
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     },
+     "ensures": [],
+     "frame": [
+      "n"
+     ],
+     "body": [
+      {
+       "k": "assign",
+       "local": "i",
+       "value": {
+        "k": "lit",
+        "v": 0
+       }
+      },
+      {
+       "k": "while",
+       "cond": {
+        "k": "op",
+        "op": "int.lt",
+        "args": [
+         {
+          "k": "local",
+          "name": "i"
+         },
+         {
+          "k": "var",
+          "name": "n"
+         }
+        ]
+       },
+       "body": [
+        {
+         "k": "assign",
+         "local": "i",
+         "value": {
+          "k": "op",
+          "op": "int.add",
+          "args": [
+           {
+            "k": "local",
+            "name": "i"
+           },
+           {
+            "k": "lit",
+            "v": 1
+           }
+          ],
+          "range": [
+           -128,
+           127
+          ]
+         }
+        }
+       ]
+      },
+      {
+       "k": "for",
+       "var": "x",
+       "over": {
+        "k": "lit",
+        "v": {
+         "seq": [
+          1,
+          2
+         ]
+        }
+       },
+       "body": [
+        {
+         "k": "if",
+         "cond": {
+          "k": "op",
+          "op": "eq",
+          "args": [
+           {
+            "k": "local",
+            "name": "x"
+           },
+           {
+            "k": "lit",
+            "v": 99
+           }
+          ]
+         },
+         "then": [
+          {
+           "k": "refuse",
+           "at": [
+            0,
+            1,
+            1
+           ]
+          }
+         ],
+         "else": []
+        }
+       ]
+      },
+      {
+       "k": "assign",
+       "var": "n",
+       "value": {
+        "k": "op",
+        "op": "int.add",
+        "args": [
+         {
+          "k": "local",
+          "name": "i"
+         },
+         {
+          "k": "lit",
+          "v": 1
+         }
+        ],
+        "range": [
+         -128,
+         127
+        ]
+       }
+      }
+     ],
+     "at": [
+      0,
+      1,
+      1
+     ]
+    },
+    {
+     "name": "reset",
+     "params": [],
+     "returns": {
+      "t": "none"
+     },
+     "return_wheres": [],
+     "requires": [
+      {
+       "expr": {
+        "k": "op",
+        "op": "eq",
+        "args": [
+         {
+          "k": "var",
+          "name": "n"
+         },
+         {
+          "k": "lit",
+          "v": 3
+         }
+        ]
+       },
+       "at": [
+        0,
+        1,
+        1
+       ]
+      }
+     ],
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "and",
+       "args": [
+        {
+         "k": "op",
+         "op": "eq",
+         "args": [
+          {
+           "k": "var",
+           "name": "n",
+           "primed": true
+          },
+          {
+           "k": "lit",
+           "v": 0
+          }
+         ]
+        },
+        {
+         "k": "unchanged",
+         "args": []
+        }
+       ]
+      },
+      "at": [
+       0,
+       1,
+       1
+      ]
+     },
+     "ensures": [],
+     "frame": [
+      "n"
+     ],
+     "body": [
+      {
+       "k": "assign",
+       "var": "n",
+       "value": {
+        "k": "lit",
+        "v": 0
+       }
+      }
+     ],
+     "at": [
+      0,
+      1,
+      1
+     ]
+    }
+   ],
+   "operators": [
+    {
+     "name": "double",
+     "params": [
+      {
+       "name": "x",
+       "type": {
+        "t": "int"
+       },
+       "wheres": []
+      }
+     ],
+     "returns": {
+      "t": "int"
+     },
+     "body": [
+      {
+       "k": "return",
+       "value": {
+        "k": "op",
+        "op": "int.mul",
+        "args": [
+         {
+          "k": "param",
+          "name": "x"
+         },
+         {
+          "k": "lit",
+          "v": 2
+         }
+        ]
+       }
+      }
+     ],
+     "at": [
+      0,
+      1,
+      1
+     ]
+    }
+   ],
+   "refinements": []
+  }
+ ],
+ "functions": [],
+ "diagnostics": [],
+ "models": [
+  {
+   "name": "factsModel",
+   "at": [
+    0,
+    1,
+    1
+   ],
+   "spec": "facts.Facts",
+   "contract": null,
+   "constants": [],
+   "domains": [],
+   "actions": [
+    "tick",
+    "reset"
+   ],
+   "invariants": [
+    "count",
+    "repeat",
+    "first",
+    "last",
+    "drop_last",
+    "index_of",
+    "index_of_none",
+    "at_py",
+    "set_py",
+    "sort",
+    "seq_sum",
+    "seq_min",
+    "seq_max",
+    "zip",
+    "enumerate",
+    "filter",
+    "any",
+    "set_remove",
+    "sorted",
+    "set_sum",
+    "set_min",
+    "set_max",
+    "del",
+    "remove_absent",
+    "items",
+    "map_len",
+    "values",
+    "mod_floor",
+    "max",
+    "pow",
+    "abs_ranged",
+    "neg_ranged",
+    "sub_ranged",
+    "div_trunc_ranged",
+    "wrap",
+    "wrap_low_only",
+    "wrap_high_only",
+    "map_display",
+    "variant",
+    "let",
+    "apply",
+    "bounded",
+    "steps"
+   ],
+   "properties": [
+    "returns"
+   ],
+   "symmetry": [],
+   "state_constraint": null,
+   "action_constraint": null,
+   "check_deadlock": true,
+   "diagnostics": []
+  }
+ ]
+}

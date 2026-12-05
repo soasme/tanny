@@ -301,3 +301,33 @@ fn typescript_s_operations_check_as_python_s() {
     assert_eq!(code, Some(0), "{text}");
     assert!(text.contains("PASS ops.ts::opsModel  288 states"), "{text}");
 }
+
+#[test]
+fn each_operator_of_the_ir_computes_what_docs_ir_md_says() {
+    // facts.json: each invariant a fact of one operator of docs/ir.md §6.1,
+    // as `seq.repeat([1, 2], 2) = [1, 2, 1, 2]`, which fails if tanny's
+    // TLA⁺ computes another value; and a counter with loops in its step
+    let (code, text) = check(&fixture("facts.json"), &[]);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(text.contains("PASS facts.ts::factsModel  4 states"), "{text}");
+    let doc = std::fs::read_to_string(fixture("facts.json")).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let check_doc = |doc: &serde_json::Value| {
+        let path = dir.path().join("facts.json");
+        std::fs::write(&path, doc.to_string()).unwrap();
+        check(&path, &[])
+    };
+    // a fact wrong is the FAIL of its invariant
+    let mut wrong: serde_json::Value = serde_json::from_str(&doc).unwrap();
+    let repeat = wrong["specs"][0]["clauses"].as_array_mut().unwrap().iter_mut().find(|c| c["name"] == "repeat").unwrap();
+    repeat["pred"]["expr"]["args"][1]["v"] = serde_json::json!({"seq": [1, 2, 1]});
+    let (code, text) = check_doc(&wrong);
+    assert_eq!(code, Some(1), "{text}");
+    assert!(text.contains("FAIL facts.ts::factsModel  invariant repeat"), "{text}");
+    // without fairness, the counter may stop short of 0 again
+    let mut unfair: serde_json::Value = serde_json::from_str(&doc).unwrap();
+    unfair["specs"][0]["clauses"].as_array_mut().unwrap().retain(|c| c["kind"] != "fairness");
+    let (code, text) = check_doc(&unfair);
+    assert_eq!(code, Some(1), "{text}");
+    assert!(text.contains("property returns"), "{text}");
+}
