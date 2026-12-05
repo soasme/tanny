@@ -7,10 +7,11 @@ OBJ = .obj
 
 # Manyan's command line (defaults to the dev environment's manyan package)
 MANYAN ?=
-# TLA+ tools 1.8.0, the oracle, pinned by checksum as Manyan pins it
+# TLA+ tools 1.7.4, the oracle, pinned by checksum: a release, as v1.8.0 is a
+# prerelease whose jar is rebuilt in place, which the checksum then refuses
 TLA_JAR = $(OBJ)/tla/tla2tools.jar
-TLA_URL = https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
-TLA_SHA256 = df7cef5d37bcca879817424c001696e07fd094d68a72690449af3045fd972469
+TLA_URL = https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
+TLA_SHA256 = 936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
 JAVA ?= $(firstword $(wildcard /opt/homebrew/opt/openjdk/bin/java) java)
 TLC = $(JAVA) -Xss64m -XX:+UseParallelGC -cp $(abspath $(TLA_JAR)) tlc2.TLC
 # llvm-profdata and llvm-cov of rustc's LLVM (rustc -vV), for coverage
