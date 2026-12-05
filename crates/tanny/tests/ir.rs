@@ -331,3 +331,15 @@ fn each_operator_of_the_ir_computes_what_docs_ir_md_says() {
     assert_eq!(code, Some(1), "{text}");
     assert!(text.contains("property returns"), "{text}");
 }
+
+#[test]
+fn a_python_document_s_counterexample_is_printed_in_python() {
+    // docs/ir.md §8: a value of each kind, in a model of a case, a variable's
+    // where, a constant's default and both constraints
+    let (code, text) = check(&fixture("shown.json"), &[]);
+    assert_eq!(code, Some(1), "{text}");
+    assert!(text.contains("FAIL shown.py::shown_model  invariant unmoved"), "{text}");
+    let step = "2. go(p=Proc('p2')): n=1, flag=True, name='a', pair=(1, 'b'), single=(1,), items=[1, 2], empty=[], \
+                frozen=(3,), s=frozenset({1, 2}), none_set=frozenset(), m={1: 'c'}, who=Proc('p2'), opt=None";
+    assert!(text.contains(step), "{text}");
+}
