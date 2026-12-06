@@ -1564,6 +1564,11 @@ impl Reader {
         }
         let loc = self.loc(file, d.name.range.start()); // the def line, as Python has it, not a decorator's
         let params = self.params(file, &d, false, &unit);
+        let refused = d.parameters.iter_non_variadic_params().find_map(|p| {
+            let ann = p.parameter.annotation.as_deref()?;
+            let m = self.ty(file, ann).err()?;
+            Some((self.loc(file, p.parameter.range.start()), format!("parameter {}: {m}", p.parameter.name.id)))
+        });
         for (l, result) in requires.iter().map(|l| (l, false)).chain(ensures.iter().map(|l| (l, true))) {
             for p in &l.params {
                 if !(d.parameters.iter().any(|q| q.name() == p) || (result && p == "result")) {
@@ -1584,6 +1589,7 @@ impl Reader {
             body: d.body.iter().cloned().collect(),
             returns,
             loc,
+            refused,
         })
     }
 

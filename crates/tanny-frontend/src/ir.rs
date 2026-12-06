@@ -309,6 +309,9 @@ pub struct Function {
     pub body: Vec<Stmt>,
     pub returns: Type,
     pub loc: Loc,
+    /// A parameter of a type tanny cannot read, as `float`: where it is, and
+    /// why. A call to the function is refused saying so (#4).
+    pub refused: Option<(Loc, String)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

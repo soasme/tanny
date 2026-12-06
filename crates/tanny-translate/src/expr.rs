@@ -1269,6 +1269,13 @@ impl<'p> T<'p> {
                     return Ok((text, ty));
                 }
                 if let Some(f) = self.function_named(cx, n) {
+                    if let Some((at, why)) = &f.refused {
+                        return Err(crate::Error::User {
+                            code: "unsupported",
+                            loc: self.program.locate(&cx.path, e.range().start().to_usize()),
+                            message: format!("{n}'s {why}, at line {}", at.line),
+                        });
+                    }
                     if f.params.len() != args.len() {
                         return Err(crate::Error::User {
                             code: "bad-arity",
