@@ -1279,7 +1279,9 @@ impl<'p> T<'p> {
                     self.callable(cx, e, n, &f.body)?;
                     let parts = args.iter().map(|a| self.expr(cx, a).map(|r| r.0)).collect::<Result<Vec<_>>>()?;
                     self.need_function(f);
-                    return Ok((format!("{}({})", crate::fn_name(f), parts.join(", ")), f.returns.clone()));
+                    // TLA⁺ calls a definition of no parameters by its name alone
+                    let call = if parts.is_empty() { crate::fn_name(f) } else { format!("{}({})", crate::fn_name(f), parts.join(", ")) };
+                    return Ok((call, f.returns.clone()));
                 }
                 Err(self.unsupported(cx, e, format!("a call to {n} is not supported")))
             }
