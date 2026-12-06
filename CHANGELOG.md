@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.5.1
+
+- Call a helper of no parameters by its name alone, as TLA⁺ does, where `limit()` gave `ERROR internal` (#7).
+- Give a parameter that a body assigns the value assigned to it, in a helper, a `Pure` method or an action, where the body went on reading the argument and the model was wrong with no word of it (#5).
+- Refuse a call to a helper with a `float` parameter as `unsupported`, naming the parameter, where Tanny left the parameter out and the call was `bad-arity` with the wrong count (#4).
+- Name the action and the variable where an action predicate primes a variable on some of its paths only, where Manyan's "not completely specified" gave `ERROR internal` (#6).
+- Read a class that a model names as a specification where nothing read it as one before, as when the name `spec` is bound again below it, where Tanny panicked.
+
+Release checks (racknerd, x86_64 Linux, 4 cores):
+
+- `make check`: 399/399 verdicts as expected; 187 regression models (42
+  files) and 300 random specifications agree with Python, 0 differ.
+- `make fuzz RUNS=10000 SEED=20261207`: 10000 random specifications, 0
+  differ; 10000 mutants, no internal error, 3 timeouts, each of a model the
+  mutant made unbounded by removing what ended it (an index past the end,
+  twice, and `x += 1` made `x += -1`). The seed first found the panic
+  above, now a regression.
+- `make tla-oracle`: TLC 1.7.4; Manyan and TLC agree on MCLowering (70545
+  states) and MCPy (7214); 19/19 planted bugs found.
+- `make coverage`: 89.46% of regions (floor 89%).
+- `make bench-check`: 0 worse (two_phase 4.19 s, was 3.75 s; counters
+  2.57 s; `limits.py` read in 0.38 s).
+
 ## 0.5.0
 
 - Check TypeScript specifications: `tanny check` and `tanny translate` read a `.ts` file, and a directory gives its `.ts` files that import from `temporal-typing`. Tanny reads each with Temporal Typing's TypeScript front-end: `npm install temporal-typing` in the project, or name its command in `TANNY_TYPESCRIPT`.
