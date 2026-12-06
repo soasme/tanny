@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Changelog — Tanny</title>
+<meta name="description" content="Release history for Tanny.">
+<link rel="canonical" href="https://tanny.julin.ai/changelog/">
+<link rel="icon" type="image/svg+xml" href="../assets/logo.svg">
+<link rel="apple-touch-icon" sizes="180x180" href="../assets/apple-touch-icon.png">
+<link rel="manifest" href="../manifest.webmanifest">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141413" media="(prefers-color-scheme: dark)">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Tanny">
+<meta property="og:title" content="Changelog — Tanny">
+<meta property="og:description" content="Release history for Tanny.">
+<meta property="og:url" content="https://tanny.julin.ai/changelog/">
+<meta property="og:image" content="https://tanny.julin.ai/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Tanny: A static model checker for Python specifications written with Temporal Typing.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Changelog — Tanny">
+<meta name="twitter:description" content="Release history for Tanny.">
+<meta name="twitter:image" content="https://tanny.julin.ai/assets/og.png">
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "TechArticle", "headline": "Changelog", "description": "Release history for Tanny.", "url": "https://tanny.julin.ai/changelog/", "image": "https://tanny.julin.ai/assets/og.png", "author": {"@type": "Person", "name": "Ju Lin"}, "publisher": {"@type": "Organization", "name": "Tanny", "url": "https://tanny.julin.ai/"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://tanny.julin.ai/"}, {"@type": "ListItem", "position": 2, "name": "Reference"}, {"@type": "ListItem", "position": 3, "name": "Changelog", "item": "https://tanny.julin.ai/changelog/"}]}]}</script>
+<script>(function(){try{var t=localStorage.getItem("docs-theme");if(t)document.documentElement.setAttribute("data-theme",t);}catch(_){}})();</script>
+<link rel="stylesheet" href="../assets/docs.css">
+</head>
+<body data-root="../">
+<header class="site-header">
+  <div class="header-inner">
+    <div class="header-left">
+      <button class="menu-toggle" id="menu-toggle" type="button" aria-label="Menu">&#9776;</button>
+      <a class="brand" href="../index.html"><svg class="brand-mark" viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true">
+  <rect x="3" y="3" width="18" height="18" rx="2" stroke="currentColor" stroke-width="2"/>
+  <path d="M8.5 6.5v11M8.5 10h7M8.5 14h7" stroke="var(--accent)" stroke-width="1.9"/>
+</svg><span>Tanny</span><span class="version-tag">0.5.1</span></a>
+      <nav class="top-nav" aria-label="Primary navigation">
+        <a href="../index.html" class="active">Get Started</a><a href="../manual/commands/index.html">Manual</a><a href="../internals/architecture/index.html">Internals</a><a href="https://temporal-typing.julin.ai/tour/welcome/1.html">Tour</a><span class="nav-sep" aria-hidden="true"></span><a class="eco-link" href="https://temporal-typing.julin.ai/">Temporal Typing &nearr;</a><a class="eco-link" href="https://manyan.julin.ai/">Manyan &nearr;</a>
+      </nav>
+    </div>
+    <div class="header-right">
+      <button class="search-trigger" id="search-trigger" type="button"><span>Search</span><kbd>&#8984;K</kbd></button>
+      <button class="icon-btn" id="theme-toggle" type="button" title="Toggle theme" aria-label="Toggle theme">&#9790;</button>
+      <a class="icon-btn" href="https://github.com/soasme/tanny" target="_blank" rel="noopener" title="GitHub" aria-label="GitHub"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+  <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55v-1.94c-3.2.7-3.87-1.54-3.87-1.54-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.23-1.28-5.23-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.62 1.58.23 2.75.11 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.38-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.66.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/>
+</svg></a>
+    </div>
+  </div>
+</header>
+
+<div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+<div class="layout">
+  <nav class="sidebar" id="sidebar" aria-label="Documentation sidebar">
+    <div class="nav-group"><div class="nav-group-title">Get Started</div><ul class="nav-list"><li><a href="../index.html">Tanny</a></li><li><a href="../get-started/why/index.html">Why Tanny?</a></li><li><a href="../get-started/install/index.html">Installation</a></li><li><a href="../get-started/quickstart/index.html">Quick Start</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Manual</div><ul class="nav-list"><li><a href="../manual/commands/index.html">Commands</a></li><li><a href="../manual/discovery/index.html">Files &amp; Imports</a></li><li><a href="../manual/verdicts/index.html">Verdicts</a></li><li><a href="../manual/diagnostics/index.html">Diagnostics</a></li><li><a href="../manual/json/index.html">JSON Output</a></li><li><a href="../manual/exit-codes/index.html">Exit Codes</a></li><li><a href="../manual/ci/index.html">CI Integration</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Internals</div><ul class="nav-list"><li><a href="../internals/architecture/index.html">Architecture</a></li><li><a href="../internals/testing/index.html">Testing</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Reference</div><ul class="nav-list"><li><a href="../benchmarks/index.html">Benchmarks</a></li><li><a href="../changelog/index.html" class="active">Changelog</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Interactive</div><ul class="nav-list"><li><a href="https://temporal-typing.julin.ai/tour/welcome/1.html">A Tour of Temporal Typing &nearr;</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Ecosystem</div><ul class="nav-list"><li><a href="https://temporal-typing.julin.ai/">Temporal Typing &nearr;</a></li><li><a href="../index.html" class="active">Tanny</a></li><li><a href="https://manyan.julin.ai/">Manyan &nearr;</a></li></ul></div>
+  </nav>
+
+  <main class="content-col">
+    <article class="content-inner">
+      <div class="breadcrumbs">Reference</div>
+      <h1>Changelog</h1>
+      <h2 id="051">0.5.1<a class="anchor" href="#051" aria-label="Link to 0.5.1">#</a></h2>
+<ul>
+<li>Call a helper of no parameters by its name alone, as TLA⁺ does, where <code>limit()</code> gave <code>ERROR internal</code> (#7).</li>
+<li>Give a parameter that a body assigns the value assigned to it, in a helper, a <code>Pure</code> method or an action, where the body went on reading the argument and the model was wrong with no word of it (#5).</li>
+<li>Refuse a call to a helper with a <code>float</code> parameter as <code>unsupported</code>, naming the parameter, where Tanny left the parameter out and the call was <code>bad-arity</code> with the wrong count (#4).</li>
+<li>Name the action and the variable where an action predicate primes a variable on some of its paths only, where Manyan's "not completely specified" gave <code>ERROR internal</code> (#6).</li>
+<li>Read a class that a model names as a specification where nothing read it as one before, as when the name <code>spec</code> is bound again below it, where Tanny panicked.</li>
+</ul>
+<p>Release checks (racknerd, x86_64 Linux, 4 cores):</p>
+<ul>
+<li><code>make check</code>: 399/399 verdicts as expected; 187 regression models (42
+  files) and 300 random specifications agree with Python, 0 differ.</li>
+<li><code>make fuzz RUNS=10000 SEED=20261207</code>: 10000 random specifications, 0
+  differ; 10000 mutants, no internal error, 3 timeouts, each of a model the
+  mutant made unbounded by removing what ended it (an index past the end,
+  twice, and <code>x += 1</code> made <code>x += -1</code>). The seed first found the panic
+  above, now a regression.</li>
+<li><code>make tla-oracle</code>: TLC 1.7.4; Manyan and TLC agree on MCLowering (70545
+  states) and MCPy (7214); 19/19 planted bugs found.</li>
+<li><code>make coverage</code>: 89.46% of regions (floor 89%).</li>
+<li><code>make bench-check</code>: 0 worse (two_phase 4.19 s, was 3.75 s; counters
+  2.57 s; <code>limits.py</code> read in 0.38 s).</li>
+</ul>
+<h2 id="050">0.5.0<a class="anchor" href="#050" aria-label="Link to 0.5.0">#</a></h2>
+<ul>
+<li>Check TypeScript specifications: <code>tanny check</code> and <code>tanny translate</code> read a <code>.ts</code> file, and a directory gives its <code>.ts</code> files that import from <code>temporal-typing</code>. Tanny reads each with Temporal Typing's TypeScript front-end: <code>npm install temporal-typing</code> in the project, or name its command in <code>TANNY_TYPESCRIPT</code>.</li>
+<li>Check Temporal IR documents: <code>tanny check</code> and <code>tanny translate</code> read the <code>.json</code> model that any language's front-end writes.</li>
+<li>Give an IR model's counterexample as IR values in <code>tanny check --json</code>, for a front-end to replay.</li>
+<li>Warn <code>never-taken</code> where a model passes with an action that no reachable state enables, and name the action. The check's own run finds them.</li>
+<li>Give a <code>Property</code> with no temporal operator Python's truth, where a value that is not a bool gave <code>ERROR internal</code>.</li>
+<li>Give a model whose init negates a boolean its initial states, where Manyan rejected the translation.</li>
+<li>Name the action of a runtime failure in a state that holds an empty list a step made.</li>
+<li>Publish the <code>tanny-ir</code> crate on crates.io.</li>
+<li>Check with Manyan 0.21.0.</li>
+<li>Install with <code>cargo install</code>, and trust the Homebrew tap first, as Homebrew 7 requires.</li>
+</ul>
+<p>Release checks (racknerd, x86_64 Linux, 4 cores):</p>
+<ul>
+<li><code>make check</code>: 387/387 verdicts as expected; 175 regression models (37
+  files) and 300 random specifications agree with Python, 0 differ.</li>
+<li><code>make fuzz RUNS=10000 SEED=20261206</code>: 10000 random specifications, 0
+  differ; 10000 mutants, no internal error, 8 timeouts, each of a model the
+  mutant made unbounded by removing what ended it (a failing division or
+  index, <code>x -= 1</code>, a bound's check), as Tanny's code before 0.5.0's last
+  change times out on them too. Seed 20261205 found the <code>Property</code> bug
+  above, now a regression.</li>
+<li><code>make tla-oracle</code>: TLC 1.7.4, downloaded by its pin; Manyan and TLC agree
+  on MCLowering (70545 states) and MCPy (7214); 19/19 planted bugs found.</li>
+<li><code>make coverage</code>: 89.40% of regions (floor 89%), with the IR documents,
+  TypeScript specifications and the tests of the <code>tanny</code> command now run.</li>
+<li><code>make bench-check</code>: 0 worse (two_phase 3.99 s, was 3.75 s; counters
+  2.49 s; <code>limits.py</code> read in 0.38 s).</li>
+</ul>
+<h2 id="040">0.4.0<a class="anchor" href="#040" aria-label="Link to 0.4.0">#</a></h2>
+<ul>
+<li>Add <code>tanny mcp</code>, a Model Context Protocol server (2025-06-18) with <code>check</code> and <code>translate</code> tools that return the <code>--json</code> reports.</li>
+<li>Version the <code>--json</code> reports (<code>schema_version: 1</code>) and publish their JSON Schemas in <code>docs/schemas/</code>.</li>
+<li>Publish Windows <code>x86_64</code> wheels, built with MinGW-w64. On Windows a check runs with one worker.</li>
+<li>Install with Homebrew from the tanny tap, with the pre-commit hook from <code>tanny-pre-commit</code>, or in CI with the <code>soasme/tanny</code> GitHub Action.</li>
+<li>Publish the <code>tanny</code>, <code>tanny-cli</code>, <code>tanny-frontend</code> and <code>tanny-translate</code> crates on crates.io.</li>
+<li>Call a helper function imported from another module from a predicate or a body (#1).</li>
+<li>Report a helper's refused body at its own line, not as an internal Manyan error (#2).</li>
+<li>Call a <code>Pure</code> method from an action body (#3).</li>
+<li>Refuse a stored value whose elements are not of the declared type, where it is stored, instead of an internal Manyan error.</li>
+<li>Use Manyan 0.20.5. Liveness now evaluates every condition on every state, as TLC does, so checks with properties are slower (<code>bench/two_phase.py</code> 1.58 s to 3.80 s).</li>
+<li>Publish the docs at tanny.julin.ai, with <code>llms.txt</code>, <code>llms-full.txt</code> and links to Temporal Typing and Manyan.</li>
+</ul>
+<p>Release checks (racknerd, x86_64 Linux, 4 cores):</p>
+<ul>
+<li><code>make check</code>: 385/385 verdicts as expected; 173 regression models (36
+  files) and 300 random specifications agree with Python, 0 differ.</li>
+<li><code>make fuzz RUNS=10000 SEED=20261203</code>: 10000 random specifications, 0
+  differ; 10000 mutants, no internal error, 3 timeouts, each of a model the
+  mutant made unbounded or large (<code>cap = 1000000000</code>, <code>x += -1</code>, an
+  unbounded <code>k: int</code>). The seed found the element type bug above, now a
+  regression.</li>
+<li><code>make tla-oracle</code>: Manyan and TLC agree on MCLowering (70545 states)
+  and MCPy (7214); 19/19 planted bugs found.</li>
+<li><code>make coverage</code>: 90.23% of lines (floor 89%).</li>
+<li><code>make bench</code>: re-measured on racknerd, now the reference machine
+  (counters 2.49 s, two_phase 3.75 s, <code>limits.py</code> read in 0.38 s).</li>
+</ul>
+<h2 id="030">0.3.0<a class="anchor" href="#030" aria-label="Link to 0.3.0">#</a></h2>
+<ul>
+<li>Pass all 177 new Python conformance tests mirroring Manyan's tests/spec suite (<code>temporal-typing</code> 0.7.0).</li>
+<li>Enforce constant level in <code>Assume</code> clauses and reject <code>weak_fairness</code>/<code>strong_fairness</code> outside <code>Fairness</code>.</li>
+<li>Report the failing <code>Assume</code> clause name on assumption failures, and stop blaming the preceding action for runtime errors in invariants or constraints.</li>
+<li>Emit unselected action definitions for <code>enabled(...)</code>, preserve primes on <code>prime(enabled(...))</code>, enumerate <code>prime(s.x) in (...)</code>, and keep property names for <code>always(False)</code>.</li>
+<li>Implement <code>choose</code>, <code>enumerate</code>, <code>zip</code>, multi-<code>for</code> comprehensions, <code>(k, v)</code> dict comprehensions, and string <code>+</code> / <code>len(str)</code>.</li>
+<li>Match <code>temporal-typing</code>'s front-end across all models, errors, compiler syntax errors, undefined-name order, and <code>symmetry-dropped</code> locations.</li>
+<li>Support WebAssembly execution in the browser (<code>javascript/</code>), <code>tanny translate --json</code>, and <code>unread</code> diagnostics in <code>tanny check --json</code>.</li>
+</ul>
+<h2 id="020">0.2.0<a class="anchor" href="#020" aria-label="Link to 0.2.0">#</a></h2>
+<ul>
+<li>temporal-typing 0.6.0, and Manyan 0.20.1 (the <code>manyan-sys</code> bindings
+  take its new <code>messages_as_errors</code> option).</li>
+<li>Verdicts are Python's in 21 cases that tanny 0.1.0 got wrong, 9 of
+  them a PASS where Python fails. Among them: <code>**</code>, <code>bool</code> mixed with
+  <code>int</code>, tuple unpacking, aliasing of collections, defaults from
+  <code>field()</code>, names TLA⁺ reserves, and a <code>while</code> loop that does not stop.</li>
+<li>Module constants (<code>N = 3</code>), and swaps such as <code>a[i], a[j] = a[j], a[i]</code>.</li>
+<li><code>s.x in range(...)</code> in an <code>Init</code> clause is enumerated.</li>
+<li>A specification with no state variable is checked, as Python has it.</li>
+<li>An <code>or</code> in a guard or a body reads its right side only when its left
+  is false, as Python's does.</li>
+<li>A class or function defined twice is its last definition, as Python
+  binds it.</li>
+<li><code>dict.get</code> gives its value's type or its default's; <code>eventually(1)</code>,
+  as any temporal operand, is tested for truth.</li>
+<li>Refused, where 0.1.0 gave an internal error or a PASS: values Python
+  cannot order or add, a value stored or returned that is not of its
+  declared type, a bool stored as an int, a body that falls off its end
+  where a result is declared, <code>prime</code>, <code>unchanged</code> and <code>enabled</code> outside a
+  predicate, and an integer past what TLA⁺ holds.</li>
+<li>A refinement whose initial state the abstract specification does not
+  allow is FAIL refinement init.</li>
+<li>The front-end reads <code>limits.py</code> 400 times faster.</li>
+<li>A harness (<code>docs/testing.md</code>): regressions and random specifications
+  checked against CPython, TLA⁺ models of the lowering and of <code>Py.tla</code>
+  with planted bugs, and a benchmark gate (<code>docs/benchmark.md</code>).</li>
+</ul>
+<p>Release checks:</p>
+<ul>
+<li><code>make check</code>: 87/87 verdicts as expected; 51 regressions and 300 random
+  specifications agree with Python; 14/14 planted bugs found.</li>
+<li><code>make fuzz RUNS=3000 SEED=35</code>: 3000 random specifications, 0 differ;
+  3000 mutants, no internal error, 70 timeouts, each of a model built
+  unbounded or large (<code>duplicate/</code>, <code>imports/</code>, <code>limit = 10**9</code>). Seeds 31
+  to 34 found the bugs above, each now a regression.</li>
+<li><code>make tla-oracle</code>: Manyan and TLC agree on MCLowering (70545 states)
+  and MCPy (7110); 14/14 planted bugs found.</li>
+<li><code>make bench-check</code>: 5 measured, 0 worse (counters 0.91 s, two_phase
+  0.60 s, <code>limits.py</code> read in 0.17 s).</li>
+</ul>
+<h2 id="010">0.1.0<a class="anchor" href="#010" aria-label="Link to 0.1.0">#</a></h2>
+<ul>
+<li><code>tanny check</code>: a verdict for each model of temporal-typing 0.5.0, checked
+  by Manyan 0.19.1 in process.</li>
+<li><code>tanny translate</code>: the TLA⁺ a model is checked as.</li>
+<li>The <code>manyan</code> and <code>manyan-sys</code> crates: Manyan from Rust.</li>
+</ul>
+      <nav class="page-pager" aria-label="Page pagination">
+        <a class="pager-link" href="../benchmarks/index.html">&larr; Benchmarks</a>
+        <span></span>
+      </nav>
+    </article>
+  </main>
+
+  <aside class="toc-col" aria-label="On this page"><div class="toc-title">On this page</div><ul class="toc-list"><li><a href="#051">0.5.1</a></li><li><a href="#050">0.5.0</a></li><li><a href="#040">0.4.0</a></li><li><a href="#030">0.3.0</a></li><li><a href="#020">0.2.0</a></li><li><a href="#010">0.1.0</a></li></ul></aside>
+</div>
+
+<div class="search-backdrop" id="search-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
+  <div class="search-modal">
+    <div class="search-input-wrap">
+      <input class="search-input" id="search-input" type="search" placeholder="Search commands, verdicts, diagnostics..." autocomplete="off">
+    </div>
+    <div class="search-results" id="search-results"></div>
+  </div>
+</div>
+
+<script src="../assets/docs.js"></script>
+</body>
+</html>

@@ -1,0 +1,860 @@
+# Tanny (0.5.1)
+
+> A static model checker for Python specifications written with Temporal Typing.
+
+Website: https://tanny.julin.ai/
+Repository: https://github.com/soasme/tanny
+
+---
+
+<!-- source: docs/manual.md -->
+
+# Tanny Manual
+
+Tanny is a static model checker for Python specifications written with [Temporal Typing](https://github.com/soasme/temporal-typing). It reads declarations from Python source without executing user code, translates each `Model` into TLA⁺, and checks it in process with [Manyan](https://github.com/soasme/manyan).
+
+This manual covers installation, CLI commands and flags, file and import resolution, verdicts, diagnostics, JSON output, exit codes, and CI integration. For the specification language itself, see Temporal Typing's [Guide](https://github.com/soasme/temporal-typing/blob/main/docs/guide.md), [Semantics](https://github.com/soasme/temporal-typing/blob/main/docs/semantics.md), and [Checker Specification](https://github.com/soasme/temporal-typing/blob/main/docs/checker.md).
+
+## Installation
+
+Prebuilt wheels are published on PyPI for Linux (`x86_64`, `aarch64`) macOS (`arm64`, `x86_64`), and Windows (`x86_64`), supporting Python 3.10 and later. On Windows a check runs with one worker: `--workers` is accepted and has no effect.
+
+```sh
+# Install as a standalone CLI tool with uv
+uv tool install tanny
+
+# Or run ephemerally with uvx
+uvx tanny check examples/
+
+# Or install into a Python environment
+pip install tanny
+```
+
+Or with [Homebrew](https://brew.sh), built from source:
+
+```sh
+brew tap soasme/tanny https://github.com/soasme/tanny
+brew trust soasme/tanny  # Homebrew 7 and later load formulae only from trusted taps
+brew install tanny
+```
+
+Or with Cargo, built from source, which needs Rust 1.98 or later and a C11 compiler (for the `manyan` crate):
+
+```sh
+cargo install tanny
+```
+
+When installed into a Python environment, `tanny` is available both as the `tanny` executable and as `python -m tanny`.
+
+### Building from source
+
+Building from source requires Rust 1.98 or later and a C11 compiler (for building the `manyan` crate):
+
+```sh
+git clone https://github.com/soasme/tanny.git
+cd tanny
+cargo build --release
+```
+
+The resulting binary is `target/release/tanny`.
+
+## Commands
+
+```text
+tanny <COMMAND>
+
+Commands:
+  check      Check every model in the files and directories given
+  translate  Print the TLA+ a model is checked as
+  mcp        Run a Model Context Protocol (MCP) server over stdio
+  help       Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help     Print help
+  -V, --version  Print version
+```
+
+### `tanny check`
+
+Check every `Model(...)` found in the supplied Python files and directories, TypeScript files, and Temporal IR documents (`.json`). Tanny reads a `.ts` file with Temporal Typing's TypeScript front-end, which type-checks it with TypeScript's compiler and writes it as a Temporal IR document. Tanny runs the command `TANNY_TYPESCRIPT` names; without it, the `node_modules/.bin/temporal-typing` in the nearest directory above the file that has one, else the `temporal-typing` command on `PATH`. A directory gives its Python files, and its TypeScript files that import from `temporal-typing`; hidden directories and `node_modules` are not searched.
+
+```sh
+tanny check [OPTIONS] <PATHS>...
+```
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `<PATHS>...` | *(required)* | One or more Python files or directories to scan. |
+| `--root <DIR>` | *(none)* | Directory searched for absolute imports before each file's own package root. Repeat to pass multiple roots; searched in the order given. |
+| `-m, --model <NAME>` | *(all models)* | Check only models whose variable name equals `<NAME>`. Repeat to select multiple models. |
+| `--json` | `false` | Print verdicts and top-level diagnostics as JSON to stdout instead of human-readable text. |
+| `-q, --quiet` | `false` | Suppress `PASS` lines in human-readable text output (no effect with `--json`). |
+| `--workers <N>` | `1` | Number of worker processes expanding states in each check. |
+
+Examples:
+
+```sh
+# Check an entire directory of specifications
+tanny check examples/
+
+# Resolve imports from src/ while checking specs under tests/specs/
+tanny check --root src/ tests/specs/
+
+# Check two specific models quietly with 4 workers
+tanny check -q --workers 4 -m spec_model -m impl_model examples/die_hard.py
+
+# Produce JSON for downstream tooling
+tanny check --json examples/
+```
+
+### `tanny translate`
+
+Emit the generated TLA⁺ modules and `Main.cfg` configuration for a single model:
+
+```sh
+tanny translate [--root <DIR>] <PATH> <MODEL>
+```
+
+| Argument / Option | Description |
+| --- | --- |
+| `<PATH>` | Python file defining the model. |
+| `<MODEL>` | Variable name of the `Model(...)` to translate. |
+| `--root <DIR>` | Directory searched for absolute imports before the file's own package root. May be repeated. |
+
+`tanny translate` writes each module (`Main.tla`, plus any refined abstract specification modules) and `Main.cfg` to stdout separated by TLA⁺ comments (`\* Main.tla`, `\* Main.cfg`). If the model is not found or has frontend or translation errors, diagnostics are written to stderr and `tanny` exits with status `2`.
+
+Note that the emitted `Main.tla` extends the built-in `Py` prelude module (`crates/tanny-translate/src/Py.tla`), which defines Python-compatible operators (`PyDiv`, `PyMod`, `PyIx`, `PySlice`, etc.).
+
+### `tanny mcp`
+
+Run Tanny as a [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server over newline-delimited JSON-RPC 2.0 on standard input and output:
+
+```sh
+tanny mcp
+```
+
+Example MCP client configuration:
+
+```json
+{
+  "mcpServers": {
+    "tanny": {
+      "command": "uvx",
+      "args": ["tanny", "mcp"]
+    }
+  }
+}
+```
+
+The server exposes two tools whose `structuredContent` is the same report as `--json`:
+
+- `check`: `paths`, with optional `root`, `models`, and `workers`.
+- `translate`: `path`, with optional `root` and `model`.
+
+## File Discovery and Import Resolution
+
+- **Directory scanning:** When a directory is passed to `tanny check`, `tanny` recursively collects all `*.py` files in lexicographical order, skipping hidden entries (names starting with `.`) and `__pycache__`.
+- **Which models run:** Only `Model(...)` declarations in the explicitly passed files/directories are checked. Modules loaded transitively through `from ... import ...` supply referenced `@spec` classes, helper functions, type aliases, and `ModelValue` sorts, without executing models defined in those imported files.
+- **Import search order:**
+  - Relative imports (`from .foo import Bar`, `from ..pkg import Baz`) resolve relative to the importing file's directory.
+  - Absolute `from pkg.mod import Name` imports search each `--root` directory in order, followed by the importing file's package root (the nearest ancestor directory outside any `__init__.py` package hierarchy). Both `pkg/mod.py` and `pkg/mod/__init__.py` are checked.
+- **No execution:** User code is never imported by Python or executed; all declarations are extracted statically from the syntax tree.
+
+## Verdicts
+
+`tanny check` emits one verdict per checked model:
+
+```text
+PASS examples/bank_account.py::small_account_model  884 states; deposit.amount ∈ 1..3, withdraw.amount ∈ 1..3; bounded by state_constraint
+FAIL examples/die_hard.py::impl_model  invariant not_solved
+    1. init: small=0, big=0
+    2. fill_big(): small=0, big=5
+    3. pour_big_to_small(): small=3, big=2
+    4. empty_small(): small=0, big=2
+    5. pour_big_to_small(): small=2, big=0
+    6. fill_big(): small=2, big=5
+    7. pour_big_to_small(): small=3, big=4
+```
+
+### `PASS`
+
+Every obligation in the model held across all reachable states. The detail line summarizes:
+
+- Distinct states explored (e.g., `884 states`).
+- Quantified action parameter domains (contiguous integer ranges of length > 2 are formatted as `lo..hi`, e.g., `deposit.amount ∈ 1..3`; other domains are formatted as sets).
+- `bounded by state_constraint` if the model declares a `state_constraint`.
+- `symmetry of <constants>` if symmetry reduction was applied.
+- `never taken: <actions>` for each action no reachable state enables, as Kani's vacuity check finds an assertion no run reaches: the `PASS` says nothing of them, which is often a `Requires` too strong. The verdict warns `never-taken`.
+
+If non-fatal warnings were attached to the model, ` (warns code1, code2)` is appended.
+
+### `FAIL`
+
+A specification obligation was violated. The output shows `FAIL <file>::<model>  <kind> <name>[: <detail>]`, followed by a counterexample trace formatted in Python syntax:
+
+- Step `1` is always `init: var1=val1, var2=val2, ...`.
+- Subsequent steps show the Python action name and bound argument values (`deposit(amount=2): ...`) and the resulting state variables.
+- For temporal property (`liveness`) violations, a lasso loop ends with `back to state <N>`.
+- TLA⁺ values are decoded back into Python representations (`True`/`False`, `None`, `'str'`, tuples/lists, `frozenset(...)`, `{k: v}`, and `Sort('name')` for `ModelValue` instances).
+
+#### Failure kinds
+
+| Kind | Trigger |
+| --- | --- |
+| `invariant` | An `Invariant` clause or a variable's `Where(...)` type refinement was violated in a reachable state. |
+| `action-invariant` | An `ActionInvariant` clause was violated on a transition. |
+| `property` | A temporal `Property` clause was violated (e.g., `always`, `eventually`, `leads_to`). |
+| `assumption` | An `Assume` clause evaluated to false for the model's constants. |
+| `refinement` | A `Refines[AbstractSpec]` obligation failed; `<name>` identifies which part failed (`init`, `step`, or the abstract clause name) and `<detail>` names the abstract spec (`of <Target>`). |
+| `contract` | A function's `Ensures` or return-type `Where` failed for some input in the model's domains satisfying `Requires`. |
+| `deadlock` | A reachable state has no enabled action and `check_deadlock=True`. |
+| `conformance` | A method body disagreed with its `Action` predicate (`predicate`), `Ensures` postcondition (`ensures`), `Modifies` frame (`frame <var>`), or return-type `Where` (`result`). |
+| `assertion` | A Python `assert` statement inside a method body evaluated to false (`assert at line <N>`). |
+| `runtime` | A Python runtime error occurred while evaluating a method body or expression (e.g., division/modulo by zero, index out of range, `KeyError`, popping an empty list). |
+
+### `ERROR`
+
+The model could not be checked. The output shows `ERROR <file>::<model>  <kind>: <file>:<line>: <message>`.
+
+## Diagnostics
+
+Diagnostics are reported either as an `ERROR` verdict's `kind` or in a verdict's `warnings` list.
+
+### Error codes
+
+| Category | Code | Meaning |
+| --- | --- | --- |
+| Parsing & modules | `syntax-error` | File could not be read or failed Python parsing. |
+| | `no-front-end` | A TypeScript file, and no TypeScript front-end to read it: `npm install temporal-typing`. |
+| | `duplicate-module` | Two loaded files resolve to the same dotted module name. |
+| | `unresolved-import` | A referenced symbol was imported from a module not found under `--root` or the package root. |
+| Specifications & clauses | `bad-clause` | Malformed `@spec` clause or `Refines` declaration (e.g., positional clause argument, non-lambda predicate, missing mapping). |
+| | `misplaced-clause` | Clause used in the wrong position (e.g., method clause on `@spec`, class clause on a method, `Requires`/`Ensures`/`Modifies` without `Action`, or calling an action outside a valid context). |
+| | `bad-binding` | A lambda parameter does not match the state or action/function parameters it binds. |
+| | `role-conflict` | A field declares multiple roles or a method is both an action and `Pure`. |
+| | `no-init` | A `State` or `Ghost` variable has neither a default value nor an `Init` clause. |
+| | `missing-type` | An action or contract parameter has no type annotation. |
+| | `no-transition` | An action has neither a method body nor an `Action(...)` predicate. |
+| | `missing-mapping` | A `Refines` mapping omits an abstract variable or non-matching abstract constant. |
+| Models & domains | `bad-model` | Malformed `Model(...)` argument or target (not a specification or contract). |
+| | `bad-domain` | Invalid constant value, `Symmetry` argument, or domain expression. |
+| | `unbound-constant` | A `Constant` field without a default is missing from `Model(..., constants={...})`. |
+| | `no-actions` | The model selects no actions to check. |
+| | `missing-domain` | A quantified parameter has no finite domain in `Model(..., domains={...})` (and is not `bool`, `None`, or a `Literal`). |
+| | `vacuous` | A parameter domain is empty, or the specification has zero initial states. |
+| Expressions & bodies | `unknown-name` | Unbound variable, unknown state field, or unknown clause/action name referenced in `Model`. |
+| | `bad-write` | A method body assigns to a `Constant` field. |
+| | `bad-arity` | Wrong number of arguments to an operator, builtin, primitive, or action call. |
+| | `level-error` | Temporal or primed expression used in an invalid TLA⁺ level context (e.g., `prime(...)` inside a state-level predicate). |
+| | `unsupported` | Valid Python construct outside the subset supported by Tanny. |
+| Internal | `internal` | Manyan rejected Tanny's generated TLA⁺ translation. This is always a bug in Tanny; please report it with `tanny translate` output. |
+
+### Warning codes
+
+| Code | Meaning |
+| --- | --- |
+| `unannotated-mutator` | A method without an `Action` annotation mutates `self` state or calls mutating methods on state variables. |
+| `symmetry-dropped` | A `Symmetry` declaration was ignored because symmetry reduction is unsound for the model (for example, when checking temporal properties). |
+| `never-taken` | A `PASS` whose model has an action no reachable state enables; the detail names it. |
+
+## JSON Output
+
+With `--json`, `tanny check` prints a single JSON object to stdout (formal JSON Schema: [schemas/check.v1.json](schemas/check.v1.json)):
+
+```json
+{
+  "schema_version": 1,
+  "diagnostics": [],
+  "unread": [],
+  "verdicts": [
+    {
+      "file": "examples/bank_account.py",
+      "model": "small_account_model",
+      "verdict": "PASS",
+      "kind": null,
+      "name": null,
+      "detail": "884 states; deposit.amount ∈ 1..3, withdraw.amount ∈ 1..3; bounded by state_constraint",
+      "warnings": [],
+      "trace": []
+    }
+  ]
+}
+```
+
+### Check Schema (`v1`)
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `schema_version` | `1` | Schema version integer. Additive fields may be added within v1; breaking changes increment `schema_version`. |
+| `diagnostics` | `string[]` | All program-level frontend diagnostics formatted as `<path>:<line>:<col>: <code> <message>`. |
+| `unread` | `string[]` | Errors outside every model (for example, a file that failed to parse), formatted as `<path>:<line>:<col>: <code> <message>`. |
+| `verdicts` | `object[]` | One entry per checked model. |
+| `verdicts[].file` | `string` | Path to the file declaring the model (relative to the current working directory when possible). |
+| `verdicts[].model` | `string` | Name of the `Model` variable. |
+| `verdicts[].verdict` | `"PASS" \| "FAIL" \| "ERROR"` | Outcome of checking the model. |
+| `verdicts[].kind` | `string \| null` | Failure kind (`FAIL`) or diagnostic code (`ERROR`); `null` on `PASS`. |
+| `verdicts[].name` | `string \| null` | Violated clause, action, refinement part, or function name on `FAIL`; `null` otherwise. |
+| `verdicts[].detail` | `string` | Summary (`PASS`), failure detail (`FAIL`), or diagnostic message (`ERROR`). |
+| `verdicts[].warnings` | `string[]` | Deduplicated warning codes associated with the model. |
+| `verdicts[].trace` | `string[]` | Counterexample steps in Python syntax (`FAIL` only; empty otherwise). |
+| `verdicts[].steps` | `object[]`, absent if empty | For a model of a Temporal IR document, the counterexample as IR values: each step's `action` (`null` for the initial state), its `args` and the `state` after it. A front-end reads it back to replay the trace as a test. |
+
+### Translate Schema (`v1`)
+
+`tanny translate --json` emits a JSON object conforming to [schemas/translate.v1.json](schemas/translate.v1.json):
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `schema_version` | `1` | Schema version integer. |
+| `prelude` | `string` | The built-in `Py.tla` prelude module. |
+| `models` | `object[]` | One entry per selected model (`model`, `error`, and on success `modules` and `cfg`). |
+| `unread` | `string[]` | Errors outside every model. |
+
+## Exit Codes
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | All checked models returned `PASS` (or no models matched). |
+| `1` | At least one model returned `FAIL`, and no model returned `ERROR`. |
+| `2` | At least one model returned `ERROR`, `tanny translate` failed, or CLI arguments were invalid. |
+
+## CI Integration
+
+### GitHub Actions
+
+Use the composite action published in this repository:
+
+```yaml
+name: Verify temporal specs
+
+on: [push, pull_request]
+
+jobs:
+  tanny:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: soasme/tanny@v0.5.1
+        with:
+          root: src/
+          paths: specs/
+          workers: "4"
+```
+
+Or run directly with `uvx`:
+
+```yaml
+      - uses: astral-sh/setup-uv@v6
+      - run: uvx tanny check --root src/ specs/
+```
+
+### Pre-commit
+
+Add Tanny to `.pre-commit-config.yaml`. The hook lives in [tanny-pre-commit](https://github.com/soasme/tanny-pre-commit), which installs Tanny's prebuilt wheel; each tag `vX.Y.Z` runs Tanny `X.Y.Z`:
+
+```yaml
+repos:
+  - repo: https://github.com/soasme/tanny-pre-commit
+    rev: v0.5.1
+    hooks:
+      - id: tanny
+        args: [--root, src/]
+```
+
+For larger state spaces, pass `--workers 4` (or the runner's core count) to parallelize state exploration deterministically across worker processes.
+
+---
+
+<!-- source: docs/architecture.md -->
+
+# Architecture
+
+Tanny is structured as a pipeline that takes Python source files, extracts Temporal Typing declarations statically, translates each model into TLA⁺ with Python semantics, runs Manyan in process, and maps Manyan's results back into Python-level verdicts and traces.
+
+```text
+Python source (.py)
+       │
+       ▼
+ tanny-frontend    Parse with ruff_python_parser, resolve imports & names, extract IR & diagnostics
+       │
+       ▼
+ tanny-translate   Lower specs, bodies, refinements, and contracts to TLA⁺ + Main.cfg + Py.tla
+       │
+       ▼
+     manyan        Run Manyan C11 engine in process via manyan-sys FFI; capture output & values
+       │
+       ▼
+     tanny         Decode obligations, tagged Asserts, and traces into PASS / FAIL / ERROR verdicts
+```
+
+## Workspace Layout
+
+The Cargo workspace contains four crates, with [`manyan`](https://crates.io/crates/manyan) (from [`soasme/manyan`](https://github.com/soasme/manyan)) pulled from crates.io to embed the Manyan C11 engine in process:
+
+| Crate | Path | Role |
+| --- | --- | --- |
+| `tanny` | [`crates/tanny`](../crates/tanny) | Binary crate. Drives the pipeline, formats text and JSON verdicts, decodes counterexamples into Python syntax, and maps outcomes to exit codes. |
+| `tanny-cli` | [`crates/tanny-cli`](../crates/tanny-cli) | `clap` CLI definition for `tanny check` and `tanny translate`. |
+| `tanny-frontend` | [`crates/tanny-frontend`](../crates/tanny-frontend) | Static Python front-end implementing [checker.md](https://github.com/soasme/temporal-typing/blob/main/docs/checker.md) §1–3 and §6. |
+| `tanny-translate` | [`crates/tanny-translate`](../crates/tanny-translate) | Translator from the front-end IR to TLA⁺ modules and model configurations (checker.md §4–5). |
+
+Python packaging is handled by `maturin` (`bindings = "bin"` in `pyproject.toml`), with a thin wrapper in [`python/tanny`](../python/tanny) that locates the installed binary for `python -m tanny`.
+
+## Front-End (`tanny-frontend`)
+
+`tanny_frontend::load(paths, roots)` returns a `Program` without executing any Python code:
+
+1. **File collection & parsing:** Collects `.py` files from `paths` (recursively for directories, skipping dotfiles and `__pycache__`) and parses each file with `ruff_python_parser`.
+2. **Transitive imports:** Scans `from ... import ...` statements and opens referenced local modules found under `--root` directories or the importing file's package root. Only files explicitly passed by the user have their `Model(...)` bindings checked.
+3. **Extraction into IR:** Extracts `@spec` classes (`Spec`), module-level contract and helper functions (`Function`), `ModelValue` subclasses (`sorts`), and `Model(...)` bindings (`Model`). Python expressions and method bodies are preserved as `ruff_python_ast` nodes so translation can operate directly on the AST with accurate source locations.
+4. **Unit-scoped diagnostics:** Diagnostics are tagged with the unit (specification, contract, or model) they invalidate, or `None` for file-wide errors such as syntax errors. `Program::diagnostics_of(model)` collects only the diagnostics belonging to that model, the unit it checks, and any specifications it transitively refines—so an error in one unrelated model does not block other models in the same run.
+
+## Translation (`tanny-translate`)
+
+`tanny_translate::translate(program, model)` produces a `Translation` containing:
+
+- `modules`: `Main.tla` plus one module (`Abs<N>_<Name>.tla`) for each refined abstract specification.
+- `cfg`: `Main.cfg` with `SPECIFICATION Spec`, `CONSTANTS`, `INVARIANT`, `PROPERTY`, `CONSTRAINT`, `ACTION_CONSTRAINT`, and `SYMMETRY`.
+- Metadata maps (`obligations`, `variables`, `model_values`, `actions`, `domains`) used by Tanny to interpret Manyan's result and render Python traces.
+
+### Value Mapping and `Py.tla`
+
+Every translated module extends `Integers`, `Sequences`, `FiniteSets`, `TLC`, and `Py` ([`crates/tanny-translate/src/Py.tla`](../crates/tanny-translate/src/Py.tla)).
+
+| Python type / value | TLA⁺ representation |
+| --- | --- |
+| `bool` (`True`, `False`) | `TRUE`, `FALSE` |
+| `int` | TLA⁺ integer |
+| `str` | TLA⁺ string |
+| `None` | Model value `None` |
+| `ModelValue` subclass instance `S('a')` | Model value `S_a` |
+| `tuple[T, ...]`, `list[T]` | TLA⁺ sequence `<<...>>` |
+| `frozenset[T]`, `set[T]` | TLA⁺ set `{...}` |
+| `dict[K, V]` | TLA⁺ function (`PyEmpty` for `{}`) |
+
+Because TLA⁺ and Python disagree on several operations, `Py.tla` supplies Python-compatible helpers:
+
+- **Arithmetic:** `PyDiv` (floor division, raising on zero) and `PyMod` (divisor-sign remainder).
+- **Sequences:** 0-based and negative indexing (`PyIx`, `PySetIx`), clamping slices (`PySlice`), `PyRange` / `PyRange3`, `PyIn`, `PyCount`, `PyIndex`, `PyTimes`, `PyPop`, `PyLast`, `PyReversed`, `PySum`, `PySortSeq`.
+- **Sets & dicts:** `PySumSet`, `PyMinSet`, `PyMaxSet`, `PySorted`, `PyKey`, `PyGet`, `PyPut`, `PyDel`, `PyValues`, `PyItems`, `PyDiscard`, `PyRemove`.
+- **Runtime errors:** `PyFail(msg)` invokes `Assert(FALSE, "tanny|runtime|" \o msg)` so Python runtime errors (division by zero, out-of-range index, `KeyError`, empty `pop`) surface as `FAIL runtime` rather than opaque TLA⁺ evaluation errors.
+
+### Method Body Lowering
+
+Imperative Python method bodies (`crates/tanny-translate/src/body.rs`) are lowered to pure TLA⁺ expressions over a state record:
+
+```tla
+[s_x |-> x, ..., l_tmp |-> Undef, o |-> "go", ret |-> None, line |-> 0]
+```
+
+- `s_<var>` holds each specification variable; `l_<name>` holds each local variable assigned in the body (initialized to model value `Undef`).
+- `o` tracks control flow: `"go"` (normal execution), `"ret"` (with return value in `ret`), `"raise"`, `"assert"` (with source line in `line`), `"brk"`, or `"cnt"`.
+- Statements chain via `LET st1 == ... st2 == ... IN ...`, short-circuiting whenever `o # "go"`.
+- `while` and `for` loops are lowered to `RECURSIVE` helper operators that handle `break` (`"brk"`), `continue` (`"cnt"`), `return`, `raise`, and `assert`.
+- A `raise` sets `o = "raise"`, and the enclosing action requires `r.o # "raise"`, modeling raised exceptions as disabled transitions (consistent with Temporal Typing's semantics).
+
+Supported body statements include assignments (`=`, annotated assignment, augmented assignment, tuple unpacking, list/dict subscript assignment), `del d[k]`, in-place collection mutators (`list.append`/`extend`/`pop`/`clear`, `set.add`/`discard`/`remove`/`clear`/`update`, `dict.update`/`clear`/`pop`), `if`/`elif`/`else`, `while`, `for`, `break`, `continue`, `return`, `raise`, `assert`, and `pass`. Unsupported constructs (`try`, `with`, `match`, `global`/`nonlocal`, nested `def`/`class`, local `import`, `for`/`while ... else`, chained assignment) are rejected cleanly with `ERROR unsupported`.
+
+### Operational Obligations via Tagged `Assert`
+
+Invariants, `Where` type refinements on variables, `ActionInvariant`, `Assume`, and `Property` clauses map directly to TLA⁺ `INVARIANT`, `ASSUME`, and `PROPERTY` declarations and are recorded in `Translation::obligations`.
+
+Operational obligations inside an action step are encoded as `Assert(..., "tanny|<kind>|<action>|<detail>")`:
+
+- `tanny|assertion|<action>|<line>` — a Python `assert` failed.
+- `tanny|conformance|<action>|frame <var>` — a body modified a variable outside its `Modifies` frame.
+- `tanny|conformance|<action>|predicate` — a body's resulting state disagreed with its `Action` predicate.
+- `tanny|conformance|<action>|ensures` — an `Ensures` postcondition failed.
+- `tanny|conformance|<action>|result` — the return value violated a `Where` predicate on the return type.
+- `tanny|runtime|<msg>` — a Python runtime failure from `PyFail`.
+
+When Manyan reports an assertion failure, Tanny parses the `"tanny|..."` tag from the output to produce the exact `FAIL` kind, action name, and detail.
+
+### Refinements
+
+For each `-> Refines[AbstractSpec]` mapping on a concrete specification:
+
+1. `tanny-translate` emits a separate module `Abs<N>_<AbstractSpec>.tla` for the abstract specification.
+2. `Main.tla` instantiates it via `R<N> == INSTANCE Abs<N>_<AbstractSpec> WITH <mapping>`.
+3. Each proof obligation is exported as an individual TLA⁺ `PROPERTY`—`R<N>_init`, `R<N>_step` (`[][R<N>!Next]_(R<N>!vars)`), and one property per abstract fairness clause, invariant, action invariant, and temporal property—so a failure identifies which refinement obligation broke.
+
+### Function Contracts
+
+A `Model` targeting a standalone function with `Requires` / `Ensures` translates to a single-step specification whose `Init` quantifies `arg_<p>` over each parameter's domain and sets `result = IF Guard THEN F_fn(...) ELSE None`, with `Next == UNCHANGED vars`, `check_deadlock = false`, and an invariant `Contract == Guard => <ensures and return Where>`.
+
+## Checking and Error Invariant (`tanny` + `manyan`)
+
+Tanny writes `Py.tla`, the translated modules, and `Main.cfg` into a temporary directory and calls `manyan::check`.
+
+A core design invariant of Tanny is:
+
+> **A translation that Manyan rejects with a parse, config, or untagged evaluation error is always Tanny's bug, reported as `ERROR internal`—never as a user `FAIL`.**
+
+Every user error is caught in `tanny-frontend` or `tanny-translate` with a source location, or turned into a tagged `Assert` / named obligation.
+
+## Conformance Testing
+
+Tanny is validated against Temporal Typing's conformance suite, pinned as a Git submodule at [`tests/temporal-typing`](../tests/temporal-typing).
+
+- [`scripts/conformance.py`](../scripts/conformance.py) parses the `Expected:` block from each `.py` file's module docstring in `tests/temporal-typing/tests/checker` and `tests/temporal-typing/examples`, runs `tanny check --json`, and asserts that every model's verdict, failure/error kind, failing name, and warnings match.
+- Any intentional divergence from the pinned upstream suite must be documented with rationale in `KNOWN` inside `scripts/conformance.py`.
+- `make check` runs `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, and `make conformance`.
+
+---
+
+<!-- source: docs/testing.md -->
+
+# Testing
+
+Tanny's claim is checker.md's rule: a verdict is Python's meaning of the
+model, and never a PASS for a check it did not make. Each layer below checks
+that claim against something Tanny does not share code with.
+
+| layer | run | what it checks Tanny against |
+| --- | --- | --- |
+| conformance | `make conformance` | the verdicts Temporal Typing's suite states, and Tanny's own regressions |
+| oracle | `make oracle` | Python itself: `tests/reference.py` runs each model's code in CPython |
+| fuzz | `make fuzz RUNS=5000 SEED=n` | the oracle on random specifications, and mutants that must not crash |
+| TLA⁺ models | `make tla`, `make tla-oracle` | models of Tanny's logic, with bugs planted that each must catch |
+| benchmark | `make bench`, `make bench-check` | its own last report, with TLC counting the states |
+| coverage | `make coverage` | which of Tanny's code the layers above run at all |
+| WebAssembly | `make test-javascript` | Tanny's own binary: `javascript/` gives the same verdicts, diagnostics and TLA⁺ for each example and regression |
+
+`make check` runs lint, tests, conformance, oracle and `tla`: about two
+minutes. It must pass before a push or a release.
+
+## Conformance
+
+`scripts/conformance.py` checks each file's `Expected:` docstring:
+`name: PASS`, `name: FAIL kind name` or `name: ERROR code`. The suite's
+files are Temporal Typing's (`tests/temporal-typing`, a submodule at a
+release); `tests/regress/` are Tanny's, one model a fixed bug. A verdict the
+suite does not expect is Tanny's bug, unless `KNOWN` lists it with why.
+
+## Oracle
+
+`tests/reference.py FILE MODEL` checks a model by running it: it imports
+the file, reads the model with Temporal Typing's front-end, and explores
+the states breadth-first in CPython, with TLC's meaning of a `.cfg`
+(each rule measured against TLC 1.8.0: a state outside the constraint is
+checked, not explored; a raise disables the step). What it skips (a
+property, fairness, refinement, symmetry, more than 20000 states) it says.
+
+`tests/fuzz.py` compares Tanny with it:
+
+- `diff`: random specifications from `tests/generate.py`, typed, with
+  bodies of every statement Tanny takes and module constants (a dict key
+  twice, `True` among `1`s, a name bound again). Most count their steps in
+  `tick`, and their random parts hold only after one to three of them:
+  else nearly every one fails in its first state, and no step is compared.
+  Tanny and Python must agree: a PASS on as many states, a FAIL of the
+  kind, name and trace length the reference finds first. Tanny may refuse
+  (an ERROR a user can read), never give an internal error or another
+  verdict.
+- `matrix`: `tests/matrix.py`, every operation Tanny translates applied
+  to every kind of value a state holds, and each binary one to each pair
+  that may meet (the same kind, a bool and an int, an item and each
+  collection), in an invariant and in a body; every mutator on each. Random
+  specifications reach a pair when their weights say so; here each is
+  reached, about 5700 cases in 15 seconds. Judged as `diff` judges.
+- `replay FILE...`: the same, for each model of saved files: what
+  `make oracle` does for `tests/regress`.
+- `crash`: mutants of the suite's files; Tanny exits 0, 1 or 2 within 60s,
+  with no internal error. A mutant of a file that has no verdict in time
+  itself (alone, `duplicate/a` is an unbounded counter) is not counted.
+- `frontend`: Tanny's front-end against Temporal Typing's, the reference
+  of checker.md §1, model by model, as the checker acts: a model the
+  reference refuses, Tanny refuses with one of its errors (line and code)
+  or as `unsupported`; one it reads, Tanny refuses only as `unsupported`;
+  the errors Tanny's front-end gives are among the reference's, and the
+  warnings of models Tanny checks are the same. Each file of the suite as
+  it is, in `make oracle`; then `--runs` mutants and random ones.
+  `scripts/names.py` writes the names each module the reference knows has,
+  from the reference: run it when the suite's pin moves.
+
+A case that differs is saved to `.obj/fuzz/`, with why, for `replay`.
+
+## Coverage
+
+`make coverage` builds Tanny for llvm-cov (rustc's LLVM: Homebrew's
+`llvm`, or `LLVM=dir/`), runs conformance, the oracle and the front-end's
+mutants with it, and reports each file's regions run; `.obj/cov/lines.txt`
+marks each line by how often, 0 for never. It fails when fewer than
+`FLOOR` percent of the regions run (89: 89.7% ran when it was set); raise
+it as coverage rises, never lower it to pass. A line no layer runs is Python
+Tanny translates and nothing compares with Python: there the fuzzer found
+`any((1, 0))`, `set.update` of a tuple and `{*xs}`. Give the generator the
+construct, or a model in `tests/regress/`; a branch nothing can reach is
+deleted.
+
+## TLA⁺ models
+
+`tests/tla/` holds what Tanny's translation rests on, as TLA⁺:
+
+- `Lowering.tla`: how `body.rs` lowers a body (a block threads a record,
+  a loop is a recursive helper, `break`, `continue`, `return`, `raise` and
+  `assert` set its `o`), against a machine running the same statements one
+  at a time, as Python does. `MCLowering` checks every body of its shapes
+  from every start: 70545 cases.
+- `MCPy.tla`, written by `py_cases.py`: Py.tla's 35 operators against the
+  7122 values CPython gives them.
+
+`check.py` checks both with Manyan (and TLC, for `tla-oracle`: the same
+states), then plants 16 bugs, each a line of a model or of Py.tla, and each
+must be found. A new rule of the lowering or a new Py.tla operator goes in
+a model, with a mutant that breaks it.
+
+## Benchmark
+
+`bench/*.py` are models heavy enough to time, each with its `Expected:`
+verdict; `bench/run.py` times them and the front-end reading
+`limits.py`, built to be slow. `docs/benchmark.md` is the last report.
+TLC checks each of Tanny's translations and must count the same states.
+
+## When a layer fails
+
+- **A verdict differs from the suite.** Find whose meaning is Python's:
+  `tests/reference.py` on the model, and semantics.md. If Tanny's, fix
+  Tanny; if the suite's, list it in `KNOWN` with the section that says so.
+- **The oracle differs.** `replay` the saved case; shrink it to the
+  construct; fix the translation, or the reference if it is the one wrong
+  (it has been: list defaults, a progress line read as a count). Then add
+  the shrunk case to `tests/regress/` with its `Expected:` verdict.
+- **An internal error.** Always Tanny's bug: Manyan refused what Tanny
+  wrote. `tanny translate FILE MODEL` gives the TLA⁺; TLC on it, with
+  `Py.tla` beside, names the expression Manyan only calls an exception.
+- **A mutant is not found.** The model no longer covers that rule: widen
+  its shapes or its domains.
+- **WebAssembly differs.** The same code, built for another machine: what
+  differs is the machine's. Run `node target/wasm32-unknown-emscripten/release/tanny.js
+  check FILE` beside `tanny check FILE`; a stack that runs out is the
+  worker's (`STACK_MB` in `javascript/index.js`), a crash in Manyan its
+  longjmp, which `.cargo/config.toml` builds as WebAssembly's.
+- **The benchmark is slower.** Measure again on an idle machine; then bisect
+  (`git stash`, `make bench-check`). A slower release is the user's call.
+
+## Known gaps
+
+- The front-end is a port of Temporal Typing's. On the suite's files they
+  agree, by model, and on their mutants: `fuzz.py frontend --runs 200`,
+  seeds 1 to 120, 0 of 28,680 differ against Temporal Typing's main. A
+  refined action's parameter Tanny needs a domain for, the reference does
+  not; Tanny refuses it as unsupported.
+- TLA⁺ compares values of one kind only, tells a bool from an integer, and
+  bounds its integers (to 2³¹); Python does none of these. Comparing values
+  of two kinds (1 and "1", a list and a tuple inside a value), a bool
+  stored where an int is declared, compared with one, or in a set or dict's
+  keys with one, and an integer past Manyan's range, are refused. So is
+  what Python raises a TypeError on, which a type checker would refuse: a
+  list as a key, `frozenset.add`, `len` of an int.
+- A while loop is followed for `Turns` (1000) turns, then reported.
+- Manyan (0.19.1 and 0.20.1) slows by a thousand times on nested loops
+  past 64 calls (`docs/upstream/manyan-cliff.md`, soasme/manyan#43).
+
+---
+
+<!-- source: docs/benchmark.md -->
+
+# Benchmark
+
+`make bench` measures and writes this; `make bench-check`, on the same
+machine, fails on a verdict or state count that changed, or a time over
+this one's by more than 25% and 0.05s. Re-measure at each release commit.
+
+<!-- results -->
+
+Measured on x86_64 Linux 6.8.0-31-generic, best of 5 runs, wall-clock seconds, one worker, each state count confirmed by TLC on Tanny's translation.
+
+| spec | verdict | distinct states | Tanny |
+|---|---|---:|---:|
+| counters | PASS | 32768 | 2.49 |
+| sort | PASS | 40 | 0.01 |
+| store | PASS | 1495 | 0.07 |
+| two_phase | PASS | 80440 | 3.75 |
+| read:limits.py | read | - | 0.38 |
+
+---
+
+## Schema: `schemas/check.v1.json`
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tanny.julin.ai/schemas/check.v1.json",
+  "title": "Tanny Check Report (v1)",
+  "description": "Structured JSON output of `tanny check --json` and the `check` MCP tool.",
+  "type": "object",
+  "required": ["schema_version", "verdicts", "diagnostics", "unread"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "description": "Schema version. Additive fields may be introduced within v1; breaking changes increment this integer."
+    },
+    "verdicts": {
+      "type": "array",
+      "description": "One verdict per checked Temporal Typing Model.",
+      "items": {
+        "$ref": "#/$defs/verdict"
+      }
+    },
+    "diagnostics": {
+      "type": "array",
+      "description": "All frontend diagnostics across loaded files, formatted as `<path>:<line>:<col>: <code> <message>`.",
+      "items": { "type": "string" }
+    },
+    "unread": {
+      "type": "array",
+      "description": "Errors outside every model (for example, a file that failed to parse), formatted as `<path>:<line>:<col>: <code> <message>`.",
+      "items": { "type": "string" }
+    }
+  },
+  "$defs": {
+    "verdict": {
+      "type": "object",
+      "required": ["file", "model", "verdict", "kind", "name", "detail", "warnings", "trace"],
+      "additionalProperties": false,
+      "properties": {
+        "file": {
+          "type": "string",
+          "description": "Path to the Python file declaring the model."
+        },
+        "model": {
+          "type": "string",
+          "description": "Variable name of the Model declaration."
+        },
+        "verdict": {
+          "type": "string",
+          "enum": ["PASS", "FAIL", "ERROR"],
+          "description": "Verification outcome for the model."
+        },
+        "kind": {
+          "type": ["string", "null"],
+          "description": "Failure kind on FAIL (`invariant`, `action-invariant`, `property`, `assumption`, `refinement`, `contract`, `deadlock`, `conformance`, `assertion`, `runtime`), diagnostic code on ERROR, or null on PASS."
+        },
+        "name": {
+          "type": ["string", "null"],
+          "description": "Violated clause, action, refinement part, or function name on FAIL; null otherwise."
+        },
+        "detail": {
+          "type": "string",
+          "description": "State-space summary on PASS, failure detail on FAIL, or `<path>:<line>: <message>` on ERROR."
+        },
+        "warnings": {
+          "type": "array",
+          "description": "Deduplicated warning codes attached to this model.",
+          "items": { "type": "string" }
+        },
+        "trace": {
+          "type": "array",
+          "description": "Counterexample trace steps in Python syntax (FAIL only; empty otherwise).",
+          "items": { "type": "string" }
+        },
+        "steps": {
+          "type": "array",
+          "description": "The trace as Temporal IR values (temporal-typing docs/ir.md §2), for a model of an IR document only: each step's action and arguments, and the state after it. A front-end reads it back to replay the trace as a test.",
+          "items": {
+            "type": "object",
+            "required": ["action", "args", "state"],
+            "additionalProperties": false,
+            "properties": {
+              "action": { "type": ["string", "null"], "description": "The action taken; null for the initial state." },
+              "args": { "type": "object", "description": "Each argument of the action, by its parameter's name." },
+              "state": { "type": "object", "description": "Each variable after the step, by its name." }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+---
+
+## Schema: `schemas/translate.v1.json`
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tanny.julin.ai/schemas/translate.v1.json",
+  "title": "Tanny Translate Report (v1)",
+  "description": "Structured JSON output of `tanny translate --json` and the `translate` MCP tool.",
+  "type": "object",
+  "required": ["schema_version", "prelude", "models", "unread"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "description": "Schema version. Additive fields may be introduced within v1; breaking changes increment this integer."
+    },
+    "prelude": {
+      "type": "string",
+      "description": "The built-in `Py.tla` prelude module shared by all translated models."
+    },
+    "models": {
+      "type": "array",
+      "description": "Translation output or refusal error for each selected model.",
+      "items": {
+        "$ref": "#/$defs/translated_model"
+      }
+    },
+    "unread": {
+      "type": "array",
+      "description": "Errors outside every model, formatted as `<path>:<line>:<col>: <code> <message>`.",
+      "items": { "type": "string" }
+    }
+  },
+  "$defs": {
+    "translate_error": {
+      "type": "object",
+      "required": ["code", "detail"],
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string",
+          "description": "Frontend or translation diagnostic code."
+        },
+        "detail": {
+          "type": "string",
+          "description": "Location and diagnostic message formatted as `<path>:<line>: <message>`."
+        }
+      }
+    },
+    "translated_model": {
+      "type": "object",
+      "required": ["model", "error"],
+      "additionalProperties": false,
+      "properties": {
+        "model": {
+          "type": "string",
+          "description": "Variable name of the Model declaration."
+        },
+        "error": {
+          "oneOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/translate_error" }
+          ]
+        },
+        "modules": {
+          "type": "array",
+          "description": "Generated `[module_name, tla_source]` pairs (present when `error` is null).",
+          "items": {
+            "type": "array",
+            "prefixItems": [
+              { "type": "string" },
+              { "type": "string" }
+            ],
+            "minItems": 2,
+            "maxItems": 2
+          }
+        },
+        "cfg": {
+          "type": "string",
+          "description": "Generated `Main.cfg` text (present when `error` is null)."
+        }
+      }
+    }
+  }
+}
+```

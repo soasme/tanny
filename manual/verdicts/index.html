@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Verdicts — Tanny</title>
+<meta name="description" content="PASS, FAIL and ERROR: what each verdict means, its failure kinds, and how traces read.">
+<link rel="canonical" href="https://tanny.julin.ai/manual/verdicts/">
+<link rel="icon" type="image/svg+xml" href="../../assets/logo.svg">
+<link rel="apple-touch-icon" sizes="180x180" href="../../assets/apple-touch-icon.png">
+<link rel="manifest" href="../../manifest.webmanifest">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141413" media="(prefers-color-scheme: dark)">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Tanny">
+<meta property="og:title" content="Verdicts — Tanny">
+<meta property="og:description" content="PASS, FAIL and ERROR: what each verdict means, its failure kinds, and how traces read.">
+<meta property="og:url" content="https://tanny.julin.ai/manual/verdicts/">
+<meta property="og:image" content="https://tanny.julin.ai/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Tanny: A static model checker for Python specifications written with Temporal Typing.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Verdicts — Tanny">
+<meta name="twitter:description" content="PASS, FAIL and ERROR: what each verdict means, its failure kinds, and how traces read.">
+<meta name="twitter:image" content="https://tanny.julin.ai/assets/og.png">
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "TechArticle", "headline": "Verdicts", "description": "PASS, FAIL and ERROR: what each verdict means, its failure kinds, and how traces read.", "url": "https://tanny.julin.ai/manual/verdicts/", "image": "https://tanny.julin.ai/assets/og.png", "author": {"@type": "Person", "name": "Ju Lin"}, "publisher": {"@type": "Organization", "name": "Tanny", "url": "https://tanny.julin.ai/"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://tanny.julin.ai/"}, {"@type": "ListItem", "position": 2, "name": "Manual"}, {"@type": "ListItem", "position": 3, "name": "Verdicts", "item": "https://tanny.julin.ai/manual/verdicts/"}]}]}</script>
+<script>(function(){try{var t=localStorage.getItem("docs-theme");if(t)document.documentElement.setAttribute("data-theme",t);}catch(_){}})();</script>
+<link rel="stylesheet" href="../../assets/docs.css">
+</head>
+<body data-root="../../">
+<header class="site-header">
+  <div class="header-inner">
+    <div class="header-left">
+      <button class="menu-toggle" id="menu-toggle" type="button" aria-label="Menu">&#9776;</button>
+      <a class="brand" href="../../index.html"><svg class="brand-mark" viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true">
+  <rect x="3" y="3" width="18" height="18" rx="2" stroke="currentColor" stroke-width="2"/>
+  <path d="M8.5 6.5v11M8.5 10h7M8.5 14h7" stroke="var(--accent)" stroke-width="1.9"/>
+</svg><span>Tanny</span><span class="version-tag">0.5.1</span></a>
+      <nav class="top-nav" aria-label="Primary navigation">
+        <a href="../../index.html">Get Started</a><a href="../../manual/commands/index.html" class="active">Manual</a><a href="../../internals/architecture/index.html">Internals</a><a href="https://temporal-typing.julin.ai/tour/welcome/1.html">Tour</a><span class="nav-sep" aria-hidden="true"></span><a class="eco-link" href="https://temporal-typing.julin.ai/">Temporal Typing &nearr;</a><a class="eco-link" href="https://manyan.julin.ai/">Manyan &nearr;</a>
+      </nav>
+    </div>
+    <div class="header-right">
+      <button class="search-trigger" id="search-trigger" type="button"><span>Search</span><kbd>&#8984;K</kbd></button>
+      <button class="icon-btn" id="theme-toggle" type="button" title="Toggle theme" aria-label="Toggle theme">&#9790;</button>
+      <a class="icon-btn" href="https://github.com/soasme/tanny" target="_blank" rel="noopener" title="GitHub" aria-label="GitHub"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+  <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55v-1.94c-3.2.7-3.87-1.54-3.87-1.54-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.23-1.28-5.23-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.62 1.58.23 2.75.11 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.38-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.66.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/>
+</svg></a>
+    </div>
+  </div>
+</header>
+
+<div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+<div class="layout">
+  <nav class="sidebar" id="sidebar" aria-label="Documentation sidebar">
+    <div class="nav-group"><div class="nav-group-title">Get Started</div><ul class="nav-list"><li><a href="../../index.html">Tanny</a></li><li><a href="../../get-started/why/index.html">Why Tanny?</a></li><li><a href="../../get-started/install/index.html">Installation</a></li><li><a href="../../get-started/quickstart/index.html">Quick Start</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Manual</div><ul class="nav-list"><li><a href="../../manual/commands/index.html">Commands</a></li><li><a href="../../manual/discovery/index.html">Files &amp; Imports</a></li><li><a href="../../manual/verdicts/index.html" class="active">Verdicts</a></li><li><a href="../../manual/diagnostics/index.html">Diagnostics</a></li><li><a href="../../manual/json/index.html">JSON Output</a></li><li><a href="../../manual/exit-codes/index.html">Exit Codes</a></li><li><a href="../../manual/ci/index.html">CI Integration</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Internals</div><ul class="nav-list"><li><a href="../../internals/architecture/index.html">Architecture</a></li><li><a href="../../internals/testing/index.html">Testing</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Reference</div><ul class="nav-list"><li><a href="../../benchmarks/index.html">Benchmarks</a></li><li><a href="../../changelog/index.html">Changelog</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Interactive</div><ul class="nav-list"><li><a href="https://temporal-typing.julin.ai/tour/welcome/1.html">A Tour of Temporal Typing &nearr;</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Ecosystem</div><ul class="nav-list"><li><a href="https://temporal-typing.julin.ai/">Temporal Typing &nearr;</a></li><li><a href="../../index.html" class="active">Tanny</a></li><li><a href="https://manyan.julin.ai/">Manyan &nearr;</a></li></ul></div>
+  </nav>
+
+  <main class="content-col">
+    <article class="content-inner">
+      <div class="breadcrumbs">Manual</div>
+      <h1>Verdicts</h1>
+      <p><code>tanny check</code> emits one verdict per checked model:</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">text</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>PASS examples/bank_account.py::small_account_model  884 states; deposit.amount ∈ 1..3, withdraw.amount ∈ 1..3; bounded by state_constraint
+FAIL examples/die_hard.py::impl_model  invariant not_solved
+    1. init: small=0, big=0
+    2. fill_big(): small=0, big=5
+    3. pour_big_to_small(): small=3, big=2
+    4. empty_small(): small=0, big=2
+    5. pour_big_to_small(): small=2, big=0
+    6. fill_big(): small=2, big=5
+    7. pour_big_to_small(): small=3, big=4
+</code></pre></div>
+<h2 id="pass"><code>PASS</code><a class="anchor" href="#pass" aria-label="Link to PASS">#</a></h2>
+<p>Every obligation in the model held across all reachable states. The detail line summarizes:</p>
+<ul>
+<li>Distinct states explored (e.g., <code>884 states</code>).</li>
+<li>Quantified action parameter domains (contiguous integer ranges of length &gt; 2 are formatted as <code>lo..hi</code>, e.g., <code>deposit.amount ∈ 1..3</code>; other domains are formatted as sets).</li>
+<li><code>bounded by state_constraint</code> if the model declares a <code>state_constraint</code>.</li>
+<li><code>symmetry of &lt;constants&gt;</code> if symmetry reduction was applied.</li>
+<li><code>never taken: &lt;actions&gt;</code> for each action no reachable state enables, as Kani's vacuity check finds an assertion no run reaches: the <code>PASS</code> says nothing of them, which is often a <code>Requires</code> too strong. The verdict warns <code>never-taken</code>.</li>
+</ul>
+<p>If non-fatal warnings were attached to the model, <code>(warns code1, code2)</code> is appended.</p>
+<h2 id="fail"><code>FAIL</code><a class="anchor" href="#fail" aria-label="Link to FAIL">#</a></h2>
+<p>A specification obligation was violated. The output shows <code>FAIL &lt;file&gt;::&lt;model&gt;  &lt;kind&gt; &lt;name&gt;[: &lt;detail&gt;]</code>, followed by a counterexample trace formatted in Python syntax:</p>
+<ul>
+<li>Step <code>1</code> is always <code>init: var1=val1, var2=val2, ...</code>.</li>
+<li>Subsequent steps show the Python action name and bound argument values (<code>deposit(amount=2): ...</code>) and the resulting state variables.</li>
+<li>For temporal property (<code>liveness</code>) violations, a lasso loop ends with <code>back to state &lt;N&gt;</code>.</li>
+<li>TLA⁺ values are decoded back into Python representations (<code>True</code>/<code>False</code>, <code>None</code>, <code>'str'</code>, tuples/lists, <code>frozenset(...)</code>, <code>{k: v}</code>, and <code>Sort('name')</code> for <code>ModelValue</code> instances).</li>
+</ul>
+<h3 id="failure-kinds">Failure kinds<a class="anchor" href="#failure-kinds" aria-label="Link to Failure kinds">#</a></h3>
+<table>
+<thead>
+<tr>
+<th>Kind</th>
+<th>Trigger</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>invariant</code></td>
+<td>An <code>Invariant</code> clause or a variable's <code>Where(...)</code> type refinement was violated in a reachable state.</td>
+</tr>
+<tr>
+<td><code>action-invariant</code></td>
+<td>An <code>ActionInvariant</code> clause was violated on a transition.</td>
+</tr>
+<tr>
+<td><code>property</code></td>
+<td>A temporal <code>Property</code> clause was violated (e.g., <code>always</code>, <code>eventually</code>, <code>leads_to</code>).</td>
+</tr>
+<tr>
+<td><code>assumption</code></td>
+<td>An <code>Assume</code> clause evaluated to false for the model's constants.</td>
+</tr>
+<tr>
+<td><code>refinement</code></td>
+<td>A <code>Refines[AbstractSpec]</code> obligation failed; <code>&lt;name&gt;</code> identifies which part failed (<code>init</code>, <code>step</code>, or the abstract clause name) and <code>&lt;detail&gt;</code> names the abstract spec (<code>of &lt;Target&gt;</code>).</td>
+</tr>
+<tr>
+<td><code>contract</code></td>
+<td>A function's <code>Ensures</code> or return-type <code>Where</code> failed for some input in the model's domains satisfying <code>Requires</code>.</td>
+</tr>
+<tr>
+<td><code>deadlock</code></td>
+<td>A reachable state has no enabled action and <code>check_deadlock=True</code>.</td>
+</tr>
+<tr>
+<td><code>conformance</code></td>
+<td>A method body disagreed with its <code>Action</code> predicate (<code>predicate</code>), <code>Ensures</code> postcondition (<code>ensures</code>), <code>Modifies</code> frame (<code>frame &lt;var&gt;</code>), or return-type <code>Where</code> (<code>result</code>).</td>
+</tr>
+<tr>
+<td><code>assertion</code></td>
+<td>A Python <code>assert</code> statement inside a method body evaluated to false (<code>assert at line &lt;N&gt;</code>).</td>
+</tr>
+<tr>
+<td><code>runtime</code></td>
+<td>A Python runtime error occurred while evaluating a method body or expression (e.g., division/modulo by zero, index out of range, <code>KeyError</code>, popping an empty list).</td>
+</tr>
+</tbody>
+</table>
+<h2 id="error"><code>ERROR</code><a class="anchor" href="#error" aria-label="Link to ERROR">#</a></h2>
+<p>The model could not be checked. The output shows <code>ERROR &lt;file&gt;::&lt;model&gt;  &lt;kind&gt;: &lt;file&gt;:&lt;line&gt;: &lt;message&gt;</code>.</p>
+      <nav class="page-pager" aria-label="Page pagination">
+        <a class="pager-link" href="../../manual/discovery/index.html">&larr; Files &amp; Imports</a>
+        <a class="pager-link" href="../../manual/diagnostics/index.html">Diagnostics &rarr;</a>
+      </nav>
+    </article>
+  </main>
+
+  <aside class="toc-col" aria-label="On this page"><div class="toc-title">On this page</div><ul class="toc-list"><li><a href="#pass">PASS</a></li><li><a href="#fail">FAIL</a></li><li class="toc-h3"><a href="#failure-kinds">Failure kinds</a></li><li><a href="#error">ERROR</a></li></ul></aside>
+</div>
+
+<div class="search-backdrop" id="search-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
+  <div class="search-modal">
+    <div class="search-input-wrap">
+      <input class="search-input" id="search-input" type="search" placeholder="Search commands, verdicts, diagnostics..." autocomplete="off">
+    </div>
+    <div class="search-results" id="search-results"></div>
+  </div>
+</div>
+
+<script src="../../assets/docs.js"></script>
+</body>
+</html>

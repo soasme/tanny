@@ -1,0 +1,37 @@
+# Tanny
+
+> A static model checker for Python specifications written with Temporal Typing.
+
+Full single-file reference: [https://tanny.julin.ai/llms-full.txt](https://tanny.julin.ai/llms-full.txt)
+
+## Documentation
+- [Tanny](https://tanny.julin.ai/): A static model checker for Python specifications written with Temporal Typing: no code executed, no JVM, Python-level counterexamples.
+- [Why Tanny?](https://tanny.julin.ai/get-started/why/): Why a model checker for Python specifications, and the rules Tanny keeps so its verdicts can be trusted.
+- [Installation](https://tanny.julin.ai/get-started/install/): Install Tanny from PyPI with uv or pip, or build it from source with Rust and a C11 compiler.
+- [Quick Start](https://tanny.julin.ai/get-started/quickstart/): Check your first Python specification with Tanny, break it, and read the counterexample.
+- [Commands](https://tanny.julin.ai/manual/commands/): tanny check and tanny translate: their arguments, options and examples.
+- [Files & Imports](https://tanny.julin.ai/manual/discovery/): How Tanny finds Python files, models and the modules they import, without executing them.
+- [Verdicts](https://tanny.julin.ai/manual/verdicts/): PASS, FAIL and ERROR: what each verdict means, its failure kinds, and how traces read.
+- [Diagnostics](https://tanny.julin.ai/manual/diagnostics/): The diagnostic codes Tanny reports for a specification it cannot check, and their locations.
+- [JSON Output](https://tanny.julin.ai/manual/json/): The schema of tanny check --json and tanny translate --json.
+- [Exit Codes](https://tanny.julin.ai/manual/exit-codes/): The exit codes of tanny check and tanny translate.
+- [CI Integration](https://tanny.julin.ai/manual/ci/): Run Tanny in GitHub Actions and other CI pipelines.
+- [Architecture](https://tanny.julin.ai/internals/architecture/): Tanny's crates, its front-end, the Python-to-TLA⁺ translation, and how it checks in process with Manyan.
+- [Testing](https://tanny.julin.ai/internals/testing/): Each layer of Tanny's test harness: conformance, the Python oracle, coverage, TLA⁺ models and benchmarks.
+- [Benchmarks](https://tanny.julin.ai/benchmarks/): Tanny's checking time on the specs in bench/, measured by make bench, each state count confirmed by TLC.
+- [Changelog](https://tanny.julin.ai/changelog/): Release history for Tanny.
+
+## Machine-Readable Schemas
+- [schemas/check.v1.json](https://tanny.julin.ai/schemas/check.v1.json)
+- [schemas/translate.v1.json](https://tanny.julin.ai/schemas/translate.v1.json)
+
+## Raw Markdown Reference
+- [architecture.md](https://tanny.julin.ai/architecture.md)
+- [benchmark.md](https://tanny.julin.ai/benchmark.md)
+- [manual.md](https://tanny.julin.ai/manual.md)
+- [testing.md](https://tanny.julin.ai/testing.md)
+- [upstream/manyan-cliff.md](https://tanny.julin.ai/upstream/manyan-cliff.md)
+
+## Ecosystem
+- [Temporal Typing](https://temporal-typing.julin.ai/): Python behavioural specification annotations.
+- [Manyan](https://manyan.julin.ai/): Fast, embeddable TLA+ model checker in C11.
