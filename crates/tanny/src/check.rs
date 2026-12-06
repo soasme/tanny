@@ -404,6 +404,47 @@ fn tla(v: &manyan::Value) -> String {
 /// was met in: Manyan stops at that state, the end of the step before.
 /// Each action is checked alone from `last`, with no invariant.
 fn failing_action(t: &Job, last: &manyan::Value, kind: &str) -> Option<String> {
+    probe_actions(t, last, |o| o.status != Status::Ok && tanny_message(&o.output).is_some_and(|m| m[0] == kind))
+}
+
+/// The variables a step leaves unsaid, as Manyan names them: an action
+/// predicate that primes one on some of its paths only (#6).
+fn undetermined(t: &Job, output: &str) -> Option<Vec<String>> {
+    if !output.contains("not completely specified by the next-state action") {
+        return None;
+    }
+    let rest = output.split_once("is not defined:").or_else(|| output.split_once("are not defined:"))?.1;
+    let line = rest.split("Error:").next().unwrap_or(rest);
+    let named: Vec<&str> = line.split(|c: char| c.is_whitespace() || c == ',' || c == '.').filter(|w| !w.is_empty()).collect();
+    let vars: Vec<String> = t.variables.iter().filter(|(_, tla)| named.contains(&tla.as_str())).map(|(py, _)| py.clone()).collect();
+    (!vars.is_empty()).then_some(vars)
+}
+
+/// The ERROR of a step that does not say what a variable becomes, naming
+/// the variable and, found by a probe of each action, the action.
+fn undetermined_error(v: &mut Verdict, t: &Job, o: &manyan::Outcome, vars: &[String]) {
+    v.verdict = "ERROR";
+    v.kind = Some("unsupported".into());
+    // the last state whole: Manyan may show the successor it could not finish
+    let action = o
+        .states
+        .iter()
+        .rev()
+        .filter(|s| matches!(s, manyan::Value::Function(fs) if fs.len() == t.variables.len()))
+        .find_map(|s| probe_actions(t, s, |p| undetermined(t, &p.output).is_some()));
+    let (them, it) = if vars.len() == 1 { (vars[0].clone(), "it") } else { (vars.join(", "), "them") };
+    let what = match action {
+        Some(a) => format!("action {a}'s predicate"),
+        None => "an action's predicate".into(),
+    };
+    v.detail = format!(
+        "{what} gives no value to {them} on some of its paths; say what {it} becomes on each, as prime(s.{}) == s.{} where unchanged",
+        vars[0], vars[0]
+    );
+}
+
+/// The action that, run alone from `last`, gives an outcome `failed` holds of.
+fn probe_actions(t: &Job, last: &manyan::Value, failed: impl Fn(&manyan::Outcome) -> bool) -> Option<String> {
     let manyan::Value::Function(fields) = last else { return None };
     let state: Vec<String> = fields.iter().map(|(n, v)| format!("{} = {}", n.to_string().trim_matches('"'), tla(v))).collect();
     let init = format!("Probe == {}\nProbeStop == Strict(vars, FALSE)\n====", state.join(" /\\ "));
@@ -419,7 +460,7 @@ fn failing_action(t: &Job, last: &manyan::Value, kind: &str) -> Option<String> {
         probe.cfg = format!("INIT Probe\nNEXT Step_{python}\nACTION_CONSTRAINT ProbeStop\n{}\n", cfg.join("\n"));
         probe.check_deadlock = false;
         let o = run(&probe, 1).ok()?;
-        if o.status != Status::Ok && tanny_message(&o.output).is_some_and(|m| m[0] == kind) {
+        if failed(&o) {
             return Some(python.clone());
         }
     }
@@ -526,7 +567,10 @@ fn judge(v: &mut Verdict, t: &Job, o: &manyan::Outcome) {
             }
         }
         Status::Deadlock => fail(v, "deadlock", String::new(), "no action is enabled".into()),
-        _ => rejected(v, o),
+        _ => match undetermined(t, &o.output) {
+            Some(vars) => undetermined_error(v, t, o, &vars),
+            None => rejected(v, o),
+        },
     }
 }
 
