@@ -176,7 +176,7 @@ impl<'p> T<'p> {
     }
 
     /// The record a body starts from: `state` gives each variable's value.
-    pub(crate) fn start(&self, cx: &Cx, state: impl Fn(&str) -> String, locals: &[String]) -> String {
+    pub(crate) fn start(&self, cx: &Cx, state: impl Fn(&str) -> String, locals: &[String], params: &[tanny_frontend::Param]) -> String {
         let mut fields: Vec<String> = Vec::new();
         if let Some(spec) = cx.spec {
             for v in &spec.variables {
@@ -184,7 +184,9 @@ impl<'p> T<'p> {
             }
         }
         for l in locals {
-            fields.push(format!("l_{l} |-> Undef"));
+            // a parameter the body assigns starts as the argument
+            let init = if params.iter().any(|p| &p.name == l) { format!("a_{l}") } else { "Undef".into() };
+            fields.push(format!("l_{l} |-> {init}"));
         }
         fields.extend(["o |-> \"go\"".into(), "ret |-> None".into(), "line |-> 0".into()]);
         format!("[{}]", fields.join(", "))

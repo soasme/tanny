@@ -196,12 +196,12 @@ impl<'p> T<'p> {
             return;
         }
         self.functions.borrow_mut().push(name.clone());
-        let cx = self.cx(None, &f.loc.path, Mode::Body("st0".into()));
-        let mut cx = self.bind_params(cx, &f.params);
-        cx.returns = f.returns.clone();
         let locals = body::locals(&f.body);
+        let cx = self.cx(None, &f.loc.path, Mode::Body("st0".into()));
+        let mut cx = self.bind_params(cx, &f.params, &locals);
+        cx.returns = f.returns.clone();
         cx.assigned = locals.clone();
-        let start = self.start(&cx, |_| String::new(), &locals);
+        let start = self.start(&cx, |_| String::new(), &locals, &f.params);
         match self.lower_body(&mut cx, &f.body) {
             Ok(b) => {
                 let params: Vec<String> = f.params.iter().map(|p| format!("a_{}", p.name)).collect();
@@ -244,9 +244,15 @@ impl<'p> T<'p> {
         }
     }
 
-    fn bind_params(&self, mut cx: Cx<'p>, params: &[tanny_frontend::Param]) -> Cx<'p> {
+    /// The parameters bound by name; one the body assigns is a local, which
+    /// holds the argument until it is assigned (#5).
+    fn bind_params(&self, mut cx: Cx<'p>, params: &[tanny_frontend::Param], locals: &[String]) -> Cx<'p> {
         for p in params {
-            cx = cx.bind(&p.name, format!("a_{}", p.name), p.ty.clone());
+            if locals.contains(&p.name) {
+                cx.locals.push((p.name.clone(), p.ty.clone()));
+            } else {
+                cx = cx.bind(&p.name, format!("a_{}", p.name), p.ty.clone());
+            }
         }
         cx
     }
@@ -315,11 +321,11 @@ impl<'p> T<'p> {
         out.push(if cur.is_empty() { "Cur == <<>>".into() } else { format!("Cur == [{}]", cur.join(", ")) });
         let mut defs = Vec::new();
         for op in &spec.operators {
-            let mut cx = self.bind_params(self.cx(Some(spec), &op.loc.path, Mode::Body("st0".into())), &op.params);
-            cx.returns = op.returns.clone();
             let locals = body::locals(&op.body);
+            let mut cx = self.bind_params(self.cx(Some(spec), &op.loc.path, Mode::Body("st0".into())), &op.params, &locals);
+            cx.returns = op.returns.clone();
             cx.assigned = locals.clone();
-            let start = self.start(&cx, |v| format!("S.s_{v}"), &locals);
+            let start = self.start(&cx, |v| format!("S.s_{v}"), &locals, &op.params);
             let b = self.lower_body(&mut cx, &op.body)?;
             let params: Vec<String> = std::iter::once("S".to_string()).chain(op.params.iter().map(|p| format!("a_{}", p.name))).collect();
             // a helper, so before the action bodies that call it (#3)
@@ -448,11 +454,11 @@ impl<'p> T<'p> {
             return Ok(format!("{head} ==\n  {}", conj_lines(&parts)));
         };
         // the body, run
-        let mut cx = self.bind_params(self.cx(Some(spec), &a.loc.path, Mode::Body("st0".into())), &a.params);
-        cx.returns = a.returns.clone();
         let locals = body::locals(body);
+        let mut cx = self.bind_params(self.cx(Some(spec), &a.loc.path, Mode::Body("st0".into())), &a.params, &locals);
+        cx.returns = a.returns.clone();
         cx.assigned = locals.clone();
-        let start = self.start(&cx, var, &locals);
+        let start = self.start(&cx, var, &locals, &a.params);
         let b = self.lower_body(&mut cx, body)?;
         let run = format!("Run_{}", a.name);
         let params: Vec<String> = a.params.iter().map(|p| format!("a_{}", p.name)).collect();
