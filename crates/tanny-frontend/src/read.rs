@@ -246,9 +246,7 @@ impl Reader {
                 }
             }
         }
-        let mut specs: Vec<Spec> = std::mem::take(&mut self.specs).into_values().flatten().collect();
-        specs.sort_by(|a, b| a.loc.cmp(&b.loc));
-        self.program.specs = specs;
+        self.program.specs = self.specs_read();
         for f in 0..self.files.len() {
             if self.files[f].given {
                 for s in 0..self.files[f].body.len() {
@@ -256,6 +254,9 @@ impl Reader {
                 }
             }
         }
+        // a class a model names is read as a specification there, though
+        // nothing read it as one before
+        self.program.specs = self.specs_read();
         for f in 0..self.files.len() {
             for s in 0..self.files[f].body.len() {
                 if self.is_model_value_class(f, s) {
@@ -268,6 +269,13 @@ impl Reader {
         }
         self.program.modules = self.files.iter().map(|f| (f.path.clone(), f.module.clone(), f.source.clone())).collect();
         self.program
+    }
+
+    /// The specifications read so far, in the order of the source.
+    fn specs_read(&self) -> Vec<Spec> {
+        let mut specs: Vec<Spec> = self.specs.values().flatten().cloned().collect();
+        specs.sort_by(|a, b| a.loc.cmp(&b.loc));
+        specs
     }
 
     fn open(&mut self, path: &Path, given: bool) {
