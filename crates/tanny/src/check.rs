@@ -1,11 +1,12 @@
 //! `tanny check`: a verdict for each model (docs/checker.md §7, §8).
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::rc::Rc;
 
 use manyan::{Options, Status, Value as Tla};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tanny_cli::{CheckArgs, TranslateArgs};
 use tanny_frontend::{Diagnostic, Model, Program, Severity, Type, Value};
 use tanny_translate::{Obligation, PRELUDE, Translation};
@@ -63,6 +64,19 @@ pub struct Verdict {
     /// Only for an IR model.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<Step>,
+    /// What a PASS checked, for `tanny diff` to compare.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub checked: Option<Checked>,
+}
+
+/// What a PASS covered: a narrower one passes more easily.
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
+pub struct Checked {
+    pub states: u64,
+    /// Each action parameter's domain, every value as the source language prints it.
+    pub domains: BTreeMap<String, Vec<String>>,
+    pub bounded: bool,
+    pub symmetry: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -240,6 +254,7 @@ fn verdict(program: &Program, model: &Model, workers: u32) -> Verdict {
         warnings: Vec::new(),
         trace: Vec::new(),
         steps: Vec::new(),
+        checked: None,
     };
     let diagnostics = program.diagnostics_of(model);
     v.warnings = diagnostics.iter().filter(|d| d.severity == Severity::Warning).map(|d| d.code.to_string()).collect();
@@ -277,8 +292,8 @@ pub(crate) struct Job {
     /// The variables: source name and TLA⁺ name, in the order `show` knows them.
     pub variables: Vec<(String, String)>,
     pub show: Rc<dyn Show>,
-    /// The domains as the verdict shows them: parameter, values.
-    pub domains: Vec<(String, String)>,
+    /// The domains: parameter, and each value as the source language prints it.
+    pub domains: Vec<(String, Vec<String>)>,
     pub bounded: bool,
     pub symmetry: Vec<String>,
 }
@@ -320,7 +335,7 @@ impl Job {
             actions: t.actions.clone(),
             prelude: ("Py", PRELUDE),
             variables: t.variables.iter().map(|(n, tla, _)| (n.clone(), tla.clone())).collect(),
-            domains: t.domains.iter().map(|(k, vs)| (k.clone(), domain(vs))).collect(),
+            domains: t.domains.iter().map(|(k, vs)| (k.clone(), vs.iter().map(Value::to_string).collect())).collect(),
             bounded: model.state_constraint.is_some(),
             symmetry: model.symmetry.clone(),
             show: Rc::new(PythonShow(t)),
@@ -528,9 +543,12 @@ fn judge(v: &mut Verdict, t: &Job, o: &manyan::Outcome) {
             v.verdict = "PASS";
             v.trace.clear();
             v.steps.clear();
-            let mut parts = vec![format!("{} states", o.distinct.unwrap_or(0))];
+            let states = o.distinct.unwrap_or(0);
+            v.checked =
+                Some(Checked { states, domains: t.domains.iter().cloned().collect(), bounded: t.bounded, symmetry: t.symmetry.clone() });
+            let mut parts = vec![format!("{states} states")];
             if !t.domains.is_empty() {
-                let shown: Vec<String> = t.domains.iter().map(|(k, vs)| format!("{k} ∈ {vs}")).collect();
+                let shown: Vec<String> = t.domains.iter().map(|(k, vs)| format!("{k} ∈ {}", domain(vs))).collect();
                 parts.push(shown.join(", "));
             }
             if t.bounded {
@@ -628,15 +646,16 @@ fn first_error(output: &str) -> String {
         .join(" ")
 }
 
-fn domain(vs: &[Value]) -> String {
-    let ints: Option<Vec<i64>> = vs.iter().map(|v| if let Value::Int(i) = v { Some(*i) } else { None }).collect();
+/// A domain as a verdict shows it: consecutive integers as a range.
+fn domain(vs: &[String]) -> String {
+    let ints: Option<Vec<i64>> = vs.iter().map(|v| v.parse().ok()).collect();
     if let Some(is) = ints
         && is.len() > 2
         && is.windows(2).all(|w| w[1] == w[0] + 1)
     {
         return format!("{}..{}", is[0], is[is.len() - 1]);
     }
-    format!("{{{}}}", vs.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(", "))
+    format!("{{{}}}", vs.join(", "))
 }
 
 /// The counterexample, in the source language's terms.

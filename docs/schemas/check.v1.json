@@ -83,6 +83,22 @@
               "state": { "type": "object", "description": "Each variable after the step, by its name." }
             }
           }
+        },
+        "checked": {
+          "type": "object",
+          "description": "What a PASS checked (PASS only; absent otherwise). `tanny diff` compares it between two reports.",
+          "required": ["states", "domains", "bounded", "symmetry"],
+          "additionalProperties": false,
+          "properties": {
+            "states": { "type": "integer", "minimum": 0, "description": "Distinct states reached." },
+            "domains": {
+              "type": "object",
+              "description": "Each action parameter's domain, by `action.parameter`: every value as the source language prints it.",
+              "additionalProperties": { "type": "array", "items": { "type": "string" } }
+            },
+            "bounded": { "type": "boolean", "description": "Whether a state_constraint bounded the search." },
+            "symmetry": { "type": "array", "description": "The symmetry sets applied.", "items": { "type": "string" } }
+          }
         }
       }
     }

@@ -264,7 +264,13 @@ With `--json`, `tanny check` prints a single JSON object to stdout (formal JSON 
       "name": null,
       "detail": "884 states; deposit.amount ∈ 1..3, withdraw.amount ∈ 1..3; bounded by state_constraint",
       "warnings": [],
-      "trace": []
+      "trace": [],
+      "checked": {
+        "states": 884,
+        "domains": {"deposit.amount": ["1", "2", "3"], "withdraw.amount": ["1", "2", "3"]},
+        "bounded": true,
+        "symmetry": []
+      }
     }
   ]
 }
@@ -287,6 +293,7 @@ With `--json`, `tanny check` prints a single JSON object to stdout (formal JSON 
 | `verdicts[].warnings` | `string[]` | Deduplicated warning codes associated with the model. |
 | `verdicts[].trace` | `string[]` | Counterexample steps in Python syntax (`FAIL` only; empty otherwise). |
 | `verdicts[].steps` | `object[]`, absent if empty | For a model of a Temporal IR document, the counterexample as IR values: each step's `action` (`null` for the initial state), its `args` and the `state` after it. A front-end reads it back to replay the trace as a test. |
+| `verdicts[].checked` | `object`, `PASS` only | What the `PASS` checked: `states`, the `domains` by `action.parameter` with each value as the source language prints it, whether a state constraint `bounded` the search, and the `symmetry` sets applied. |
 
 ### Translate Schema (`v1`)
 

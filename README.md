@@ -225,7 +225,13 @@ Passing `--json` writes a JSON object containing `verdicts`, top-level `diagnost
       "name": null,
       "trace": [],
       "verdict": "PASS",
-      "warnings": []
+      "warnings": [],
+      "checked": {
+        "states": 884,
+        "domains": {"deposit.amount": ["1", "2", "3"], "withdraw.amount": ["1", "2", "3"]},
+        "bounded": true,
+        "symmetry": []
+      }
     }
   ]
 }

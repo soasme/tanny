@@ -205,6 +205,7 @@ fn verdict(doc: &Document, model: &Model, workers: u32) -> Verdict {
         warnings: Vec::new(),
         trace: Vec::new(),
         steps: Vec::new(),
+        checked: None,
     };
     let diagnostics: Vec<_> = model.diagnostics.iter().filter_map(|&i| doc.diagnostics.get(i)).collect();
     v.warnings = diagnostics.iter().filter(|d| d.severity == Severity::Warning).map(|d| d.code.clone()).collect();
@@ -238,7 +239,7 @@ fn verdict(doc: &Document, model: &Model, workers: u32) -> Verdict {
         actions: t.actions,
         prelude: ("Ir", tanny_ir::PRELUDE),
         variables: t.variables.iter().map(|(n, tla, _)| (n.clone(), tla.clone())).collect(),
-        domains: t.domains.iter().map(|(k, vs, ty)| (k.clone(), show.domain(vs, ty))).collect(),
+        domains: t.domains.iter().map(|(k, vs, ty)| (k.clone(), vs.iter().map(|v| show.value(v, Some(ty))).collect())).collect(),
         bounded: model.state_constraint.is_some(),
         symmetry: model.symmetry.clone(),
         show: Rc::new(show),
@@ -327,17 +328,6 @@ impl IrShow {
     }
 
     /// A domain as the verdict shows it: a run of integers as `lo..hi`.
-    fn domain(&self, vs: &[Value], ty: &Type) -> String {
-        let ints: Option<Vec<i64>> = vs.iter().map(|v| if let Value::Int(i) = v { Some(*i) } else { None }).collect();
-        if let Some(is) = ints
-            && is.len() > 2
-            && is.windows(2).all(|w| w[1] == w[0] + 1)
-        {
-            return format!("{}..{}", is[0], is[is.len() - 1]);
-        }
-        format!("{{{}}}", vs.iter().map(|v| self.value(v, Some(ty))).collect::<Vec<_>>().join(", "))
-    }
-
     fn value(&self, v: &Value, ty: Option<&Type>) -> String {
         let to_tla = |v: &Value| -> Tla {
             fn go(v: &Value, mvs: &[(String, Value)]) -> Tla {
