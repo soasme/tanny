@@ -114,6 +114,11 @@ TLC checks each of Tanny's translations and must count the same states.
   construct; fix the translation, or the reference if it is the one wrong
   (it has been: list defaults, a progress line read as a count). Then add
   the shrunk case to `tests/regress/` with its `Expected:` verdict.
+- **A PASS that is wrong.** The worst bug Tanny can have, so contain it
+  first: make Tanny refuse what gives it, as an `ERROR unsupported` that
+  names the construct, with the shrunk model in `tests/regress/`, and
+  release that. Then fix the translation, and let the regression's
+  `Expected:` give the verdict Python does.
 - **An internal error.** Always Tanny's bug: Manyan refused what Tanny
   wrote. `tanny translate FILE MODEL` gives the TLA⁺; TLC on it, with
   `Py.tla` beside, names the expression Manyan only calls an exception.
