@@ -150,7 +150,9 @@ TLC checks each of Tanny's translations and must count the same states.
 
 ## Known gaps
 
-- The front-end is a port of Temporal Typing's. On the suite's files they
+- The front-end is a port of Temporal Typing's, not a reader of the IR
+  that front-end writes, so that Tanny needs no Python: from Homebrew,
+  and in WebAssembly in a browser. On the suite's files they
   agree, by model, and on their mutants: `fuzz.py frontend --runs 200`,
   seeds 1 to 120, 0 of 28,680 differ against Temporal Typing's main. A
   refined action's parameter Tanny needs a domain for, the reference does
