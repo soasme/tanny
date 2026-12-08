@@ -275,7 +275,9 @@ impl<'p> T<'p> {
                     Some(v) => Ok((v.to_string(), Type::Int)),
                     None => Err(self.unsupported(cx, e, "an integer this large is not supported")),
                 },
-                Number::Float(_) | Number::Complex { .. } => Err(self.unsupported(cx, e, "floats are not supported")),
+                Number::Float(_) | Number::Complex { .. } => {
+                    Err(self.unsupported(cx, e, "floats are not supported: count in integers of a smaller unit, as cents"))
+                }
             },
             Expr::BooleanLiteral(b) => Ok((if b.value { "TRUE" } else { "FALSE" }.into(), Type::Bool)),
             Expr::NoneLiteral(_) => Ok(("None".into(), Type::None)),
@@ -286,7 +288,7 @@ impl<'p> T<'p> {
                 UnaryOp::Not => Ok((format!("~({})", self.truth(cx, &u.operand)?), Type::Bool)),
                 UnaryOp::USub => Ok((format!("(-{})", self.int(cx, &u.operand)?), Type::Int)),
                 UnaryOp::UAdd => Ok((self.int(cx, &u.operand)?, Type::Int)),
-                UnaryOp::Invert => Err(self.unsupported(cx, e, "~ is not supported")),
+                UnaryOp::Invert => Err(self.unsupported(cx, e, "~ is not supported: write -x - 1")),
             },
             Expr::BinOp(b) => self.binop(cx, e, b),
             Expr::BoolOp(b) => self.boolop(cx, b),
@@ -788,7 +790,11 @@ impl<'p> T<'p> {
         let (v, vt) = self.expr(cx, &s.value)?;
         if let Expr::Slice(sl) = &*s.slice {
             if sl.step.is_some() {
-                return Err(self.unsupported(cx, e, "a slice with a step is not supported"));
+                return Err(self.unsupported(
+                    cx,
+                    e,
+                    "a slice with a step is not supported: build it with a comprehension over range(start, stop, step)",
+                ));
             }
             let lo = match &sl.lower {
                 Some(x) => self.int(cx, x)?,

@@ -338,7 +338,9 @@ impl<'p> T<'p> {
             Stmt::Pass(_) => Ok((cur.to_string(), false)),
             Stmt::Expr(e) if matches!(&*e.value, Expr::StringLiteral(_)) => Ok((cur.to_string(), false)),
             Stmt::Assign(a) => {
-                let [target] = a.targets.as_slice() else { return Err(self.unsupported(cx, s, "chained assignment is not supported")) };
+                let [target] = a.targets.as_slice() else {
+                    return Err(self.unsupported(cx, s, "chained assignment is not supported: assign each name on its own line"));
+                };
                 // a tuple assigned from a tuple display: every value first, then every target
                 if let (Expr::Tuple(t), Expr::Tuple(v)) = (target, &*a.value)
                     && t.elts.len() == v.elts.len()
@@ -510,7 +512,11 @@ impl<'p> T<'p> {
             }
             Stmt::While(w) => {
                 if !w.orelse.is_empty() {
-                    return Err(self.unsupported(cx, s, "while ... else is not supported"));
+                    return Err(self.unsupported(
+                        cx,
+                        s,
+                        "while ... else is not supported: set a flag before break, and test it after the loop",
+                    ));
                 }
                 let name = self.fresh("While");
                 let params: Vec<String> = cx.bound.iter().map(|b| b.1.clone()).collect();
@@ -544,7 +550,11 @@ impl<'p> T<'p> {
             }
             Stmt::For(f) => {
                 if !f.orelse.is_empty() || f.is_async {
-                    return Err(self.unsupported(cx, s, "for ... else is not supported"));
+                    return Err(self.unsupported(
+                        cx,
+                        s,
+                        "for ... else is not supported: set a flag before break, and test it after the loop",
+                    ));
                 }
                 let (src, st) = self.expr(cx, &f.iter)?;
                 let seq = self.as_seq(cx, &f.iter, &src, &st)?;
@@ -570,12 +580,22 @@ impl<'p> T<'p> {
                 ));
                 Ok((format!("{name}({})", call(cur, "1").replacen(", q,", &format!(", {seq},"), 1)), true))
             }
-            Stmt::Try(_) => Err(self.unsupported(cx, s, "try is not supported in a body")),
+            Stmt::Try(_) => Err(self.unsupported(
+                cx,
+                s,
+                "try is not supported in a body: test with if what would raise; a raise outside try disables the step",
+            )),
             Stmt::With(_) => Err(self.unsupported(cx, s, "with is not supported in a body")),
-            Stmt::Match(_) => Err(self.unsupported(cx, s, "match is not supported in a body")),
-            Stmt::Global(_) | Stmt::Nonlocal(_) => Err(self.unsupported(cx, s, "global and nonlocal are not supported in a body")),
+            Stmt::Match(_) => Err(self.unsupported(cx, s, "match is not supported in a body: write it as if and elif")),
+            Stmt::Global(_) | Stmt::Nonlocal(_) => {
+                Err(self.unsupported(cx, s, "global and nonlocal are not supported in a body: keep the value in a State field"))
+            }
             Stmt::Import(_) | Stmt::ImportFrom(_) => Err(self.unsupported(cx, s, "import is not supported in a body")),
-            Stmt::FunctionDef(_) | Stmt::ClassDef(_) => Err(self.unsupported(cx, s, "a nested def or class is not supported in a body")),
+            Stmt::FunctionDef(_) | Stmt::ClassDef(_) => Err(self.unsupported(
+                cx,
+                s,
+                "a nested def or class is not supported in a body: define it at the top of the module, as a Pure function",
+            )),
             _ => Err(self.unsupported(cx, s, "this statement is not supported in a body")),
         }
     }
