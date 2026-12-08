@@ -24,15 +24,16 @@ Follow this loop whenever writing or editing a specification:
      ```sh
      python -m temporal_typing <path>
      ```
-   - For TypeScript, the front-end writes the models as a Temporal IR document, which Tanny checks:
+   - For TypeScript, with `temporal-typing` installed in the project (`npm install temporal-typing`), the same command checks a `.ts` file or a directory of them; Tanny reads each with the TypeScript front-end:
      ```sh
-     npx temporal-typing --ir <path.ts> > model.json && uvx tanny check --json model.json
+     uvx tanny check --json <path.ts>
      ```
 3. **Inspect the verdict (`PASS`, `FAIL`, `ERROR`)**:
-   - `PASS`: Confirm the state count is non-trivial and matches the intended reachable state space. Check `warnings` (`unannotated-mutator`, `symmetry-dropped`, `unused-domain`).
+   - `PASS`: Confirm the state count is non-trivial and matches the intended reachable state space. Check `warnings` (`unannotated-mutator`, `symmetry-dropped`, `unused-domain`, and Tanny's `never-taken`: an action no reachable state enables, so nothing it does was checked).
    - `FAIL`: Read the Python-level counterexample trace step by step. Inspect `kind` and `name` (`invariant`, `action-invariant`, `property`, `assumption`, `refinement`, `contract`, `deadlock`, `conformance`, `assertion`, `runtime`).
    - `ERROR`: Fix the declaration or model error using `kind` and `detail` (`missing-domain`, `level-error`, `no-init`, `unsupported`, etc.). Use `tanny translate <path> <model>` when debugging subtle TLA⁺ translation behaviour.
-4. **Preserve guarantees**: Never silence a `FAIL` by weakening an `Invariant`, `Property`, `Ensures`, or `Refines` clause, or by adding an artificial `state_constraint` that hides reachable bug states. Fix the specification or implementation root cause instead.
+4. **Show the specification can fail**: after the first `PASS` of a new specification, plant one bug (drop a guard, move a bound by one) and confirm Tanny gives `FAIL`, then undo it. A specification no bug can fail checks nothing.
+5. **Preserve guarantees**: Never silence a `FAIL` by weakening an `Invariant`, `Property`, `Ensures`, or `Refines` clause, or by adding an artificial `state_constraint` that hides reachable bug states. Fix the specification or implementation root cause instead. Weakening is the user's decision, not yours: a clause made weaker or removed, a model deleted, a domain with fewer values, or a new `state_constraint` or `Symmetry`. Ask first, and say it in the commit message.
 
 ## Vocabulary Quick Reference
 
@@ -54,6 +55,7 @@ Follow this loop whenever writing or editing a specification:
   - Spec only: `Action(lambda s, x: ...)` with a body of `...`; the predicate is the transition.
   - Code as spec: `Action()` with a real body; the body is the transition.
   - Checked implementation: `Action(lambda s, x: ...)` with a real body; Tanny checks the body conforms to the predicate, `Ensures`, `Modifies`, and the return `Where`.
+- **Write a predicate from what the action must do, not from its body**: take it from the docs, callers and tests before you read the body. A predicate that copies the body's branches agrees with every bug in them; when the body and what you found disagree, ask the user which is meant.
 - **Frames (`Modifies`)**: When `Modifies("a", "b")` is declared, all other `State` and `Ghost` variables are implicitly constrained to stay unchanged.
 - **Guards (`Requires`)**: A method's `Requires(...)` disables the action when false (it is not a failure). Raising an exception or failing an `assert` inside an enabled action body produces a `FAIL` (`runtime` or `assertion`).
 - **Pure helpers**: Annotate side-effect-free helper methods and functions with `-> Pure[T]` so clauses and actions can call them. Never mutate `self` in an unannotated method (`unannotated-mutator`).
