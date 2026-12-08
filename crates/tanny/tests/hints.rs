@@ -74,3 +74,11 @@ fn a_refusal_s_rewrite_is_checked() {
         assert_eq!(verdict, "PASS", "{rewrite}: {detail}");
     }
 }
+
+#[test]
+fn a_set_operator_with_another_kind_is_refused_naming_the_operator() {
+    // the comparison of members would refuse it too, saying less
+    let (verdict, detail) = check("", "a = frozenset({self.n}) - (self.n,)");
+    assert_eq!(verdict, "ERROR", "{detail}");
+    assert!(detail.contains("- of a set or dict and a value of another kind"), "{detail}");
+}
