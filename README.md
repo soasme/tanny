@@ -119,7 +119,7 @@ A directory is checked with each TypeScript file under it that imports from `tem
 
 ## Usage
 
-`tanny` provides four subcommands: `check`, `translate`, `mcp`, and `diff`.
+`tanny` provides five subcommands: `check`, `translate`, `mcp`, `diff`, and `skill`.
 
 ### `tanny check`
 
@@ -193,6 +193,14 @@ Name each model a later `tanny check --json` report checks less than an earlier 
 
 ```sh
 tanny diff base.json head.json
+```
+
+### `tanny skill`
+
+Print the agent skill of the Temporal Typing release this Tanny checks, so an agent reads the one that matches the tools it runs; `tanny skill references/patterns.md` prints a file it links to:
+
+```sh
+tanny skill
 ```
 
 ## Verdicts and Exit Codes

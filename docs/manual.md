@@ -57,6 +57,7 @@ Commands:
   translate  Print the TLA+ a model is checked as
   mcp        Run a Model Context Protocol (MCP) server over stdio
   diff       Name what a check --json report checks less than an earlier one
+  skill      Print the agent skill for this version: SKILL.md, or a file it links to
   help       Print this message or the help of the given subcommand(s)
 
 Options:
@@ -162,6 +163,18 @@ new warning. It exits `0` when there is nothing to name, `1` when there
 is, and `2` when a report cannot be read. In CI, check the base branch and
 the pull request each with `--json`, then diff the two reports, so a
 review sees what the pull request stopped checking.
+
+### `tanny skill`
+
+Print the agent skill for writing and checking specifications: the one of
+the Temporal Typing release this Tanny checks, so an agent reads the skill
+that matches the tools it runs. With a file `SKILL.md` links to, print that
+file:
+
+```sh
+tanny skill
+tanny skill references/patterns.md
+```
 
 ## File Discovery and Import Resolution
 

@@ -23,6 +23,8 @@ pub enum Command {
     Mcp,
     /// Name what a check --json report checks less than an earlier one.
     Diff(DiffArgs),
+    /// Print the agent skill for this version: SKILL.md, or a file it links to.
+    Skill(SkillArgs),
 }
 
 #[derive(Debug, Args)]
@@ -68,4 +70,10 @@ pub struct DiffArgs {
     pub base: PathBuf,
     /// The later report.
     pub head: PathBuf,
+}
+
+#[derive(Debug, Args)]
+pub struct SkillArgs {
+    /// A file SKILL.md links to, as `references/patterns.md`.
+    pub file: Option<String>,
 }

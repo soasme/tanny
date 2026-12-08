@@ -38,6 +38,9 @@ by the task and do not require repeated confirmation.
 * The conformance suite is temporal-typing's, pinned as a submodule at a
   release. A verdict tanny gives that the suite does not expect is a bug in
   tanny, unless it is listed in `scripts/conformance.py`'s `KNOWN` with why.
+* `crates/tanny/skill` is the pinned suite's `skills/temporal-typing`,
+  which `tanny skill` prints; when the pin moves, copy it over (a test
+  checks they are the same).
 * Manyan is a crates.io dependency (`manyan`), pinned to a release.
 * A translation Manyan rejects is tanny's bug: an ERROR `internal`, never
   the user's FAIL.

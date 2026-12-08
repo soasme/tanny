@@ -7,6 +7,7 @@ mod check;
 mod diff;
 mod ir;
 mod mcp;
+mod skill;
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
@@ -15,5 +16,6 @@ fn main() -> ExitCode {
         Command::Translate(args) => check::translate(&args),
         Command::Mcp => mcp::serve(),
         Command::Diff(args) => diff::diff(&args),
+        Command::Skill(args) => skill::print(&args),
     }
 }
