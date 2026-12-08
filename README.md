@@ -105,7 +105,7 @@ Each `Model(...)` discovered in the input paths receives one verdict (`PASS`, `F
 
 ### TypeScript
 
-Tanny checks a `.ts` file as the [Temporal IR](https://github.com/soasme/temporal-typing/blob/main/docs/ir.md) document that Temporal Typing's TypeScript front-end writes of it. The front-end type-checks the file with TypeScript's compiler. Install it in the project (`npm install temporal-typing`), and Tanny runs the `node_modules/.bin/temporal-typing` above the file, else the `temporal-typing` on `PATH`; `TANNY_TYPESCRIPT` names another command:
+Tanny checks a `.ts` file as the [Temporal IR](https://github.com/soasme/temporal-typing/blob/main/docs/ir.md) document that Temporal Typing's TypeScript front-end writes of it. The front-end type-checks the file with TypeScript's compiler. Install it in the project (`npm install temporal-typing`), and Tanny runs the `node_modules/.bin/temporal-typing` above the file, else the `temporal-typing` on `PATH`; `TANNY_TYPESCRIPT` names another command. That command is the project's own code, as its `npm` dependencies are: check a TypeScript file only in a checkout you would run `npm install` in.
 
 ```sh
 tanny check typescript/examples/hour_clock.ts
