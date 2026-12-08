@@ -20,7 +20,7 @@ COV = $(OBJ)/cov
 # the share of tanny's code regions the layers run, below which coverage fails
 FLOOR = 89
 
-.PHONY: check test lint conformance oracle tla tla-oracle fuzz bench bench-check release coverage wasm test-javascript build-docs deploy-docs
+.PHONY: check test lint conformance oracle guards tla tla-oracle fuzz bench bench-check release coverage wasm test-javascript build-docs deploy-docs
 
 check: lint test conformance oracle tla
 
@@ -46,6 +46,11 @@ oracle: release
 	$(PY) tests/fuzz.py matrix $(TANNY)
 	$(PY) tests/fuzz.py diff $(TANNY) --runs $(RUNS) --seed $(SEED)
 	$(PY) tests/fuzz.py frontend $(TANNY) --runs 0
+
+# each refusal switched off in turn, in a worktree of HEAD: each must be
+# found by conformance or the oracle; slow, run it now and then
+guards:
+	python3 tests/guards.py $(RUNS)
 
 # longer: make fuzz RUNS=5000 SEED=7
 fuzz: release

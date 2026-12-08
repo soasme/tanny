@@ -9,6 +9,7 @@ that claim against something Tanny does not share code with.
 | conformance | `make conformance` | the verdicts Temporal Typing's suite states, and Tanny's own regressions |
 | oracle | `make oracle` | Python itself: `tests/reference.py` runs each model's code in CPython |
 | fuzz | `make fuzz RUNS=5000 SEED=n` | the oracle on random specifications, and mutants that must not crash |
+| guards | `make guards` | conformance, the oracle and its tests again, with each refusal switched off: each must be found |
 | TLA⁺ models | `make tla`, `make tla-oracle` | models of Tanny's logic, with bugs planted that each must catch |
 | benchmark | `make bench`, `make bench-check` | its own last report, with TLC counting the states |
 | coverage | `make coverage` | which of Tanny's code the layers above run at all |
@@ -68,7 +69,18 @@ property, fairness, refinement, symmetry, more than 20000 states) it says.
 
 A case that differs is saved to `.obj/fuzz/`, with why, for `replay`.
 
-## Coverage
+## Guards
+
+A test that passes cannot tell a refusal deleted. `tests/guards.py` lists
+the refusals that keep a construct from a meaning that is not Python's
+(two kinds compared, an unhashable key, a local shared with the state
+changed in place, ...) and switches each off in turn, in a worktree of
+HEAD, then runs conformance, the oracle and its tests: each must be found. It takes
+about a minute a guard, so run it now and then, not with each change. A
+refusal added for a construct Python gives another meaning goes in the
+list.
+
+
 
 `make coverage` builds Tanny for llvm-cov (rustc's LLVM: Homebrew's
 `llvm`, or `LLVM=dir/`), runs conformance, the oracle and the front-end's
@@ -122,6 +134,10 @@ TLC checks each of Tanny's translations and must count the same states.
 - **An internal error.** Always Tanny's bug: Manyan refused what Tanny
   wrote. `tanny translate FILE MODEL` gives the TLA⁺; TLC on it, with
   `Py.tla` beside, names the expression Manyan only calls an exception.
+- **A guard is not found.** Nothing tests what it refuses: write the
+  construct in a model of `tests/regress/` that the guard refuses and
+  Tanny gives another verdict without it. If nothing can reach the guard,
+  delete it, or list it in `EXPECTED_MISSED` with why.
 - **A mutant is not found.** The model no longer covers that rule: widen
   its shapes or its domains.
 - **WebAssembly differs.** The same code, built for another machine: what
