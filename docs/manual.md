@@ -56,6 +56,7 @@ Commands:
   check      Check every model in the files and directories given
   translate  Print the TLA+ a model is checked as
   mcp        Run a Model Context Protocol (MCP) server over stdio
+  diff       Name what a check --json report checks less than an earlier one
   help       Print this message or the help of the given subcommand(s)
 
 Options:
@@ -139,6 +140,28 @@ The server exposes two tools whose `structuredContent` is the same report as `--
 
 - `check`: `paths`, with optional `root`, `models`, and `workers`.
 - `translate`: `path`, with optional `root` and `model`.
+
+### `tanny diff`
+
+A specification can be weakened and still PASS. `tanny diff` reads two
+`tanny check --json` reports, an earlier and a later one, and names each
+model that passed in the earlier one and is checked less in the later one:
+
+```sh
+tanny diff base.json head.json
+```
+
+```text
+specs/bank_account.py::small_account_model  deposit.amount lost 2, 3
+specs/bank_account.py::small_account_model  bounded by state_constraint now
+```
+
+It names a model that is no longer checked or no longer passes, a domain
+value that is gone, a `state_constraint` or `Symmetry` that is new, and a
+new warning. It exits `0` when there is nothing to name, `1` when there
+is, and `2` when a report cannot be read. In CI, check the base branch and
+the pull request each with `--json`, then diff the two reports, so a
+review sees what the pull request stopped checking.
 
 ## File Discovery and Import Resolution
 
@@ -293,7 +316,7 @@ With `--json`, `tanny check` prints a single JSON object to stdout (formal JSON 
 | `verdicts[].warnings` | `string[]` | Deduplicated warning codes associated with the model. |
 | `verdicts[].trace` | `string[]` | Counterexample steps in Python syntax (`FAIL` only; empty otherwise). |
 | `verdicts[].steps` | `object[]`, absent if empty | For a model of a Temporal IR document, the counterexample as IR values: each step's `action` (`null` for the initial state), its `args` and the `state` after it. A front-end reads it back to replay the trace as a test. |
-| `verdicts[].checked` | `object`, `PASS` only | What the `PASS` checked: `states`, the `domains` by `action.parameter` with each value as the source language prints it, whether a state constraint `bounded` the search, and the `symmetry` sets applied. |
+| `verdicts[].checked` | `object`, `PASS` only | What the `PASS` checked: `states`, the `domains` by `action.parameter` with each value as the source language prints it, whether a state constraint `bounded` the search, and the `symmetry` sets applied. `tanny diff` compares it. |
 
 ### Translate Schema (`v1`)
 

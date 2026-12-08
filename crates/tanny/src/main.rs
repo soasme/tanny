@@ -4,6 +4,7 @@ use clap::Parser;
 use tanny_cli::{Cli, Command};
 
 mod check;
+mod diff;
 mod ir;
 mod mcp;
 
@@ -13,5 +14,6 @@ fn main() -> ExitCode {
         Command::Check(args) => check::check(&args),
         Command::Translate(args) => check::translate(&args),
         Command::Mcp => mcp::serve(),
+        Command::Diff(args) => diff::diff(&args),
     }
 }

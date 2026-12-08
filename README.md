@@ -119,7 +119,7 @@ A directory is checked with each TypeScript file under it that imports from `tem
 
 ## Usage
 
-`tanny` provides three subcommands: `check`, `translate`, and `mcp`.
+`tanny` provides four subcommands: `check`, `translate`, `mcp`, and `diff`.
 
 ### `tanny check`
 
@@ -185,6 +185,14 @@ Run Tanny as a [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) 
     }
   }
 }
+```
+
+### `tanny diff`
+
+Name each model a later `tanny check --json` report checks less than an earlier one: a model no longer checked or no longer passing, a domain that lost values, a new `state_constraint` or `Symmetry`, a new warning. It exits 1 when it names any:
+
+```sh
+tanny diff base.json head.json
 ```
 
 ## Verdicts and Exit Codes

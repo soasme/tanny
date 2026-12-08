@@ -21,6 +21,8 @@ pub enum Command {
     Translate(TranslateArgs),
     /// Run a Model Context Protocol (MCP) server over stdio.
     Mcp,
+    /// Name what a check --json report checks less than an earlier one.
+    Diff(DiffArgs),
 }
 
 #[derive(Debug, Args)]
@@ -58,4 +60,12 @@ pub struct TranslateArgs {
     /// Give each model's TLA+, or what refused it, as JSON.
     #[arg(long)]
     pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct DiffArgs {
+    /// The earlier report, as `tanny check --json` gave it.
+    pub base: PathBuf,
+    /// The later report.
+    pub head: PathBuf,
 }
