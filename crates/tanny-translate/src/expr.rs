@@ -1310,7 +1310,8 @@ impl<'p> T<'p> {
                                 return Err(self.unsupported(cx, e, message));
                             }
                             None if f.opaque => {
-                                return Err(self.unsupported(cx, e, "an opaque function is called only from an action's body"));
+                                let message = format!("{n} is opaque: an opaque function is called only from an action's body");
+                                return Err(self.unsupported(cx, e, message));
                             }
                             None => {}
                         }

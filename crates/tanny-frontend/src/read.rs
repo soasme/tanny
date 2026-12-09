@@ -1380,7 +1380,7 @@ impl Reader {
                 _ => ("unsupported", loc.clone(), format!("{name}: {m}")),
             }),
             _ => clauses.iter().find_map(|c| {
-                let (m, _) = self.lib_call(file, c).filter(|(m, _)| !CLAUSES.contains(&m.as_str()))?;
+                let (m, _) = self.lib_call(file, c).filter(|(m, _)| !CLAUSES.contains(&m.as_str()) && m != "Opaque")?;
                 Some(("misplaced-clause", self.loc(file, c.range().start()), format!("{m}(...) is not metadata a type takes")))
             }),
         };
@@ -1453,6 +1453,11 @@ impl Reader {
                         self.diag(code, at, message, unit.clone());
                     }
                     modifies = Some(names)
+                }
+                "Opaque" => {
+                    let l = self.loc(file, c.range().start());
+                    let message = "Opaque marks a module-level function's return type, not a method's".to_string();
+                    self.diag("misplaced-clause", l, message, unit.clone());
                 }
                 other => {
                     let l = self.loc(file, c.range().start());
@@ -1737,7 +1742,7 @@ impl Reader {
                         self.diag(
                             "bad-model",
                             at,
-                            format!("{named} is opaque: its contract is trusted, and there is nothing to check"),
+                            format!("{named} is opaque: its contract is trusted, so there is nothing to check"),
                             unit,
                         );
                         self.program.models.push(model);
@@ -1938,7 +1943,8 @@ impl Reader {
                         let written = self.files[file].source[e.range()].to_string();
                         match q.as_ref().and_then(|q| self.program.function(q)) {
                             Some(f) if f.opaque => {
-                                let message = format!("{written} is opaque: a call to it is taken by its contract, which is trusted");
+                                let message =
+                                    format!("{written} is opaque: its calls are by its contract already, which is trusted, not checked");
                                 self.diag("bad-model", at, message, unit.clone());
                             }
                             Some(f) if !f.requires.is_empty() || !f.ensures.is_empty() => {
@@ -1953,7 +1959,7 @@ impl Reader {
                                 self.program.diagnostics.iter().any(|d| d.severity == Severity::Error && d.unit.as_ref() == Some(q))
                             }) => {}
                             _ => {
-                                let message = format!("by_contract names {written}, which is not a function with Requires or Ensures");
+                                let message = format!("{written} has no Requires or Ensures, so it is no contract");
                                 self.diag("bad-model", at, message, unit.clone());
                             }
                         }
