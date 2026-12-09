@@ -158,8 +158,10 @@ specs/bank_account.py::small_account_model  bounded by state_constraint now
 ```
 
 It names a model that is no longer checked or no longer passes, a domain
-value that is gone, a `state_constraint` or `Symmetry` that is new, and a
-new warning. It exits `0` when there is nothing to name, `1` when there
+value that is gone, a `state_constraint` or `Symmetry` that is new, a new
+warning, and lines no reachable state runs now (`never runs specs/a.py:12
+now`). Lines are compared by number, so these are named only when there
+are more of them than before: an edit that only moves lines names none. It exits `0` when there is nothing to name, `1` when there
 is, and `2` when a report cannot be read. In CI, check the base branch and
 the pull request each with `--json`, then diff the two reports, so a
 review sees what the pull request stopped checking.
@@ -210,6 +212,23 @@ Every obligation in the model held across all reachable states. The detail line 
 - `bounded by state_constraint` if the model declares a `state_constraint`.
 - `symmetry of <constants>` if symmetry reduction was applied.
 - `never taken: <actions>` for each action no reachable state enables, as Kani's vacuity check finds an assertion no run reaches: the `PASS` says nothing of them, which is often a `Requires` too strong. The verdict warns `never-taken`.
+- `never run: <file>:<line>, <line>, ...` for each line of a Python action's body that no reachable state runs: the `PASS` says nothing of it either, which is often a domain too small to reach a branch. The verdict warns `never-run`, and `checked.unreached` lists the lines.
+
+A line *runs* when the check evaluates a statement on it while it computes
+the successors of a reachable state: the action's `Requires` held there,
+and the body ran as far as the statement. A statement before a `raise` runs
+even though the raise then disables the step; a branch, a loop's body or a
+statement after a `return` that no such state gets to does not. Each
+statement of the model's own actions is marked, a compound one (`if`,
+`for`, `while`) on its first line, each statement of its branches and body
+on its own; a line runs if any statement on it does. Lines of an action
+that is never taken are not listed: `never taken` names the action. The
+bodies of `Pure` methods and functions an action calls, and of the
+specifications it refines, are not marked, and neither is a model of a
+Temporal IR document or TypeScript file, whose statements have no line of
+their own. Like the states, it is a fact of the model's bounds: a line the
+domains or a `state_constraint` keep from running may run with larger ones.
+The check finds both warnings in the same run as the verdict.
 
 If non-fatal warnings were attached to the model, ` (warns code1, code2)` is appended.
 
@@ -281,6 +300,7 @@ Diagnostics are reported either as an `ERROR` verdict's `kind` or in a verdict's
 | `unannotated-mutator` | A method without an `Action` annotation mutates `self` state or calls mutating methods on state variables. |
 | `symmetry-dropped` | A `Symmetry` declaration was ignored because symmetry reduction is unsound for the model (for example, when checking temporal properties). |
 | `never-taken` | A `PASS` whose model has an action no reachable state enables; the detail names it. |
+| `never-run` | A `PASS` whose model has a line of an action's body that no reachable state runs; the detail and `checked.unreached` name it. |
 
 ## JSON Output
 
@@ -329,7 +349,7 @@ With `--json`, `tanny check` prints a single JSON object to stdout (formal JSON 
 | `verdicts[].warnings` | `string[]` | Deduplicated warning codes associated with the model. |
 | `verdicts[].trace` | `string[]` | Counterexample steps in Python syntax (`FAIL` only; empty otherwise). |
 | `verdicts[].steps` | `object[]`, absent if empty | The counterexample as Temporal IR values (temporal-typing docs/ir.md §2), of a Python model as of an IR one: each step's `action` (`null` for the initial state), its `args` and the `state` after it. A Python `tuple[T, ...]` and `list[T]` are each a `seq`, a `set` and `frozenset` a `set`, a `dict` a `map`, a `ModelValue` a `model`, and `None` `null`: the replay reads which one from the class's annotations. A front-end reads it back to replay the trace as a test. Absent when a value of the trace is not an IR value. |
-| `verdicts[].checked` | `object`, `PASS` only | What the `PASS` checked: `states`, the `domains` by `action.parameter` with each value as the source language prints it, whether a state constraint `bounded` the search, and the `symmetry` sets applied. `tanny diff` compares it. |
+| `verdicts[].checked` | `object`, `PASS` only | What the `PASS` checked: `states`, the `domains` by `action.parameter` with each value as the source language prints it, whether a state constraint `bounded` the search, the `symmetry` sets applied, and, absent if none, the lines of action bodies no reachable state runs, `unreached`, sorted, as `file:line`. `tanny diff` compares it. |
 
 ### Translate Schema (`v1`)
 

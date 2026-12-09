@@ -97,7 +97,12 @@
               "additionalProperties": { "type": "array", "items": { "type": "string" } }
             },
             "bounded": { "type": "boolean", "description": "Whether a state_constraint bounded the search." },
-            "symmetry": { "type": "array", "description": "The symmetry sets applied.", "items": { "type": "string" } }
+            "symmetry": { "type": "array", "description": "The symmetry sets applied.", "items": { "type": "string" } },
+            "unreached": {
+              "type": "array",
+              "description": "The lines of a Python model's action bodies that no reachable state runs, sorted, as `<path>:<line>`; absent when none.",
+              "items": { "type": "string" }
+            }
           }
         }
       }

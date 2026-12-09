@@ -243,6 +243,7 @@ fn verdict(doc: &Document, model: &Model, workers: u32) -> Verdict {
         bounded: model.state_constraint.is_some(),
         symmetry: model.symmetry.clone(),
         show: Rc::new(show),
+        marked: None,
     };
     judged(&mut v, &job, workers);
     v

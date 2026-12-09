@@ -196,3 +196,58 @@ fn a_python_counterexample_s_steps_are_ir_values_of_its_trace() {
         })
     );
 }
+
+const CLOCK: &str = r#"
+from dataclasses import dataclass
+from typing import Annotated
+
+from temporal_typing import Action, Invariant, Model, State, spec
+
+
+@spec(in_range=Invariant(lambda s: 1 <= s.hr <= 12))
+@dataclass
+class HourClock:
+    hr: State[int] = 1
+
+    def tick(self, k: int) -> Annotated[None, Action()]:
+        if self.hr + k > 12:
+            self.hr = self.hr + k - 12
+        elif k > 5:
+            raise ValueError("too far")
+        else:
+            for _ in range(k):
+                self.hr += 1
+
+
+short = Model(HourClock, domains={int: range(1, 3)}, check_deadlock=False)
+full = Model(HourClock, domains={int: range(1, 7)}, check_deadlock=False)
+"#;
+
+#[test]
+fn a_line_of_an_action_no_reachable_state_runs_is_a_warning_of_its_pass() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("clock.py");
+    std::fs::write(&path, CLOCK).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_tanny")).args(["check", "--json", "clock.py"]).current_dir(dir.path()).output().unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let (short, full) = (&json["verdicts"][0], &json["verdicts"][1]);
+    assert_eq!(short["detail"], "12 states; tick.k ∈ {1, 2}; never run: clock.py:17");
+    assert_eq!(short["warnings"], serde_json::json!(["never-run"]));
+    assert_eq!(short["checked"]["unreached"], serde_json::json!(["clock.py:17"]));
+    // k = 6 from a state at most 6 raises: each line runs
+    assert_eq!(full["detail"], "12 states; tick.k ∈ 1..6");
+    assert_eq!(full["warnings"], serde_json::json!([]));
+    assert!(full["checked"].get("unreached").is_none(), "{full}");
+}
+
+#[test]
+fn a_translation_marks_no_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("clock.py");
+    std::fs::write(&path, CLOCK).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_tanny")).args(["translate"]).arg(&path).arg("short").output().unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(0), "{text}");
+    assert!(!text.contains("tanny-run") && !text.contains("TLCGet"), "{text}");
+}

@@ -51,6 +51,9 @@ pub(crate) struct Cx<'a> {
     /// The type a `return` gives.
     pub returns: Type,
     pub path: std::path::PathBuf,
+    /// The action whose statements here are marked as run: in the model's
+    /// own action bodies, in a marked translation.
+    pub marked: Option<String>,
 }
 
 impl<'a> Cx<'a> {

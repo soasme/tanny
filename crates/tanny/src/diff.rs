@@ -1,8 +1,8 @@
 //! `tanny diff`: what a later report checks less than an earlier one.
 //!
 //! A specification can be weakened and still PASS: a domain with fewer
-//! values, a state constraint, a symmetry, a model deleted. Each is named
-//! here, so that a review sees it.
+//! values, a state constraint, a symmetry, a model deleted, a line of an
+//! action no state runs. Each is named here, so that a review sees it.
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -79,6 +79,12 @@ fn weakened(base: &Report, head: &Report) -> Vec<String> {
         }
         for s in hc.symmetry.iter().filter(|s| !bc.symmetry.contains(s)) {
             out.push(format!("{id}  symmetry of {s} now"));
+        }
+        // more lines unrun: those unrun before, as numbered, are not named
+        // again; an edit that only moves lines names none
+        let new: Vec<&str> = hc.unreached.iter().filter(|l| !bc.unreached.contains(l)).map(String::as_str).collect();
+        if hc.unreached.len() > bc.unreached.len() && !new.is_empty() {
+            out.push(format!("{id}  never runs {} now", new.join(", ")));
         }
     }
     out

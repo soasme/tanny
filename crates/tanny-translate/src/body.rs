@@ -214,6 +214,7 @@ impl<'p> T<'p> {
             let (e, stops) = self.stmt(&mut here, s, &cur)?;
             cx.locals = here.locals;
             cx.fresh = here.fresh;
+            let e = self.mark(cx, s, e);
             if e == cur {
                 continue;
             }
@@ -224,6 +225,16 @@ impl<'p> T<'p> {
             may_stop |= stops;
         }
         Ok(if lets.is_empty() { cur } else { format!("LET {} IN {cur}", lets.join("\n      ")) })
+    }
+
+    /// The statement `s`, whose record is `e`, marked as run where it is
+    /// marked: the first time it is evaluated it prints its mark.
+    fn mark(&self, cx: &Cx, s: &Stmt, e: String) -> String {
+        let (Some(marks), Some(action)) = (&self.marks, &cx.marked) else { return e };
+        marks.borrow_mut().push((action.clone(), self.program.locate(&cx.path, s.range().start().to_usize())));
+        let k = marks.borrow().len();
+        let m = self.fresh("m");
+        format!("LET {m} == {e} IN IF TLCGet({k}) = 1 \\/ (PrintT(\"tanny-run|{k}\") /\\ TLCSet({k}, 1)) THEN {m} ELSE {m}")
     }
 
     /// `n` is assigned a value of type `ty`: from here on it is a known name,

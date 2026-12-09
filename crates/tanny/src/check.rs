@@ -77,6 +77,9 @@ pub struct Checked {
     pub domains: BTreeMap<String, Vec<String>>,
     pub bounded: bool,
     pub symmetry: Vec<String>,
+    /// The lines of action bodies no reachable state runs, as `path:line`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unreached: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -272,7 +275,10 @@ fn verdict(program: &Program, model: &Model, workers: u32) -> Verdict {
             return v;
         }
     };
-    let job = Job::python(t, program, model);
+    let mut job = Job::python(t, program, model);
+    job.marked = tanny_translate::translate_marked(program, model)
+        .ok()
+        .map(|m| Marked { marks: m.marks.iter().map(|(a, l)| (a.clone(), (relative(&l.path), l.line))).collect(), modules: m.modules });
     judged(&mut v, &job, workers);
     v
 }
@@ -296,6 +302,16 @@ pub(crate) struct Job {
     pub domains: Vec<(String, Vec<String>)>,
     pub bounded: bool,
     pub symmetry: Vec<String>,
+    /// Of a Python model, its translation with each statement of its
+    /// action bodies marked.
+    pub marked: Option<Marked>,
+}
+
+#[derive(Clone)]
+pub(crate) struct Marked {
+    pub modules: Vec<(String, String)>,
+    /// Each mark's action, file and line, by register.
+    pub marks: Vec<(String, (String, usize))>,
 }
 
 /// How a TLA⁺ value is printed in the source language's terms.
@@ -355,16 +371,17 @@ impl Job {
             bounded: model.state_constraint.is_some(),
             symmetry: model.symmetry.clone(),
             show: Rc::new(PythonShow { t, params }),
+            marked: None,
         }
     }
 }
 
 /// Run the job and give the verdict it finds.
 pub(crate) fn judged(v: &mut Verdict, t: &Job, workers: u32) {
-    let (outcome, taken) = match taken_job(t).map(|job| run(&job, workers)) {
+    let (outcome, seen) = match taken_job(t).map(|job| run(&job, workers)) {
         Some(Ok(o)) if matches!(o.status, Status::Ok | Status::Safety | Status::Liveness | Status::Deadlock) => {
-            let taken = taken(&o.output);
-            (Ok(o), Some(taken))
+            let seen = (printed(&o.output, "tanny-taken"), printed(&o.output, "tanny-run"));
+            (Ok(o), Some(seen))
         }
         _ => (run(t, workers), None),
     };
@@ -372,12 +389,20 @@ pub(crate) fn judged(v: &mut Verdict, t: &Job, workers: u32) {
         Ok(outcome) => {
             judge(v, t, &outcome);
             if v.verdict == "PASS"
-                && let Some(taken) = taken
+                && let Some((taken, ran)) = seen
             {
                 let idle: Vec<String> = t.actions.iter().map(|(_, a)| a.clone()).filter(|a| !taken.contains(a)).collect();
                 if !idle.is_empty() {
                     v.detail.push_str(&format!("; never taken: {}", idle.join(", ")));
                     v.warnings.push("never-taken".into());
+                }
+                let unreached = unreached(t, &taken, &ran);
+                if !unreached.is_empty() {
+                    v.detail.push_str(&format!("; never run: {}", lines(&unreached)));
+                    v.warnings.push("never-run".into());
+                    if let Some(c) = &mut v.checked {
+                        c.unreached = unreached.iter().map(|(f, l)| format!("{f}:{l}")).collect();
+                    }
                 }
             }
             // a failure in what is checked is named for it: the contract, or the
@@ -498,8 +523,18 @@ fn probe_actions(t: &Job, last: &manyan::Value, failed: impl Fn(&manyan::Outcome
     None
 }
 
+/// The job that also prints each action the first time a reachable state
+/// enables it, and each statement marked the first time it runs: registers
+/// 1 to the marks' count are the marks', the actions' after them.
 fn taken_job(t: &Job) -> Option<Job> {
     let mut job = t.clone();
+    let marks = match &t.marked {
+        Some(m) => {
+            job.modules = m.modules.clone();
+            m.marks.len()
+        }
+        None => 0,
+    };
     let main = &mut job.modules[0].1;
     let body = main.trim_end().strip_suffix("====")?;
     let seen: Vec<String> = t
@@ -507,18 +542,42 @@ fn taken_job(t: &Job) -> Option<Job> {
         .iter()
         .enumerate()
         .map(|(i, (_, a))| {
-            let k = i + 1;
+            let k = marks + i + 1;
             format!("    /\\ (TLCGet({k}) = 1 \\/ ~ENABLED Step_{a} \\/ (PrintT(\"tanny-taken|{a}\") /\\ TLCSet({k}, 1)))")
         })
         .collect();
-    let set: String = (1..=t.actions.len()).map(|k| format!("ASSUME TLCSet({k}, 0)\n")).collect();
+    let set: String = (1..=marks + t.actions.len()).map(|k| format!("ASSUME TLCSet({k}, 0)\n")).collect();
     *main = format!("{body}{set}TannySeen ==\n    /\\ TRUE\n{}\n====\n", seen.join("\n"));
     job.cfg = format!("{}\nINVARIANT TannySeen\n", t.cfg);
     Some(job)
 }
 
-fn taken(output: &str) -> Vec<String> {
-    output.split("\"tanny-taken|").skip(1).filter_map(|r| r.split_once('"')).map(|(a, _)| a.to_string()).collect()
+/// What the job's `PrintT("tag|what")` printed: each `what`.
+fn printed(output: &str, tag: &str) -> Vec<String> {
+    output.split(&format!("\"{tag}|")).skip(1).filter_map(|r| r.split_once('"')).map(|(a, _)| a.to_string()).collect()
+}
+
+/// The lines of the actions taken that no mark printed of ran: a line runs
+/// where any statement on it does. An action never taken is named as one.
+/// Sorted, each once.
+fn unreached(t: &Job, taken: &[String], ran: &[String]) -> Vec<(String, usize)> {
+    let Some(Marked { marks, .. }) = &t.marked else { return Vec::new() };
+    let ran: Vec<&(String, usize)> =
+        marks.iter().enumerate().filter(|(i, _)| ran.contains(&(i + 1).to_string())).map(|(_, (_, l))| l).collect();
+    let mut out: Vec<(String, usize)> =
+        marks.iter().filter(|(a, l)| taken.contains(a) && !ran.contains(&l)).map(|(_, l)| l.clone()).collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Lines as a verdict shows them: `a.py:3, 7, b.py:2`.
+fn lines(ls: &[(String, usize)]) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for (i, (f, l)) in ls.iter().enumerate() {
+        out.push(if i > 0 && ls[i - 1].0 == *f { l.to_string() } else { format!("{f}:{l}") });
+    }
+    out.join(", ")
 }
 
 /// The message of the first `Assert` tanny's translation failed:
@@ -560,8 +619,13 @@ fn judge(v: &mut Verdict, t: &Job, o: &manyan::Outcome) {
             v.trace.clear();
             v.steps.clear();
             let states = o.distinct.unwrap_or(0);
-            v.checked =
-                Some(Checked { states, domains: t.domains.iter().cloned().collect(), bounded: t.bounded, symmetry: t.symmetry.clone() });
+            v.checked = Some(Checked {
+                states,
+                domains: t.domains.iter().cloned().collect(),
+                bounded: t.bounded,
+                symmetry: t.symmetry.clone(),
+                unreached: Vec::new(),
+            });
             let mut parts = vec![format!("{states} states")];
             if !t.domains.is_empty() {
                 let shown: Vec<String> = t.domains.iter().map(|(k, vs)| format!("{k} ∈ {}", domain(vs))).collect();

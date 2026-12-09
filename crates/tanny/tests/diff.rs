@@ -70,3 +70,30 @@ fn a_model_gone_is_named() {
     assert_eq!(out.status.code(), Some(1), "{text}");
     assert!(text.contains("::model  no longer checked"), "{text}");
 }
+
+#[test]
+fn a_line_no_state_runs_now_is_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = report(dir.path(), "base.json", SPEC);
+    // no k is past 3: the raise for one never runs
+    let head = report(
+        dir.path(),
+        "head.json",
+        &SPEC.replace("raise ValueError(\"full\")", "raise ValueError(\"full\")\n        if k > 3:\n            raise ValueError(\"big\")"),
+    );
+    let out = tanny(&["diff".as_ref(), &base, &head]);
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(1), "{text}");
+    assert!(text.contains("::model  warns never-run"), "{text}");
+    assert!(text.contains("counter.py:17 now"), "{text}");
+    // lines only moved: none is named
+    let moved = report(
+        dir.path(),
+        "moved.json",
+        &SPEC
+            .replace("raise ValueError(\"full\")", "raise ValueError(\"full\")\n        if k > 3:\n            raise ValueError(\"big\")")
+            .replace("class Counter:", "class Counter:\n    \"\"\"A counter.\"\"\"\n"),
+    );
+    let out = tanny(&["diff".as_ref(), &head, &moved]);
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stdout));
+}

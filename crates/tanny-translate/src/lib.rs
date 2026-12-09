@@ -59,6 +59,11 @@ pub struct Translation {
     pub actions: Vec<(String, String)>,
     /// The action parameters' domains, as the verdict shows them.
     pub domains: Vec<(String, Vec<Value>)>,
+    /// Of a marked translation, each statement of an action body that
+    /// `PrintT("tanny-run|k")` and `TLCSet(k, 1)` mark as run, the first
+    /// time it is, at `k - 1`: the action and where the statement is.
+    /// Registers 1 to `marks.len()` must start at 0.
+    pub marks: Vec<(String, Loc)>,
 }
 
 pub(crate) struct T<'p> {
@@ -69,6 +74,8 @@ pub(crate) struct T<'p> {
     functions: RefCell<Vec<String>>,
     function_errors: RefCell<Vec<Error>>,
     pub model_values: RefCell<BTreeSet<(String, String)>>,
+    /// The statements marked, in a marked translation.
+    pub marks: Option<RefCell<Vec<(String, Loc)>>>,
 }
 
 /// A model value or Python value as TLA⁺.
@@ -139,6 +146,16 @@ fn model_values_in(v: &Value, out: &mut BTreeSet<(String, String)>) {
 
 /// Translate a model that has no errors.
 pub fn translate(program: &Program, model: &Model) -> Result<Translation> {
+    translate_with(program, model, false)
+}
+
+/// The translation with each statement of the model's action bodies
+/// marked: the checker prints it the first time it runs (`Translation::marks`).
+pub fn translate_marked(program: &Program, model: &Model) -> Result<Translation> {
+    translate_with(program, model, true)
+}
+
+fn translate_with(program: &Program, model: &Model, marked: bool) -> Result<Translation> {
     let t = T {
         program,
         model,
@@ -147,6 +164,7 @@ pub fn translate(program: &Program, model: &Model) -> Result<Translation> {
         functions: RefCell::new(Vec::new()),
         function_errors: RefCell::new(Vec::new()),
         model_values: RefCell::new(BTreeSet::new()),
+        marks: marked.then(|| RefCell::new(Vec::new())),
     };
     let mut mv = BTreeSet::new();
     for (_, v) in &model.constants {
@@ -162,10 +180,11 @@ pub fn translate(program: &Program, model: &Model) -> Result<Translation> {
         model_values_in(v, &mut mv);
     }
     *t.model_values.borrow_mut() = mv;
-    let translation = match model.unit.as_ref().expect("a model without errors has a unit") {
+    let mut translation = match model.unit.as_ref().expect("a model without errors has a unit") {
         Unit::Spec(q) => t.spec_model(program.spec(q).expect("read"))?,
         Unit::Contract(q) => t.contract_model(program.function(q).expect("read"))?,
     };
+    translation.marks = t.marks.as_ref().map(RefCell::take).unwrap_or_default();
     // a function called that has no operator: its body's error is the model's
     match t.function_errors.into_inner().into_iter().next() {
         Some(e) => Err(e),
@@ -241,6 +260,7 @@ impl<'p> T<'p> {
             chooses: false,
             returns: crate::expr::ANY,
             path: path.to_path_buf(),
+            marked: None,
         }
     }
 
@@ -458,6 +478,7 @@ impl<'p> T<'p> {
         let mut cx = self.bind_params(self.cx(Some(spec), &a.loc.path, Mode::Body("st0".into())), &a.params, &locals);
         cx.returns = a.returns.clone();
         cx.assigned = locals.clone();
+        cx.marked = (self.model.unit == Some(Unit::Spec(spec.qualname.clone()))).then(|| a.name.clone());
         let start = self.start(&cx, var, &locals, &a.params);
         let b = self.lower_body(&mut cx, body)?;
         let run = format!("Run_{}", a.name);
@@ -678,6 +699,7 @@ impl<'p> T<'p> {
             model_values: self.model_values_list(),
             actions: spec.actions.iter().map(|a| (format!("A_{}", a.name), a.name.clone())).collect(),
             domains,
+            marks: Vec::new(),
         })
     }
 
@@ -775,6 +797,7 @@ impl<'p> T<'p> {
             model_values: self.model_values_list(),
             actions: Vec::new(),
             domains: model.domains.clone(),
+            marks: Vec::new(),
         })
     }
 }

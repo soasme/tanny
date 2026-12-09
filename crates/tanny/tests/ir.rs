@@ -384,3 +384,13 @@ fn a_front_end_that_writes_no_document_is_an_error_saying_what_it_said() {
     assert_eq!(out.status.code(), Some(2), "{text}");
     assert!(text.contains("no-front-end") && text.contains("wrote no document: tsc: out of memory"), "{text}");
 }
+
+#[test]
+fn an_ir_model_s_lines_are_not_marked() {
+    // an IR statement has no line of its own: no never-run, unlike Python's
+    let (_, text) = check(&fixture("hour_clock.json"), &["--json", "-m", "ok"]);
+    let report: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let v = &report["verdicts"][0];
+    assert_eq!(v["verdict"], "PASS", "{v}");
+    assert!(v["checked"].get("unreached").is_none(), "{v}");
+}
