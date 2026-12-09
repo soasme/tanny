@@ -291,12 +291,17 @@ impl<'p> T<'p> {
                     Type::Seq { list: true, .. } => format!("PySetIx({base}, {}, {value})", self.int(cx, &s.slice)?),
                     _ => return Err(self.unsupported(cx, target, "only lists and dicts are assigned by subscript")),
                 };
-                if let Place::Local(n) = &place {
-                    let elem_ty = match bt.bare() {
-                        Type::Seq { elem, list } => Type::Seq { elem: Box::new(join((**elem).clone(), ty)), list: *list },
-                        other => other.clone(),
-                    };
-                    Self::set_local_type(cx, n, elem_ty);
+                // a state variable's item is of its declared type; a local's
+                // type grows by the value, checked where the local is stored
+                match (&place, bt.bare()) {
+                    (Place::State(_), Type::Dict(_, item) | Type::Seq { elem: item, .. }) => self.of_type(cx, target, item, &ty)?,
+                    (Place::Local(n), Type::Dict(key, item)) => {
+                        Self::set_local_type(cx, n, Type::Dict(key.clone(), Box::new(join((**item).clone(), ty))))
+                    }
+                    (Place::Local(n), Type::Seq { elem, list }) => {
+                        Self::set_local_type(cx, n, Type::Seq { elem: Box::new(join((**elem).clone(), ty)), list: *list })
+                    }
+                    _ => {}
                 }
                 Ok(format!("[{cur} EXCEPT !.{} = {new}]", place.field()))
             }
