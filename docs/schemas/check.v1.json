@@ -72,7 +72,7 @@
         },
         "steps": {
           "type": "array",
-          "description": "The trace as Temporal IR values (temporal-typing docs/ir.md §2), for a model of an IR document only: each step's action and arguments, and the state after it. A front-end reads it back to replay the trace as a test.",
+          "description": "The trace as Temporal IR values (temporal-typing docs/ir.md §2): each step's action and arguments, and the state after it. A front-end reads it back to replay the trace as a test. Absent when a value of the trace is not an IR value.",
           "items": {
             "type": "object",
             "required": ["action", "args", "state"],

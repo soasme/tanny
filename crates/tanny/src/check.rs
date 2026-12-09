@@ -60,8 +60,8 @@ pub struct Verdict {
     pub warnings: Vec<String>,
     pub trace: Vec<String>,
     /// The trace as values a front-end reads back (temporal-typing
-    /// docs/ir.md §8): each step's action and arguments, and the state after.
-    /// Only for an IR model.
+    /// docs/ir.md §2): each step's action and arguments, and the state after.
+    /// None where a value is not one.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<Step>,
     /// What a PASS checked, for `tanny diff` to compare.
@@ -272,7 +272,7 @@ fn verdict(program: &Program, model: &Model, workers: u32) -> Verdict {
             return v;
         }
     };
-    let job = Job::python(t, model);
+    let job = Job::python(t, program, model);
     judged(&mut v, &job, workers);
     v
 }
@@ -304,29 +304,45 @@ pub(crate) trait Show {
     fn var(&self, index: usize, v: &Tla) -> String;
     /// A value of no known type.
     fn any(&self, v: &Tla) -> String;
-    /// The variable at `index` as an IR value, where the job is of IR.
-    fn ir_var(&self, _index: usize, _v: &Tla) -> Option<serde_json::Value> {
-        None
-    }
+    /// The variable at `index` as an IR value, none where it is not one.
+    fn ir_var(&self, index: usize, v: &Tla) -> Option<serde_json::Value>;
     /// The argument `param` of the action `action` as an IR value.
-    fn ir_arg(&self, _action: &str, _param: &str, _v: &Tla) -> Option<serde_json::Value> {
-        None
-    }
+    fn ir_arg(&self, action: &str, param: &str, v: &Tla) -> Option<serde_json::Value>;
 }
 
-struct PythonShow(Translation);
+struct PythonShow {
+    t: Translation,
+    /// Each action's parameters and their types, by the action's name.
+    params: Vec<(String, Vec<(String, Type)>)>,
+}
 
 impl Show for PythonShow {
     fn var(&self, index: usize, v: &Tla) -> String {
-        python(&self.0, v, &self.0.variables[index].2)
+        python(&self.t, v, &self.t.variables[index].2)
     }
     fn any(&self, v: &Tla) -> String {
-        python_any(&self.0, v)
+        python_any(&self.t, v)
+    }
+    fn ir_var(&self, index: usize, v: &Tla) -> Option<serde_json::Value> {
+        serde_json::to_value(ir(&self.t, v, &self.t.variables[index].2)?).ok()
+    }
+    fn ir_arg(&self, action: &str, param: &str, v: &Tla) -> Option<serde_json::Value> {
+        let ty = self.params.iter().find(|(a, _)| a == action).and_then(|(_, ps)| ps.iter().find(|(p, _)| p == param)).map(|(_, t)| t);
+        serde_json::to_value(ir(&self.t, v, ty.unwrap_or(&Type::Union(Vec::new())))?).ok()
     }
 }
 
 impl Job {
-    fn python(t: Translation, model: &Model) -> Job {
+    fn python(t: Translation, program: &Program, model: &Model) -> Job {
+        let spec = match &model.unit {
+            Some(tanny_frontend::Unit::Spec(q)) => program.spec(q),
+            _ => None,
+        };
+        let params = spec
+            .map(|s| {
+                s.actions.iter().map(|a| (a.name.clone(), a.params.iter().map(|p| (p.name.clone(), p.ty.clone())).collect())).collect()
+            })
+            .unwrap_or_default();
         Job {
             modules: t.modules.clone(),
             cfg: t.cfg.clone(),
@@ -338,7 +354,7 @@ impl Job {
             domains: t.domains.iter().map(|(k, vs)| (k.clone(), vs.iter().map(Value::to_string).collect())).collect(),
             bounded: model.state_constraint.is_some(),
             symmetry: model.symmetry.clone(),
-            show: Rc::new(PythonShow(t)),
+            show: Rc::new(PythonShow { t, params }),
         }
     }
 }
@@ -749,6 +765,7 @@ fn python(t: &Translation, v: &Tla, ty: &Type) -> String {
         Tla::Str(s) => format!("'{s}'"),
         Tla::Model(m) => t.model_values.iter().find(|(n, _)| n == m).map(|(_, v)| v.to_string()).unwrap_or_else(|| m.clone()),
         Tla::Tuple(xs) => match ty.bare() {
+            Type::Dict(..) if xs.is_empty() => "{}".into(),
             Type::Seq { list: true, .. } => format!("[{}]", items(xs, &elem(ty))),
             _ if xs.len() == 1 => format!("({},)", items(xs, &elem(ty))),
             _ => format!("({})", items(xs, &elem(ty))),
@@ -770,4 +787,59 @@ fn python(t: &Translation, v: &Tla, ty: &Type) -> String {
         }
         Tla::Other(s) => s.clone(),
     }
+}
+
+/// A TLA⁺ value as the IR value (temporal-typing docs/ir.md §2) of the
+/// Python value of type `ty` it stands for; none where it is not one.
+fn ir(t: &Translation, v: &Tla, ty: &Type) -> Option<tanny_ir::ir::Value> {
+    use tanny_ir::ir::{Tagged, Value as Ir};
+    let any = Type::Union(Vec::new());
+    // of a union, the member a value of this shape is
+    let members: Vec<&Type> = match ty.bare() {
+        Type::Union(ts) => ts.iter().map(Type::bare).collect(),
+        t => vec![t],
+    };
+    let seq = members.iter().find_map(|t| match t {
+        Type::Seq { elem, .. } | Type::Values(elem) => Some(&**elem),
+        _ => None,
+    });
+    let dict = members.iter().find_map(|t| if let Type::Dict(k, v) = t { Some((&**k, &**v)) } else { None });
+    let set = members.iter().find_map(|t| if let Type::Set { elem, .. } = t { Some(&**elem) } else { None });
+    let all = |xs: &[&Tla], ty: &Type| xs.iter().map(|x| ir(t, x, ty)).collect::<Option<Vec<_>>>();
+    Some(match v {
+        Tla::Bool(b) => Ir::Bool(*b),
+        Tla::Int(i) => Ir::Int(*i),
+        Tla::Str(s) => Ir::Str(s.clone()),
+        Tla::Model(m) if m == "None" => Ir::None(()),
+        Tla::Model(m) => match t.model_values.iter().find(|(n, _)| n == m)? {
+            (_, Value::Model { sort, name }) => Ir::Tagged(Tagged::Model(sort.clone(), name.clone())),
+            _ => return None,
+        },
+        Tla::Set(xs) => Ir::Tagged(Tagged::Set(all(&xs.iter().collect::<Vec<_>>(), set.unwrap_or(&any))?)),
+        // TLA⁺ holds a sequence the function of 1..n it is, and an empty dict <<>>
+        Tla::Tuple(_) | Tla::Function(_) => {
+            let pairs: Vec<(Tla, &Tla)> = match v {
+                Tla::Tuple(xs) => xs.iter().enumerate().map(|(i, x)| (Tla::Int(i as i64 + 1), x)).collect(),
+                Tla::Function(kvs) => kvs.iter().map(|(k, x)| (k.clone(), x)).collect(),
+                _ => unreachable!(),
+            };
+            let is_seq = match (seq, dict) {
+                (Some(_), None) => true,
+                (None, Some(_)) => false,
+                (None, None) => matches!(v, Tla::Tuple(_)),
+                (Some(_), Some(_)) => return None,
+            };
+            if is_seq {
+                if pairs.iter().enumerate().any(|(i, (k, _))| *k != Tla::Int(i as i64 + 1)) {
+                    return None;
+                }
+                Ir::Tagged(Tagged::Seq(all(&pairs.iter().map(|(_, x)| *x).collect::<Vec<_>>(), seq.unwrap_or(&any))?))
+            } else {
+                let (kt, vt) = dict.unwrap_or((&any, &any));
+                let kvs = pairs.iter().map(|(k, x)| Some((ir(t, k, kt)?, ir(t, x, vt)?))).collect::<Option<Vec<_>>>()?;
+                Ir::Tagged(Tagged::Map(kvs))
+            }
+        }
+        Tla::Other(_) => return None,
+    })
 }

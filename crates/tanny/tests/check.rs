@@ -128,3 +128,71 @@ fn an_action_no_state_reached_enables_is_a_warning_of_its_pass() {
     assert_eq!(out.status.code(), Some(0), "{text}");
     assert!(text.contains("::door_model  2 states; never taken: unlock (warns never-taken)"), "{text}");
 }
+
+const KINDS: &str = r#"
+from dataclasses import dataclass, field
+from typing import Annotated, Optional
+
+from temporal_typing import Action, Invariant, Model, ModelValue, State, spec
+
+
+class Proc(ModelValue):
+    """A process."""
+
+
+@spec(small=Invariant(lambda s: s.n < 2))
+@dataclass
+class Kinds:
+    n: State[int] = 0
+    on: State[bool] = False
+    name: State[str] = ""
+    last: State[Optional[int]] = None
+    path: State[tuple[int, ...]] = ()
+    log: State[list[str]] = field(default_factory=list)
+    seen: State[frozenset[Proc]] = frozenset()
+    count: State[dict[Proc, int]] = field(default_factory=dict)
+    empty: State[dict[int, int]] = field(default_factory=dict)
+
+    def step(self, p: Proc, k: int) -> Annotated[None, Action()]:
+        self.n += k
+        self.on = not self.on
+        self.name = self.name + "a"
+        self.last = k
+        self.path = self.path + (k,)
+        self.log.append("x")
+        self.seen = self.seen | {p}
+        self.count[p] = self.count.get(p, 0) + k
+
+
+model = Model(Kinds, domains={Proc: [Proc("p1")], int: range(1, 2)}, check_deadlock=False)
+"#;
+
+#[test]
+fn a_python_counterexample_s_steps_are_ir_values_of_its_trace() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("kinds.py");
+    std::fs::write(&path, KINDS).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_tanny")).args(["check", "--json"]).arg(&path).output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let v = &json["verdicts"][0];
+    let trace = v["trace"].as_array().unwrap();
+    assert_eq!(
+        trace[2],
+        "3. step(p=Proc('p1'), k=1): n=2, on=False, name='aa', last=1, path=(1, 1), log=['x', 'x'], seen=frozenset({Proc('p1')}), count={Proc('p1'): 2}, empty={}"
+    );
+    let steps = v["steps"].as_array().unwrap();
+    assert_eq!(steps.len(), trace.len());
+    let p1 = serde_json::json!({"model": ["Proc", "p1"]});
+    assert_eq!(steps[0]["action"], serde_json::Value::Null);
+    assert_eq!(steps[0]["state"]["last"], serde_json::Value::Null);
+    assert_eq!(steps[2]["action"], "step");
+    assert_eq!(steps[2]["args"], serde_json::json!({"p": p1, "k": 1}));
+    assert_eq!(
+        steps[2]["state"],
+        serde_json::json!({
+            "n": 2, "on": false, "name": "aa", "last": 1, "path": {"seq": [1, 1]}, "log": {"seq": ["x", "x"]},
+            "seen": {"set": [p1]}, "count": {"map": [[p1, 2]]}, "empty": {"map": []}
+        })
+    );
+}
