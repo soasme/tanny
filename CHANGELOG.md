@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.6.0
+
+- Give each PASS in `tanny check --json` what it checked, under `checked`: the states, each domain's values, whether a state constraint bounded it, and its symmetry.
+- Add `tanny diff BASE HEAD`: name each model that a later `check --json` report checks less than an earlier one, as a PASS no longer given, a domain that lost values, or a new state constraint or symmetry. It exits 1 where it names one.
+- Add `tanny skill [FILE]`: print the agent skill of the Temporal Typing release Tanny checks against, or a file it links to, so an agent reads the one that matches its tools.
+- Say what to write instead where a body refuses chained assignment, `for` or `while` with `else`, `try`, `match`, `global`, a nested `def`, a float, `~`, or a slice with a step.
+- Refuse a value stored at a key or index of a state variable that is not of its items' type, as `unsupported`, and give a local's items the type of what is stored, where `self.nested[1] = 1` gave `ERROR internal`.
+- Refuse a list looked up in an empty set or dict as `unsupported`, as Python cannot hash it; a test now fails if that refusal is lost.
+- Add `make guards`: switch off each refusal that keeps a construct from a meaning not Python's, one at a time in a worktree, and require a test to find it.
+- Check against Temporal Typing 0.9.0.
+
+Release checks (racknerd, x86_64 Linux, 4 cores):
+
+- `make check`: 405/405 verdicts as expected; 193 regression models (43
+  files) and 300 random specifications agree with Python, 0 differ.
+- `make fuzz RUNS=10000 SEED=20261209`: 10000 random specifications, 0
+  differ; 10000 mutants, no internal error, 3 timeouts, each of a model the
+  mutant made unbounded (an invariant made an init, and `+= 1` made
+  `+= -1`, twice). The seed first found the internal error above, now a
+  regression.
+- `make tla-oracle`: TLC 1.7.4; Manyan and TLC agree on MCLowering (70545
+  states) and MCPy (7214); 19/19 planted bugs found.
+- `make coverage`: 89.40% of regions (floor 89%).
+- `make bench-check`: 0 worse (two_phase 4.17 s, was 3.75 s; counters
+  2.56 s; `limits.py` read in 0.38 s).
+
 ## 0.5.1
 
 - Call a helper of no parameters by its name alone, as TLA⁺ does, where `limit()` gave `ERROR internal` (#7).
