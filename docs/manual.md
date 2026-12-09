@@ -393,6 +393,58 @@ jobs:
           workers: "4"
 ```
 
+#### Comment what a pull request checks less
+
+With `diff: true`, on a `pull_request` event, the action also checks the
+pull request's base commit, in a temporary git worktree, and the pull
+request, each with `--json`, and runs `tanny diff` of the two reports (see
+[`tanny diff`](#tanny-diff)). When it names anything, the action posts one
+comment on the pull request listing it; on each later push it updates that
+comment in place (it carries a hidden `<!-- tanny-diff -->` marker), and
+once nothing is named it says so there. With nothing named and no comment
+before, it posts none. The step fails on what `diff` names only with
+`fail-on-diff: true`; the check's own step passes or fails as it does
+without `diff`.
+
+```yaml
+name: Verify temporal specs
+
+on: [push, pull_request]
+
+jobs:
+  tanny:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write   # to comment
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0       # the base commit, for its worktree
+      - uses: soasme/tanny@v0.6.0
+        with:
+          root: src/
+          paths: specs/
+          diff: true
+          fail-on-diff: false  # true: fail where the pull request checks less
+```
+
+| Input | Default | Description |
+| --- | --- | --- |
+| `diff` | `false` | On a pull request, check its base too and comment what `tanny diff` names. |
+| `fail-on-diff` | `false` | With `diff`, fail the step when `tanny diff` names anything. |
+| `github-token` | `${{ github.token }}` | The token the comment is posted with: it needs `pull-requests: write`. |
+
+The pull request side is what `actions/checkout` checked out: on a
+`pull_request` event, the merge of the pull request into its base. Without
+`fetch-depth: 0` the action fetches the base commit itself. Each side is
+checked once more with `--json` (`--json` and `--quiet` dropped from
+`args`), so a pull request is checked three times in all: plan the time of
+large models. A pull request from a fork gets a read-only token: then the
+step warns that it cannot comment, and fails only as `fail-on-diff` says. The shell of each step is
+`scripts/action.sh`, which `crates/tanny/tests/action.rs` runs with a `gh`
+that records what it is asked.
+
 Or run directly with `uvx`:
 
 ```yaml

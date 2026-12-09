@@ -29,6 +29,18 @@ inputs:
     description: "Extra arguments passed to `tanny check` (for example, `--quiet` or `--json`)."
     required: false
     default: ""
+  diff:
+    description: "On a pull request, check its base too, and comment what `tanny diff` names: what the pull request checks less. Needs `pull-requests: write`."
+    required: false
+    default: "false"
+  fail-on-diff:
+    description: "With `diff`, fail the step when `tanny diff` names anything."
+    required: false
+    default: "false"
+  github-token:
+    description: "The token `diff` comments with."
+    required: false
+    default: ${{ github.token }}
 
 runs:
   using: "composite"
@@ -45,28 +57,20 @@ runs:
         INPUT_WORKERS: ${{ inputs.workers }}
         INPUT_VERSION: ${{ inputs.version }}
         INPUT_ARGS: ${{ inputs.args }}
-      run: |
-        pkg="tanny"
-        if [ -n "$INPUT_VERSION" ]; then
-          pkg="tanny==$INPUT_VERSION"
-        fi
-        cmd=(uvx --from "$pkg" tanny check --workers "$INPUT_WORKERS")
-        if [ -n "$INPUT_ROOT" ]; then
-          read -r -a roots <<< "$INPUT_ROOT"
-          for r in "${roots[@]}"; do
-            cmd+=(--root "$r")
-          done
-        fi
-        if [ -n "$INPUT_MODEL" ]; then
-          read -r -a models <<< "$INPUT_MODEL"
-          for m in "${models[@]}"; do
-            cmd+=(--model "$m")
-          done
-        fi
-        if [ -n "$INPUT_ARGS" ]; then
-          read -r -a extra <<< "$INPUT_ARGS"
-          cmd+=("${extra[@]}")
-        fi
-        read -r -a paths <<< "$INPUT_PATHS"
-        cmd+=("${paths[@]}")
-        "${cmd[@]}"
+      run: bash "$GITHUB_ACTION_PATH/scripts/action.sh" check
+
+    - name: Comment what the pull request checks less
+      if: ${{ !cancelled() && inputs.diff == 'true' && github.event_name == 'pull_request' }}
+      shell: bash
+      env:
+        INPUT_PATHS: ${{ inputs.paths }}
+        INPUT_ROOT: ${{ inputs.root }}
+        INPUT_MODEL: ${{ inputs.model }}
+        INPUT_WORKERS: ${{ inputs.workers }}
+        INPUT_VERSION: ${{ inputs.version }}
+        INPUT_ARGS: ${{ inputs.args }}
+        INPUT_FAIL_ON_DIFF: ${{ inputs.fail-on-diff }}
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        GH_TOKEN: ${{ inputs.github-token }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/action.sh" diff
