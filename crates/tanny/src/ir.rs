@@ -244,6 +244,7 @@ fn verdict(doc: &Document, model: &Model, workers: u32) -> Verdict {
         symmetry: model.symmetry.clone(),
         show: Rc::new(show),
         marked: None,
+        covers: Vec::new(),
     };
     judged(&mut v, &job, workers);
     v

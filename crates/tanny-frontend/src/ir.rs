@@ -210,6 +210,8 @@ pub enum ClauseKind {
     ActionInvariant,
     Property,
     Fairness,
+    /// A state some reachable state must satisfy.
+    Cover,
 }
 
 #[derive(Debug, Clone)]

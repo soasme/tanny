@@ -305,6 +305,8 @@ pub(crate) struct Job {
     /// Of a Python model, its translation with each statement of its
     /// action bodies marked.
     pub marked: Option<Marked>,
+    /// Each `Cover`: its TLA⁺ state predicate and its source name.
+    pub covers: Vec<(String, String)>,
 }
 
 #[derive(Clone)]
@@ -370,6 +372,7 @@ impl Job {
             domains: t.domains.iter().map(|(k, vs)| (k.clone(), vs.iter().map(Value::to_string).collect())).collect(),
             bounded: model.state_constraint.is_some(),
             symmetry: model.symmetry.clone(),
+            covers: t.covers.clone(),
             show: Rc::new(PythonShow { t, params }),
             marked: None,
         }
@@ -378,19 +381,29 @@ impl Job {
 
 /// Run the job and give the verdict it finds.
 pub(crate) fn judged(v: &mut Verdict, t: &Job, workers: u32) {
+    // the run that marks what it reaches: a Cover is checked only there
     let (outcome, seen) = match taken_job(t).map(|job| run(&job, workers)) {
-        Some(Ok(o)) if matches!(o.status, Status::Ok | Status::Safety | Status::Liveness | Status::Deadlock) => {
-            let seen = (printed(&o.output, "tanny-taken"), printed(&o.output, "tanny-run"));
+        Some(Ok(o)) if !t.covers.is_empty() || matches!(o.status, Status::Ok | Status::Safety | Status::Liveness | Status::Deadlock) => {
+            let seen = (printed(&o.output, "tanny-taken"), printed(&o.output, "tanny-run"), printed(&o.output, "tanny-cover"));
             (Ok(o), Some(seen))
         }
+        Some(Err(e)) if !t.covers.is_empty() => (Err(e), None),
         _ => (run(t, workers), None),
     };
     match outcome {
         Ok(outcome) => {
             judge(v, t, &outcome);
             if v.verdict == "PASS"
-                && let Some((taken, ran)) = seen
+                && let Some((taken, ran, covered)) = seen
             {
+                if let Some((_, name)) = t.covers.iter().find(|(_, c)| !covered.contains(c)) {
+                    v.verdict = "FAIL";
+                    v.kind = Some("cover".into());
+                    v.name = Some(name.clone());
+                    v.detail = "no reachable state satisfies it".into();
+                    v.checked = None;
+                    return;
+                }
                 let idle: Vec<String> = t.actions.iter().map(|(_, a)| a.clone()).filter(|a| !taken.contains(a)).collect();
                 if !idle.is_empty() {
                     v.detail.push_str(&format!("; never taken: {}", idle.join(", ")));
@@ -524,8 +537,9 @@ fn probe_actions(t: &Job, last: &manyan::Value, failed: impl Fn(&manyan::Outcome
 }
 
 /// The job that also prints each action the first time a reachable state
-/// enables it, and each statement marked the first time it runs: registers
-/// 1 to the marks' count are the marks', the actions' after them.
+/// enables it, each statement marked the first time it runs, and each
+/// `Cover` the first time a reachable state satisfies it: registers 1 to
+/// the marks' count are the marks', the actions' after them, then the covers'.
 fn taken_job(t: &Job) -> Option<Job> {
     let mut job = t.clone();
     let marks = match &t.marked {
@@ -546,9 +560,25 @@ fn taken_job(t: &Job) -> Option<Job> {
             format!("    /\\ (TLCGet({k}) = 1 \\/ ~ENABLED Step_{a} \\/ (PrintT(\"tanny-taken|{a}\") /\\ TLCSet({k}, 1)))")
         })
         .collect();
-    let set: String = (1..=marks + t.actions.len()).map(|k| format!("ASSUME TLCSet({k}, 0)\n")).collect();
-    *main = format!("{body}{set}TannySeen ==\n    /\\ TRUE\n{}\n====\n", seen.join("\n"));
+    let set: String = (1..=marks + t.actions.len() + t.covers.len()).map(|k| format!("ASSUME TLCSet({k}, 0)\n")).collect();
+    let mut text = format!("{body}{set}TannySeen ==\n    /\\ TRUE\n{}\n", seen.join("\n"));
     job.cfg = format!("{}\nINVARIANT TannySeen\n", t.cfg);
+    if !t.covers.is_empty() {
+        // a cover is satisfied in an initial state, or in a successor of a step
+        // the action constraint allows: not in every state an invariant is
+        // checked in. Each is evaluated in every state reached: one that fails there fails.
+        let mark = |prime: &str| -> String {
+            let each = t.covers.iter().enumerate().map(|(i, (tla, name))| {
+                let k = marks + t.actions.len() + i + 1;
+                format!("(~({tla}){prime} \\/ TLCGet({k}) = 1 \\/ (PrintT(\"tanny-cover|{name}\") /\\ TLCSet({k}, 1)))")
+            });
+            each.collect::<Vec<_>>().join(" /\\ ")
+        };
+        let allowed = if t.cfg.lines().any(|l| l == "ACTION_CONSTRAINT ActionConstraint") { "ActionConstraint /\\ " } else { "" };
+        text.push_str(&format!("TannySpec == Spec /\\ {}\nTannyStep == {allowed}{}\n", mark(""), mark("'")));
+        job.cfg = job.cfg.replace("SPECIFICATION Spec\n", "SPECIFICATION TannySpec\n") + "ACTION_CONSTRAINT TannyStep\n";
+    }
+    *main = text + "====\n";
     Some(job)
 }
 

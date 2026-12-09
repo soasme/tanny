@@ -114,9 +114,21 @@ fn parse_error_at(parsed: &ruff_python_parser::Parsed<ast::ModModule>, e: &ruff_
 }
 
 /// The clauses an annotation may hold: a method's, a type's, a class's.
-const CLAUSES: &[&str] =
-    &["Action", "Requires", "Ensures", "Modifies", "Where", "Assume", "Init", "Invariant", "ActionInvariant", "Property", "Fairness"];
-const CLASS_CLAUSES: &[&str] = &["Assume", "Init", "Invariant", "ActionInvariant", "Property", "Fairness"];
+const CLAUSES: &[&str] = &[
+    "Action",
+    "Requires",
+    "Ensures",
+    "Modifies",
+    "Where",
+    "Assume",
+    "Init",
+    "Invariant",
+    "ActionInvariant",
+    "Property",
+    "Fairness",
+    "Cover",
+];
+const CLASS_CLAUSES: &[&str] = &["Assume", "Init", "Invariant", "ActionInvariant", "Property", "Fairness", "Cover"];
 
 /// The methods that change their object, as temporal-typing's front-end has them.
 const MUTATORS: &[&str] = &[
@@ -1025,6 +1037,7 @@ impl Reader {
                     "ActionInvariant" => ClauseKind::ActionInvariant,
                     "Property" => ClauseKind::Property,
                     "Fairness" => ClauseKind::Fairness,
+                    "Cover" => ClauseKind::Cover,
                     other => {
                         self.diag("misplaced-clause", loc, format!("{other} is not a class clause"), unit.clone());
                         continue;

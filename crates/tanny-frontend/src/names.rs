@@ -232,6 +232,7 @@ pub(crate) const NAMES: &[(&str, &[&str])] = &[
             "ActionInvariant",
             "Assume",
             "Constant",
+            "Cover",
             "Ensures",
             "Fairness",
             "Ghost",

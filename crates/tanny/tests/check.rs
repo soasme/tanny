@@ -251,3 +251,85 @@ fn a_translation_marks_no_line() {
     assert_eq!(out.status.code(), Some(0), "{text}");
     assert!(!text.contains("tanny-run") && !text.contains("TLCGet"), "{text}");
 }
+
+const QUEUE: &str = r#"
+from dataclasses import dataclass
+from typing import Annotated
+
+from temporal_typing import Action, Cover, Invariant, Model, State, spec
+
+
+@spec(
+    bounded=Invariant(lambda s: s.size <= 2),
+    can_empty=Cover(lambda s: s.size == 0),
+    can_fill=Cover(lambda s: s.size == 2),
+)
+@dataclass
+class Queue:
+    size: State[int] = 1
+
+    def put(self) -> Annotated[None, Action()]:
+        if self.size == 2:
+            raise ValueError("full")
+        self.size += 1
+
+    def take(self) -> Annotated[None, Action()]:
+        if self.size == 0:
+            raise ValueError("empty")
+        self.size -= 1
+
+
+model = Model(Queue, check_deadlock=False)
+puts = Model(Queue, actions=["put"], check_deadlock=False)
+"#;
+
+/// `tanny check --json` of `source`, as `queue.py`: its verdicts.
+fn verdicts(source: &str) -> Vec<serde_json::Value> {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("queue.py");
+    std::fs::write(&path, source).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_tanny")).args(["check", "--json"]).arg(&path).output().unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    json["verdicts"].as_array().unwrap().clone()
+}
+
+#[test]
+fn a_cover_no_reachable_state_satisfies_fails_after_the_search() {
+    let vs = verdicts(QUEUE);
+    assert_eq!(vs[0]["verdict"], "PASS", "{}", vs[0]);
+    assert_eq!((&vs[1]["verdict"], &vs[1]["kind"], &vs[1]["name"]), (&"FAIL".into(), &"cover".into(), &"can_empty".into()));
+    assert_eq!(vs[1]["detail"], "no reachable state satisfies it");
+    assert_eq!(vs[1]["trace"], serde_json::json!([]));
+}
+
+#[test]
+fn a_failure_found_in_the_search_comes_before_a_cover() {
+    let vs = verdicts(&QUEUE.replace("s.size <= 2", "s.size <= 1"));
+    assert_eq!((&vs[1]["kind"], &vs[1]["name"]), (&"invariant".into(), &"bounded".into()), "{}", vs[1]);
+}
+
+#[test]
+fn a_cover_is_a_state_predicate() {
+    let primed = QUEUE.replace("lambda s: s.size == 0", "lambda s: prime(s.size) == 0").replace("State, spec", "State, prime, spec");
+    let vs = verdicts(&primed);
+    assert_eq!((&vs[0]["verdict"], &vs[0]["kind"]), (&"ERROR".into(), &"level-error".into()), "{}", vs[0]);
+}
+
+#[test]
+fn a_cover_that_raises_in_a_reachable_state_fails_as_an_invariant_does() {
+    // 1 // (size - 2) is 1 // 0 at size 2, after size 0 covered it
+    let vs = verdicts(&QUEUE.replace("lambda s: s.size == 0", "lambda s: 1 // (s.size - 2) == -1"));
+    assert_eq!((&vs[0]["verdict"], &vs[0]["kind"]), (&"FAIL".into(), &"runtime".into()), "{}", vs[0]);
+}
+
+#[test]
+fn a_state_the_constraints_exclude_does_not_cover() {
+    let constrained = QUEUE.replace("State, spec", "State, prime, spec").replace(
+        "puts = Model(Queue, actions=[\"put\"], check_deadlock=False)",
+        "bounded = Model(Queue, check_deadlock=False, state_constraint=lambda s: s.size <= 1)\n\
+         stepped = Model(Queue, check_deadlock=False, action_constraint=lambda s: prime(s.size) <= 1)",
+    );
+    for v in &verdicts(&constrained)[1..] {
+        assert_eq!((&v["kind"], &v["name"]), (&"cover".into(), &"can_fill".into()), "{v}");
+    }
+}

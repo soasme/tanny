@@ -54,8 +54,8 @@ pub struct Translation {
     pub variables: Vec<(String, String, Type)>,
     /// Each model value's TLA⁺ name and Python value.
     pub model_values: Vec<(String, Value)>,
-    /// Each action's operator name and Python name. `Step_name` is its
-    /// steps, quantified over its parameters' domains.
+    /// Each action the model selects: its operator name and Python name.
+    /// `Step_name` is its steps, quantified over its parameters' domains.
     pub actions: Vec<(String, String)>,
     /// The action parameters' domains, as the verdict shows them.
     pub domains: Vec<(String, Vec<Value>)>,
@@ -64,6 +64,9 @@ pub struct Translation {
     /// time it is, at `k - 1`: the action and where the statement is.
     /// Registers 1 to `marks.len()` must start at 0.
     pub marks: Vec<(String, Loc)>,
+    /// Each `Cover`: the TLA⁺ state predicate of a reached state that
+    /// satisfies it, and its name.
+    pub covers: Vec<(String, String)>,
 }
 
 pub(crate) struct T<'p> {
@@ -410,6 +413,7 @@ impl<'p> T<'p> {
                 ClauseKind::ActionInvariant => ("ActInv", Pred::Step),
                 ClauseKind::Property => ("Prop", Pred::Temporal),
                 ClauseKind::Fairness => ("Fair", Pred::Fairness),
+                ClauseKind::Cover => ("Cover", Pred::State),
                 ClauseKind::Init => continue,
             };
             let body = self.pred(Some(spec), &c.pred, &[], kind, true)?;
@@ -424,7 +428,7 @@ impl<'p> T<'p> {
                 }
                 // a state predicate even where Python's reads no variable: TLC
                 // checks no constant-level invariant
-                ClauseKind::Invariant => defs.push(format!("{prefix}_{} == Strict(vars, {body})", c.name)),
+                ClauseKind::Invariant | ClauseKind::Cover => defs.push(format!("{prefix}_{} == Strict(vars, {body})", c.name)),
                 _ => defs.push(format!("{prefix}_{} == {body}", c.name)),
             }
         }
@@ -680,6 +684,14 @@ impl<'p> T<'p> {
         text.push("====".into());
         self.finish(&mut cfg, &invariants, &properties);
         let mut all = vec![("Main".to_string(), text.join("\n"))];
+        // a state the constraint excludes is not reached, though it is checked
+        let kept = if model.state_constraint.is_some() { "Constraint /\\ " } else { "" };
+        let covers = spec
+            .clauses
+            .iter()
+            .filter(|c| c.kind == ClauseKind::Cover)
+            .map(|c| (format!("{kept}Cover_{}", c.name), c.name.clone()))
+            .collect();
         all.extend(modules);
         let mut domains = Vec::new();
         for a in spec.actions.iter().filter(|a| model.actions.contains(&a.name)) {
@@ -697,9 +709,15 @@ impl<'p> T<'p> {
             obligations,
             variables: spec.variables.iter().map(|v| (v.name.clone(), var(&v.name), v.ty.clone())).collect(),
             model_values: self.model_values_list(),
-            actions: spec.actions.iter().map(|a| (format!("A_{}", a.name), a.name.clone())).collect(),
+            actions: spec
+                .actions
+                .iter()
+                .filter(|a| model.actions.contains(&a.name))
+                .map(|a| (format!("A_{}", a.name), a.name.clone()))
+                .collect(),
             domains,
             marks: Vec::new(),
+            covers,
         })
     }
 
@@ -798,6 +816,7 @@ impl<'p> T<'p> {
             actions: Vec::new(),
             domains: model.domains.clone(),
             marks: Vec::new(),
+            covers: Vec::new(),
         })
     }
 }
