@@ -22,11 +22,20 @@ pub struct Translation {
     pub variables: Vec<(String, String, Type)>,
     /// Each model value's TLA⁺ name and value.
     pub model_values: Vec<(String, Value)>,
-    /// Each action's operator name and source name.
+    /// Each action the model selects: its operator name and source name.
     pub actions: Vec<(String, String)>,
     /// The parameters' domains, as the verdict shows them, with their types.
     pub domains: Vec<(String, Vec<Value>, Type)>,
+    /// Each `cover`: the TLA⁺ state predicate of a reached state that
+    /// satisfies it, and its name.
+    pub covers: Vec<(String, String)>,
+    /// The opaque functions an action calls, by qualified name, sorted.
+    pub trusted: Vec<String>,
 }
+
+/// What a front-end does not refuse and tanny does: a user's ERROR
+/// `unsupported`, where another error is the front-end's bug or tanny's.
+pub const UNSUPPORTED: &str = "unsupported|";
 
 /// What the translation could not do: the front-end's or tanny's bug.
 pub type Result<T> = std::result::Result<T, String>;
@@ -51,11 +60,15 @@ struct Cx<'a> {
     result: Option<String>,
     /// A body's locals, each a field of its record.
     locals: Vec<String>,
+    /// In an action's body, the action, and whether a call here is taken
+    /// by its contract: not where it may run more than once in a step.
+    by_contract: Option<(String, bool)>,
 }
 
 impl Cx<'_> {
     fn bind(&self, name: &str, tla: String) -> Self {
         let mut c = self.clone();
+        c.by_contract = c.by_contract.map(|(a, _)| (a, false));
         c.bound.retain(|b| b.0 != name);
         c.bound.push((name.to_string(), tla));
         c
@@ -81,6 +94,10 @@ struct T<'d> {
     helpers: RefCell<Vec<String>>,
     functions: RefCell<Vec<String>>,
     model_values: RefCell<BTreeSet<(String, String)>>,
+    /// The results of the calls taken by contract in the action translated:
+    /// each call's expression, by address, and its choice's name and set.
+    choices: RefCell<Vec<(usize, String, String)>>,
+    trusted: RefCell<BTreeSet<String>>,
 }
 
 /// A TLA⁺ identifier for any name.
@@ -138,9 +155,13 @@ pub fn translate(doc: &Document, model: &Model) -> Result<Translation> {
         helpers: RefCell::new(Vec::new()),
         functions: RefCell::new(Vec::new()),
         model_values: RefCell::new(BTreeSet::new()),
+        choices: RefCell::new(Vec::new()),
+        trusted: RefCell::new(BTreeSet::new()),
     };
     if let Some(q) = &model.spec {
-        t.spec_model(doc.spec(q).ok_or_else(|| format!("the model {} names no specification {q}", model.name))?)
+        let mut translation = t.spec_model(doc.spec(q).ok_or_else(|| format!("the model {} names no specification {q}", model.name))?)?;
+        translation.trusted = t.trusted.take().into_iter().collect();
+        Ok(translation)
     } else if let Some(q) = &model.contract {
         t.contract_model(doc.function(q).ok_or_else(|| format!("the model {} names no function {q}", model.name))?)
     } else {
@@ -181,7 +202,7 @@ impl<'d> T<'d> {
     }
 
     fn cx(&self, spec: Option<&'d Spec>, mode: Mode) -> Cx<'d> {
-        Cx { spec, mode, bound: Vec::new(), params: Vec::new(), result: None, locals: Vec::new() }
+        Cx { spec, mode, bound: Vec::new(), params: Vec::new(), result: None, locals: Vec::new(), by_contract: None }
     }
 
     fn with_params(&self, mut cx: Cx<'d>, params: &[Param], prefix: &str) -> Cx<'d> {
@@ -244,8 +265,18 @@ impl<'d> T<'d> {
             }
             Expr::Apply { function: Some(q), args, .. } => {
                 let f = self.doc.function(q).ok_or_else(|| format!("no function {q}"))?;
-                self.need_function(f)?;
                 let all = args.iter().map(|a| self.expr(cx, a)).collect::<Result<Vec<_>>>()?;
+                match (self.model.by_contract.iter().find(|c| &c.function == q), &cx.by_contract) {
+                    (Some(c), Some((action, true))) => return self.by_contract(f, c, action, e, all),
+                    (Some(_), Some((_, false))) => {
+                        return Err(format!(
+                            "{UNSUPPORTED}{} is called by its contract, which a loop or a fn does not take: call it once, outside it",
+                            f.name
+                        ));
+                    }
+                    _ => {}
+                }
+                self.need_function(f)?;
                 call(&format!("F_{}", ident(q)), &all)
             }
             Expr::Apply { .. } => return Err("an apply of nothing".into()),
@@ -683,6 +714,7 @@ impl<'d> T<'d> {
                 let params = cx.passed();
                 let mut inner = cx.clone();
                 inner.mode = Mode::Body("w".into());
+                inner.by_contract = inner.by_contract.map(|(a, _)| (a, false));
                 let c = self.expr(&inner, cond)?;
                 let b = self.block(&inner, body, "w")?;
                 let args = |r: &str, n: &str| {
@@ -703,6 +735,7 @@ impl<'d> T<'d> {
                 let params = cx.passed();
                 let mut inner = cx.clone();
                 inner.mode = Mode::Body("w0".into());
+                inner.by_contract = inner.by_contract.map(|(a, _)| (a, false));
                 let b = self.block(&inner, body, "w0")?;
                 let args = |r: &str, q: &str, i: &str| {
                     [r.to_string(), q.to_string(), i.to_string()].into_iter().chain(params.iter().cloned()).collect::<Vec<_>>().join(", ")
@@ -816,7 +849,8 @@ impl<'d> T<'d> {
         self.functions.borrow_mut().push(name.clone());
         let mut cx = self.with_params(self.cx(None, Mode::Body("st0".into())), &f.params, "a_");
         let params: Vec<String> = cx.params.iter().map(|p| p.1.clone()).collect();
-        let text = self.routine(&name, &f.name, &mut cx, &params, &f.body, |_| String::new())?;
+        let body = f.body.as_ref().ok_or_else(|| format!("{} is opaque, and called where its body would run", f.qualname))?;
+        let text = self.routine(&name, &f.name, &mut cx, &params, body, |_| String::new())?;
         self.helper(text);
         Ok(())
     }
@@ -836,6 +870,11 @@ impl<'d> T<'d> {
 
     fn domain_set(&self, spec: Option<&'d Spec>, key: &str, p: &Param) -> Result<String> {
         let values = self.model.domains.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone()).unwrap_or_default();
+        self.values_set(spec, &values, p)
+    }
+
+    /// The values given, where `p`'s `wheres` hold.
+    fn values_set(&self, spec: Option<&'d Spec>, values: &[Value], p: &Param) -> Result<String> {
         let mut set = format!("{{{}}}", values.iter().map(|v| self.value(v)).collect::<Vec<_>>().join(", "));
         for w in &p.wheres {
             set = format!("{{x \\in {set} : {}}}", self.where_on(spec, w, "x")?);
@@ -918,6 +957,7 @@ impl<'d> T<'d> {
                 // a state predicate even where it reads no variable: TLC
                 // checks no constant-level invariant
                 ClauseKind::Invariant => defs.push(format!("Inv_{name} == Strict(vars, {body})")),
+                ClauseKind::Cover => defs.push(format!("Cover_{name} == Strict(vars, {body})")),
                 ClauseKind::Property => defs.push(format!("Prop_{name} == {body}")),
             }
         }
@@ -967,9 +1007,13 @@ impl<'d> T<'d> {
         let mut locals = Vec::new();
         Self::locals(body, &mut locals);
         bcx.locals = locals;
+        bcx.by_contract = Some((a.name.clone(), true));
         let start = self.start(&bcx, var);
         let b = self.block(&bcx, body, "st0")?;
-        let run = call(&format!("Run_{}", ident(&a.name)), &args);
+        // the result of each call taken by its contract, chosen for the step
+        let choices = self.choices.take();
+        let run_args: Vec<String> = args.iter().cloned().chain(choices.iter().map(|(_, c, _)| c.clone())).collect();
+        let run = call(&format!("Run_{}", ident(&a.name)), &run_args);
         self.helper(format!("{run} == LET st0 == {start} IN {b}"));
         let tag = |kind: &str, what: &str| format!("\"tanny|{kind}|{}|{what}\"", a.name);
         let mut step =
@@ -1010,8 +1054,72 @@ impl<'d> T<'d> {
         for w in &a.return_wheres {
             step.push(format!("Assert({}, {})", self.where_on(Some(spec), w, "r.ret")?, tag("conformance", "result")));
         }
-        parts.push(format!("LET r == {run} IN\n     {}", conj_lines(&step).replace('\n', "\n   ")));
+        // one choice at least: a call whose domain allows nothing still fails
+        let choose: String =
+            choices.iter().map(|(_, c, set)| format!("\\E {c} \\in (IF {set} = {{}} THEN {{None}} ELSE {set}) : ")).collect();
+        parts.push(format!("{choose}LET r == {run} IN\n     {}", conj_lines(&step).replace('\n', "\n   ")));
         Ok(format!("{head} ==\n  {}", conj_lines(&parts)))
+    }
+
+    /// A call to `f` in `action`'s body, taken by its contract (semantics.md
+    /// §9), as tanny-translate takes a Python one: a choice among the values
+    /// of its return type's domain that its postconditions hold of.
+    fn by_contract(&self, f: &'d Function, c: &crate::ir::ContractCall, action: &str, at: &Expr, args: Vec<String>) -> Result<String> {
+        let name = format!("CF_{}", ident(&f.qualname));
+        let values = c
+            .domains
+            .iter()
+            .find(|(k, _)| k == "return")
+            .map(|(_, v)| v.clone())
+            .ok_or_else(|| format!("{} has no domain of its result", f.qualname))?;
+        let result = Param { name: "return".into(), ty: f.returns.clone(), wheres: f.return_wheres.clone() };
+        let domain = self.values_set(None, &values, &result)?;
+        if !self.functions.borrow().contains(&name) {
+            self.functions.borrow_mut().push(name.clone());
+            let cx = self.with_params(self.cx(None, Mode::Pred), &f.params, "a_");
+            let params: Vec<String> = cx.params.iter().map(|p| p.1.clone()).collect();
+            let mut pre = Vec::new();
+            for p in &f.params {
+                for w in &p.wheres {
+                    pre.push(self.where_on(None, w, &format!("a_{}", ident(&p.name)))?);
+                }
+            }
+            for r in &f.requires {
+                pre.push(self.pred(&cx, r)?);
+            }
+            let mut with_result = cx.clone();
+            with_result.result = Some("x".into());
+            let post_parts = f.ensures.iter().map(|e| self.pred(&with_result, e)).collect::<Result<Vec<_>>>()?;
+            let post = |v: &str| call(&format!("{name}_post"), &params.iter().cloned().chain([v.to_string()]).collect::<Vec<_>>());
+            let fail = |kind: &str, what: &str| format!("\"tanny|{kind}|{}|{what}\"", f.name);
+            let body = format!(
+                "LET D == {domain} IN\n  IF Assert({}, {} \\o at)\n     /\\ Assert(\\E x \\in D : {}, {})\n  THEN IF {} THEN c ELSE CHOOSE x \\in D : {} ELSE c",
+                conj(&pre),
+                fail("precondition", "called from "),
+                post("x"),
+                fail("contract", "no value of the return type's domain satisfies its postconditions"),
+                post("c"),
+                post("x"),
+            );
+            let body = if params.is_empty() { body } else { format!("Strict(<<{}>>, {body})", params.join(", ")) };
+            let all: Vec<String> = params.iter().cloned().chain(["c".into(), "at".into()]).collect();
+            self.helper(format!("{} == {}\n{} == {body}", post("x"), conj(&post_parts), call(&name, &all)));
+        }
+        if f.opaque {
+            self.trusted.borrow_mut().insert(f.qualname.clone());
+        }
+        // one choice a call, however often its expression is translated
+        let address = at as *const Expr as usize;
+        let known = self.choices.borrow().iter().find(|(a, _, _)| *a == address).map(|(_, c, _)| c.clone());
+        let site = match known {
+            Some(c) => c,
+            None => {
+                let c = self.fresh("c_");
+                self.choices.borrow_mut().push((address, c.clone(), domain));
+                c
+            }
+        };
+        Ok(call(&name, &args.into_iter().chain([site, string(action)]).collect::<Vec<_>>()))
     }
 
     fn header(&self, name: &str, body: Vec<String>) -> String {
@@ -1080,7 +1188,7 @@ impl<'d> T<'d> {
                     ClauseKind::Invariant => (format!("{inst}_inv_{n}"), format!("[]{inst}!Inv_{n}")),
                     ClauseKind::ActionInvariant => (format!("{inst}_act_{n}"), format!("{inst}!ActInv_{n}")),
                     ClauseKind::Property => (format!("{inst}_prop_{n}"), format!("{inst}!Prop_{n}")),
-                    ClauseKind::Assume => continue,
+                    ClauseKind::Assume | ClauseKind::Cover => continue,
                 };
                 parts.push((name, def, part(&c.name)));
             }
@@ -1176,6 +1284,22 @@ impl<'d> T<'d> {
                 }
             }
         }
+        // a function's, for its calls taken by contract: `f.param`, `f.return`
+        for c in &model.by_contract {
+            let f = self.doc.function(&c.function).ok_or_else(|| format!("no function {}", c.function))?;
+            for (k, v) in &c.domains {
+                let ty = f.params.iter().find(|p| &p.name == k).map_or(&f.returns, |p| &p.ty);
+                domains.push((format!("{}.{k}", f.name), v.clone(), ty.clone()));
+            }
+        }
+        // a state the constraint excludes is not reached, though it is checked
+        let kept = if model.state_constraint.is_some() { "Constraint /\\ " } else { "" };
+        let covers = spec
+            .clauses
+            .iter()
+            .filter(|c| c.kind == ClauseKind::Cover)
+            .map(|c| (format!("{kept}Cover_{}", ident(&c.name)), c.name.clone()))
+            .collect();
         Ok(Translation {
             modules,
             cfg: cfg.join("\n") + "\n",
@@ -1183,8 +1307,15 @@ impl<'d> T<'d> {
             obligations,
             variables: spec.variables.iter().map(|v| (v.name.clone(), var(&v.name), v.ty.clone())).collect(),
             model_values: self.model_values_list(),
-            actions: spec.actions.iter().map(|a| (format!("A_{}", ident(&a.name)), a.name.clone())).collect(),
+            actions: spec
+                .actions
+                .iter()
+                .filter(|a| model.actions.contains(&a.name))
+                .map(|a| (format!("A_{}", ident(&a.name)), a.name.clone()))
+                .collect(),
             domains,
+            covers,
+            trusted: Vec::new(),
         })
     }
 
@@ -1284,6 +1415,8 @@ impl<'d> T<'d> {
             model_values: self.model_values_list(),
             actions: Vec::new(),
             domains,
+            covers: Vec::new(),
+            trusted: Vec::new(),
         })
     }
 }

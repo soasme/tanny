@@ -6,7 +6,7 @@ pub mod ir;
 mod lower;
 
 pub use ir::{Document, Language, parse};
-pub use lower::{Translation, translate};
+pub use lower::{Translation, UNSUPPORTED, translate};
 
 /// The module every translation extends: the IR's operators.
 pub const PRELUDE: &str = include_str!("Ir.tla");

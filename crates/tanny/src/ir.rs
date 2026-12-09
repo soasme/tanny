@@ -116,8 +116,10 @@ fn translated(doc: &Document, model: &Model) -> Result<tanny_ir::Translation, (S
     if let Some(d) = model.diagnostics.iter().filter_map(|&i| doc.diagnostics.get(i)).find(|d| d.severity == Severity::Error) {
         return Err((d.code.clone(), format!("{}: {}", doc.place(&d.at), d.message)));
     }
-    tanny_ir::translate(doc, model)
-        .map_err(|e| ("internal".into(), format!("tanny cannot translate the IR: {e}; this is the front-end's bug or tanny's")))
+    tanny_ir::translate(doc, model).map_err(|e| match e.strip_prefix(tanny_ir::UNSUPPORTED) {
+        Some(why) => ("unsupported".into(), format!("{}: {why}", doc.place(&model.at))),
+        None => ("internal".into(), format!("tanny cannot translate the IR: {e}; this is the front-end's bug or tanny's")),
+    })
 }
 
 /// `tanny translate --json` of a document.
@@ -210,6 +212,21 @@ fn verdict(doc: &Document, model: &Model, workers: u32) -> Verdict {
     let diagnostics: Vec<_> = model.diagnostics.iter().filter_map(|&i| doc.diagnostics.get(i)).collect();
     v.warnings = diagnostics.iter().filter(|d| d.severity == Severity::Warning).map(|d| d.code.clone()).collect();
     v.warnings.dedup();
+    // each contract its calls are taken by, checked first, as its own model:
+    // an opaque one's is trusted
+    for c in &model.by_contract {
+        let Some(f) = doc.function(&c.function).filter(|f| !f.opaque) else { continue };
+        let domains = c.domains.iter().filter(|(k, _)| k != "return").map(|(k, vs)| (format!("{}.{k}", f.name), vs.clone())).collect();
+        let contract = Model { spec: None, contract: Some(f.qualname.clone()), domains, by_contract: Vec::new(), ..model.clone() };
+        match translated(doc, &contract) {
+            Ok(t) => judged(&mut v, &job(doc, &contract, t), workers),
+            Err((code, detail)) => (v.kind, v.detail) = (Some(code), detail),
+        }
+        if v.verdict != "PASS" {
+            return v;
+        }
+        (v.verdict, v.detail, v.checked) = ("ERROR", String::new(), None);
+    }
     let t = match translated(doc, model) {
         Ok(t) => t,
         Err((code, detail)) => {
@@ -218,6 +235,15 @@ fn verdict(doc: &Document, model: &Model, workers: u32) -> Verdict {
             return v;
         }
     };
+    let mut job = job(doc, model, t);
+    job.by_contract =
+        model.by_contract.iter().filter(|c| doc.function(&c.function).is_some_and(|f| !f.opaque)).map(|c| c.function.clone()).collect();
+    judged(&mut v, &job, workers);
+    v
+}
+
+/// What a check of the model runs, and how it shows what it finds.
+fn job(doc: &Document, model: &Model, t: tanny_ir::Translation) -> Job {
     let show = IrShow {
         language: doc.language,
         types: t.variables.iter().map(|(_, _, ty)| ty.clone()).collect(),
@@ -231,7 +257,7 @@ fn verdict(doc: &Document, model: &Model, workers: u32) -> Verdict {
             })
             .unwrap_or_default(),
     };
-    let job = Job {
+    Job {
         modules: t.modules,
         cfg: t.cfg,
         check_deadlock: t.check_deadlock,
@@ -244,12 +270,10 @@ fn verdict(doc: &Document, model: &Model, workers: u32) -> Verdict {
         symmetry: model.symmetry.clone(),
         show: Rc::new(show),
         marked: None,
-        covers: Vec::new(),
+        covers: t.covers,
         by_contract: Vec::new(),
-        trusted: Vec::new(),
-    };
-    judged(&mut v, &job, workers);
-    v
+        trusted: t.trusted,
+    }
 }
 
 struct IrShow {

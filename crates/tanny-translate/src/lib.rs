@@ -612,8 +612,7 @@ impl<'p> T<'p> {
             step.push(format!("Assert({}, {})", self.where_on(w, "r.ret", &a.returns)?, tag("conformance", "result")));
         }
         // one choice at least: a call whose domain allows nothing still fails (tests/tla/ByContract.tla)
-        let choose: String =
-            choices.iter().map(|(c, set)| format!("\\E {c} \\in (IF {set} = {{}} THEN {{None}} ELSE {set}) : ")).collect();
+        let choose: String = choices.iter().map(|(c, set)| format!("\\E {c} \\in (IF {set} = {{}} THEN {{None}} ELSE {set}) : ")).collect();
         parts.push(format!("{choose}LET r == {call} IN\n     {}", conj_lines(&step).replace('\n', "\n   ")));
         Ok(format!("{head} ==\n  {}", conj_lines(&parts)))
     }

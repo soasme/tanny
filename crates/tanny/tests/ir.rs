@@ -394,3 +394,79 @@ fn an_ir_model_s_lines_are_not_marked() {
     assert_eq!(v["verdict"], "PASS", "{v}");
     assert!(v["checked"].get("unreached").is_none(), "{v}");
 }
+
+/// The verdict lines of `tanny check` of a document, each its model's.
+fn lines(path: &Path) -> Vec<String> {
+    check(path, &[]).1.lines().filter(|l| !l.starts_with(' ')).map(str::to_string).collect()
+}
+
+#[test]
+fn a_cover_of_a_document_is_checked() {
+    let text = lines(&fixture("cover.json")).join("\n");
+    assert!(text.contains("PASS cover.ts::reached  4 states"), "{text}");
+    assert!(text.contains("FAIL cover.ts::guardedAway  cover canFill: no reachable state satisfies it"), "{text}");
+    assert!(text.contains("FAIL cover.ts::constrainedAway  cover canFill"), "{text}");
+    assert!(text.contains("FAIL cover.ts::failureFirst  invariant small"), "{text}");
+}
+
+#[test]
+fn a_document_s_calls_are_taken_by_their_contract() {
+    let text = lines(&fixture("by_contract.json")).join("\n");
+    assert!(
+        text.contains("PASS by_contract.ts::byContract  6 states; bump.x ∈ 0..6, bump.return ∈ 0..6; by contract: by_contract.bump"),
+        "{text}"
+    );
+    assert!(text.contains("FAIL by_contract.ts::contractFirst  contract wrong"), "{text}");
+    assert!(text.contains("FAIL by_contract.ts::precondition  precondition bump: called from step"), "{text}");
+    assert!(text.contains("FAIL by_contract.ts::domainLacks  contract bump: no value"), "{text}");
+}
+
+/// by_contract.json, changed by `f`, as a document of its own.
+fn by_contract_with(f: impl Fn(&mut serde_json::Value)) -> (tempfile::TempDir, std::path::PathBuf) {
+    let mut json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(fixture("by_contract.json")).unwrap()).unwrap();
+    f(&mut json);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("changed.json");
+    std::fs::write(&path, json.to_string()).unwrap();
+    (dir, path)
+}
+
+#[test]
+fn an_opaque_function_s_contract_is_trusted_and_its_body_never_read() {
+    // wrong breaks its contract; opaque, it is not checked first, and has no
+    // body: its calls are taken by it until no value of 0..2 is above n, and the
+    // state constraint stops the search before
+    let (_dir, path) = by_contract_with(|json| {
+        let wrong = json["functions"].as_array_mut().unwrap().iter_mut().find(|f| f["name"] == "wrong").unwrap();
+        wrong["opaque"] = true.into();
+        wrong["body"] = serde_json::Value::Null;
+    });
+    let (_, text) = check(&path, &["-m", "contractFirst", "--json"]);
+    let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let v = &json["verdicts"][0];
+    assert_eq!((&v["kind"], &v["name"]), (&"contract".into(), &"wrong".into()), "{v}");
+    assert_eq!(v["trace"][1], "2. step(): n=2", "{v}");
+    let (_dir, path) = by_contract_with(|json| {
+        let wrong = json["functions"].as_array_mut().unwrap().iter_mut().find(|f| f["name"] == "wrong").unwrap();
+        wrong["opaque"] = true.into();
+        wrong["body"] = serde_json::Value::Null;
+        let model = json["models"].as_array_mut().unwrap().iter_mut().find(|m| m["name"] == "contractFirst").unwrap();
+        model["state_constraint"] = serde_json::json!({"expr": {"k": "op", "op": "int.lt", "args": [{"k": "var", "name": "n"}, {"k": "lit", "v": 1}]}, "at": [0, 1, 1]});
+    });
+    let (_, text) = check(&path, &["-m", "contractFirst", "--json"]);
+    let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(json["verdicts"][0]["checked"]["trusted"], serde_json::json!(["by_contract.wrong"]), "{json}");
+}
+
+#[test]
+fn a_call_by_contract_in_a_loop_of_a_document_is_refused() {
+    let (_dir, path) = by_contract_with(|json| {
+        let climb = json["specs"].as_array_mut().unwrap().iter_mut().find(|s| s["name"] == "Climb").unwrap();
+        let step = climb["actions"].as_array_mut().unwrap().iter_mut().find(|a| a["name"] == "step").unwrap();
+        let body = step["body"].take();
+        step["body"] = serde_json::json!([{"k": "while", "cond": {"k": "lit", "v": false}, "body": body, "at": null}]);
+    });
+    let (code, text) = check(&path, &["-m", "byContract"]);
+    assert_eq!(code, Some(2), "{text}");
+    assert!(text.contains("ERROR by_contract.ts::byContract  unsupported: "), "{text}");
+}

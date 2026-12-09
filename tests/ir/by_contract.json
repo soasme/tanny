@@ -1,0 +1,1007 @@
+{
+ "temporal_ir": 0,
+ "language": "typescript",
+ "files": [
+  "by_contract.ts"
+ ],
+ "specs": [
+  {
+   "name": "Climb",
+   "qualname": "by_contract.Climb",
+   "at": [
+    0,
+    39,
+    14
+   ],
+   "constants": [],
+   "variables": [
+    {
+     "name": "n",
+     "type": {
+      "t": "int",
+      "name": "number"
+     },
+     "wheres": [],
+     "at": [
+      0,
+      40,
+      3
+     ]
+    }
+   ],
+   "init": [
+    {
+     "expr": {
+      "k": "op",
+      "op": "eq",
+      "args": [
+       {
+        "k": "var",
+        "name": "n"
+       },
+       {
+        "k": "lit",
+        "v": 0
+       }
+      ]
+     },
+     "at": [
+      0,
+      40,
+      3
+     ]
+    }
+   ],
+   "clauses": [
+    {
+     "kind": "invariant",
+     "name": "small",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "int.le",
+       "args": [
+        {
+         "k": "var",
+         "name": "n"
+        },
+        {
+         "k": "lit",
+         "v": 5
+        }
+       ]
+      },
+      "at": [
+       0,
+       38,
+       26
+      ]
+     }
+    },
+    {
+     "kind": "invariant",
+     "name": "runsBody",
+     "pred": {
+      "expr": {
+       "k": "op",
+       "op": "eq",
+       "args": [
+        {
+         "k": "apply",
+         "function": "by_contract.bump",
+         "args": [
+          {
+           "k": "var",
+           "name": "n"
+          }
+         ]
+        },
+        {
+         "k": "op",
+         "op": "int.add",
+         "args": [
+          {
+           "k": "var",
+           "name": "n"
+          },
+          {
+           "k": "lit",
+           "v": 1
+          }
+         ],
+         "range": [
+          -9007199254740991,
+          9007199254740991
+         ]
+        }
+       ]
+      },
+      "at": [
+       0,
+       38,
+       71
+      ]
+     }
+    }
+   ],
+   "operators": [],
+   "actions": [
+    {
+     "name": "step",
+     "params": [],
+     "returns": {
+      "t": "none"
+     },
+     "return_wheres": [],
+     "requires": [
+      {
+       "expr": {
+        "k": "op",
+        "op": "int.lt",
+        "args": [
+         {
+          "k": "var",
+          "name": "n"
+         },
+         {
+          "k": "lit",
+          "v": 4
+         }
+        ]
+       },
+       "at": [
+        0,
+        42,
+        13
+       ]
+      }
+     ],
+     "pred": null,
+     "ensures": [],
+     "frame": [
+      "n"
+     ],
+     "body": [
+      {
+       "k": "assign",
+       "var": "n",
+       "value": {
+        "k": "apply",
+        "function": "by_contract.bump",
+        "args": [
+         {
+          "k": "var",
+          "name": "n"
+         }
+        ]
+       }
+      }
+     ],
+     "at": [
+      0,
+      44,
+      3
+     ]
+    },
+    {
+     "name": "reset",
+     "params": [],
+     "returns": {
+      "t": "none"
+     },
+     "return_wheres": [],
+     "requires": [],
+     "pred": null,
+     "ensures": [],
+     "frame": [
+      "n"
+     ],
+     "body": [
+      {
+       "k": "assign",
+       "var": "n",
+       "value": {
+        "k": "lit",
+        "v": 0
+       }
+      }
+     ],
+     "at": [
+      0,
+      49,
+      3
+     ]
+    }
+   ],
+   "refinements": []
+  },
+  {
+   "name": "Fall",
+   "qualname": "by_contract.Fall",
+   "at": [
+    0,
+    55,
+    14
+   ],
+   "constants": [],
+   "variables": [
+    {
+     "name": "n",
+     "type": {
+      "t": "int",
+      "name": "number"
+     },
+     "wheres": [],
+     "at": [
+      0,
+      56,
+      3
+     ]
+    }
+   ],
+   "init": [
+    {
+     "expr": {
+      "k": "op",
+      "op": "eq",
+      "args": [
+       {
+        "k": "var",
+        "name": "n"
+       },
+       {
+        "k": "lit",
+        "v": 0
+       }
+      ]
+     },
+     "at": [
+      0,
+      56,
+      3
+     ]
+    }
+   ],
+   "clauses": [],
+   "operators": [],
+   "actions": [
+    {
+     "name": "step",
+     "params": [],
+     "returns": {
+      "t": "none"
+     },
+     "return_wheres": [],
+     "requires": [],
+     "pred": null,
+     "ensures": [],
+     "frame": [
+      "n"
+     ],
+     "body": [
+      {
+       "k": "assign",
+       "var": "n",
+       "value": {
+        "k": "apply",
+        "function": "by_contract.bump",
+        "args": [
+         {
+          "k": "op",
+          "op": "int.sub",
+          "args": [
+           {
+            "k": "var",
+            "name": "n"
+           },
+           {
+            "k": "lit",
+            "v": 1
+           }
+          ],
+          "range": [
+           -9007199254740991,
+           9007199254740991
+          ]
+         }
+        ]
+       }
+      }
+     ],
+     "at": [
+      0,
+      60,
+      3
+     ]
+    }
+   ],
+   "refinements": []
+  },
+  {
+   "name": "Copy",
+   "qualname": "by_contract.Copy",
+   "at": [
+    0,
+    66,
+    14
+   ],
+   "constants": [],
+   "variables": [
+    {
+     "name": "n",
+     "type": {
+      "t": "int",
+      "name": "number"
+     },
+     "wheres": [],
+     "at": [
+      0,
+      67,
+      3
+     ]
+    }
+   ],
+   "init": [
+    {
+     "expr": {
+      "k": "op",
+      "op": "eq",
+      "args": [
+       {
+        "k": "var",
+        "name": "n"
+       },
+       {
+        "k": "lit",
+        "v": 0
+       }
+      ]
+     },
+     "at": [
+      0,
+      67,
+      3
+     ]
+    }
+   ],
+   "clauses": [],
+   "operators": [],
+   "actions": [
+    {
+     "name": "step",
+     "params": [],
+     "returns": {
+      "t": "none"
+     },
+     "return_wheres": [],
+     "requires": [],
+     "pred": null,
+     "ensures": [],
+     "frame": [
+      "n"
+     ],
+     "body": [
+      {
+       "k": "assign",
+       "var": "n",
+       "value": {
+        "k": "apply",
+        "function": "by_contract.wrong",
+        "args": [
+         {
+          "k": "var",
+          "name": "n"
+         }
+        ]
+       }
+      }
+     ],
+     "at": [
+      0,
+      70,
+      3
+     ]
+    }
+   ],
+   "refinements": []
+  }
+ ],
+ "functions": [
+  {
+   "name": "bump",
+   "qualname": "by_contract.bump",
+   "params": [
+    {
+     "name": "x",
+     "type": {
+      "t": "int",
+      "name": "number"
+     },
+     "wheres": []
+    }
+   ],
+   "returns": {
+    "t": "int",
+    "name": "number"
+   },
+   "return_wheres": [],
+   "requires": [
+    {
+     "expr": {
+      "k": "op",
+      "op": "int.ge",
+      "args": [
+       {
+        "k": "param",
+        "name": "x"
+       },
+       {
+        "k": "lit",
+        "v": 0
+       }
+      ]
+     },
+     "at": [
+      0,
+      18,
+      16
+     ]
+    }
+   ],
+   "ensures": [
+    {
+     "expr": {
+      "k": "op",
+      "op": "and",
+      "args": [
+       {
+        "k": "op",
+        "op": "int.lt",
+        "args": [
+         {
+          "k": "param",
+          "name": "x"
+         },
+         {
+          "k": "result"
+         }
+        ]
+       },
+       {
+        "k": "op",
+        "op": "int.le",
+        "args": [
+         {
+          "k": "result"
+         },
+         {
+          "k": "op",
+          "op": "int.add",
+          "args": [
+           {
+            "k": "param",
+            "name": "x"
+           },
+           {
+            "k": "lit",
+            "v": 2
+           }
+          ],
+          "range": [
+           -9007199254740991,
+           9007199254740991
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     "at": [
+      0,
+      18,
+      50
+     ]
+    }
+   ],
+   "body": [
+    {
+     "k": "return",
+     "value": {
+      "k": "op",
+      "op": "int.add",
+      "args": [
+       {
+        "k": "param",
+        "name": "x"
+       },
+       {
+        "k": "lit",
+        "v": 1
+       }
+      ],
+      "range": [
+       -9007199254740991,
+       9007199254740991
+      ]
+     }
+    }
+   ],
+   "at": [
+    0,
+    17,
+    14
+   ]
+  },
+  {
+   "name": "wrong",
+   "qualname": "by_contract.wrong",
+   "params": [
+    {
+     "name": "x",
+     "type": {
+      "t": "int",
+      "name": "number"
+     },
+     "wheres": []
+    }
+   ],
+   "returns": {
+    "t": "int",
+    "name": "number"
+   },
+   "return_wheres": [],
+   "requires": [],
+   "ensures": [
+    {
+     "expr": {
+      "k": "op",
+      "op": "int.gt",
+      "args": [
+       {
+        "k": "result"
+       },
+       {
+        "k": "param",
+        "name": "x"
+       }
+      ]
+     },
+     "at": [
+      0,
+      25,
+      43
+     ]
+    }
+   ],
+   "body": [
+    {
+     "k": "return",
+     "value": {
+      "k": "param",
+      "name": "x"
+     }
+    }
+   ],
+   "at": [
+    0,
+    25,
+    14
+   ]
+  },
+  {
+   "name": "plain",
+   "qualname": "by_contract.plain",
+   "params": [
+    {
+     "name": "x",
+     "type": {
+      "t": "int",
+      "name": "number"
+     },
+     "wheres": []
+    }
+   ],
+   "returns": {
+    "t": "int",
+    "name": "number"
+   },
+   "return_wheres": [],
+   "requires": [],
+   "ensures": [],
+   "body": [
+    {
+     "k": "return",
+     "value": {
+      "k": "param",
+      "name": "x"
+     }
+    }
+   ],
+   "at": [
+    0,
+    29,
+    14
+   ]
+  },
+  {
+   "name": "label",
+   "qualname": "by_contract.label",
+   "params": [
+    {
+     "name": "x",
+     "type": {
+      "t": "int",
+      "name": "number"
+     },
+     "wheres": []
+    }
+   ],
+   "returns": {
+    "t": "str"
+   },
+   "return_wheres": [],
+   "requires": [],
+   "ensures": [
+    {
+     "expr": {
+      "k": "op",
+      "op": "ne",
+      "args": [
+       {
+        "k": "result"
+       },
+       {
+        "k": "lit",
+        "v": ""
+       }
+      ]
+     },
+     "at": [
+      0,
+      33,
+      43
+     ]
+    }
+   ],
+   "body": [
+    {
+     "k": "return",
+     "value": {
+      "k": "if",
+      "cond": {
+       "k": "op",
+       "op": "int.gt",
+       "args": [
+        {
+         "k": "param",
+         "name": "x"
+        },
+        {
+         "k": "lit",
+         "v": 0
+        }
+       ]
+      },
+      "then": {
+       "k": "lit",
+       "v": "n"
+      },
+      "else": {
+       "k": "lit",
+       "v": "z"
+      }
+     }
+    }
+   ],
+   "at": [
+    0,
+    33,
+    14
+   ]
+  }
+ ],
+ "models": [
+  {
+   "name": "asWritten",
+   "at": [
+    0,
+    76,
+    14
+   ],
+   "spec": "by_contract.Climb",
+   "contract": null,
+   "constants": [],
+   "domains": [],
+   "actions": [
+    "step",
+    "reset"
+   ],
+   "invariants": [
+    "small",
+    "runsBody"
+   ],
+   "properties": [],
+   "symmetry": [],
+   "state_constraint": null,
+   "action_constraint": null,
+   "check_deadlock": true,
+   "diagnostics": []
+  },
+  {
+   "name": "byContract",
+   "at": [
+    0,
+    78,
+    14
+   ],
+   "spec": "by_contract.Climb",
+   "contract": null,
+   "constants": [],
+   "domains": [],
+   "actions": [
+    "step",
+    "reset"
+   ],
+   "invariants": [
+    "small",
+    "runsBody"
+   ],
+   "properties": [],
+   "symmetry": [],
+   "state_constraint": null,
+   "action_constraint": null,
+   "check_deadlock": true,
+   "diagnostics": [],
+   "by_contract": [
+    {
+     "function": "by_contract.bump",
+     "domains": [
+      [
+       "x",
+       [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+       ]
+      ],
+      [
+       "return",
+       [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+       ]
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "name": "contractFirst",
+   "at": [
+    0,
+    79,
+    14
+   ],
+   "spec": "by_contract.Copy",
+   "contract": null,
+   "constants": [],
+   "domains": [],
+   "actions": [
+    "step"
+   ],
+   "invariants": [],
+   "properties": [],
+   "symmetry": [],
+   "state_constraint": null,
+   "action_constraint": null,
+   "check_deadlock": true,
+   "diagnostics": [],
+   "by_contract": [
+    {
+     "function": "by_contract.wrong",
+     "domains": [
+      [
+       "x",
+       [
+        0,
+        1,
+        2
+       ]
+      ],
+      [
+       "return",
+       [
+        0,
+        1,
+        2
+       ]
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "name": "precondition",
+   "at": [
+    0,
+    80,
+    14
+   ],
+   "spec": "by_contract.Fall",
+   "contract": null,
+   "constants": [],
+   "domains": [],
+   "actions": [
+    "step"
+   ],
+   "invariants": [],
+   "properties": [],
+   "symmetry": [],
+   "state_constraint": null,
+   "action_constraint": null,
+   "check_deadlock": true,
+   "diagnostics": [],
+   "by_contract": [
+    {
+     "function": "by_contract.bump",
+     "domains": [
+      [
+       "x",
+       [
+        -1,
+        0,
+        1,
+        2
+       ]
+      ],
+      [
+       "return",
+       [
+        -1,
+        0,
+        1,
+        2
+       ]
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "name": "domainLacks",
+   "at": [
+    0,
+    82,
+    14
+   ],
+   "spec": "by_contract.Climb",
+   "contract": null,
+   "constants": [],
+   "domains": [],
+   "actions": [
+    "step",
+    "reset"
+   ],
+   "invariants": [
+    "small",
+    "runsBody"
+   ],
+   "properties": [],
+   "symmetry": [],
+   "state_constraint": null,
+   "action_constraint": null,
+   "check_deadlock": true,
+   "diagnostics": [],
+   "by_contract": [
+    {
+     "function": "by_contract.bump",
+     "domains": [
+      [
+       "x",
+       [
+        0,
+        1,
+        2
+       ]
+      ],
+      [
+       "return",
+       [
+        0,
+        1,
+        2
+       ]
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "name": "notAContract",
+   "at": [
+    0,
+    83,
+    14
+   ],
+   "spec": "by_contract.Climb",
+   "contract": null,
+   "constants": [],
+   "domains": [],
+   "actions": [
+    "step",
+    "reset"
+   ],
+   "invariants": [
+    "small",
+    "runsBody"
+   ],
+   "properties": [],
+   "symmetry": [],
+   "state_constraint": null,
+   "action_constraint": null,
+   "check_deadlock": true,
+   "diagnostics": [
+    0
+   ]
+  },
+  {
+   "name": "noResultDomain",
+   "at": [
+    0,
+    84,
+    14
+   ],
+   "spec": "by_contract.Climb",
+   "contract": null,
+   "constants": [],
+   "domains": [],
+   "actions": [
+    "step",
+    "reset"
+   ],
+   "invariants": [
+    "small",
+    "runsBody"
+   ],
+   "properties": [],
+   "symmetry": [],
+   "state_constraint": null,
+   "action_constraint": null,
+   "check_deadlock": true,
+   "diagnostics": [
+    1
+   ]
+  }
+ ],
+ "diagnostics": [
+  {
+   "code": "bad-model",
+   "severity": "error",
+   "at": [
+    0,
+    83,
+    61
+   ],
+   "message": "plain has no requires or ensures, so it is no contract"
+  },
+  {
+   "code": "missing-domain",
+   "severity": "error",
+   "at": [
+    0,
+    33,
+    120
+   ],
+   "message": "no domain for string: give one in domains"
+  }
+ ]
+}

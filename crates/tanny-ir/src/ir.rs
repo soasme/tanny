@@ -170,6 +170,7 @@ pub enum ClauseKind {
     ActionInvariant,
     Property,
     Fairness,
+    Cover,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -266,8 +267,20 @@ pub struct Function {
     pub requires: Vec<Pred>,
     #[serde(default)]
     pub ensures: Vec<Pred>,
-    pub body: Vec<Stmt>,
+    /// None of an opaque function, whose body the front-end has not read.
+    pub body: Option<Vec<Stmt>>,
+    #[serde(default)]
+    pub opaque: bool,
     pub at: At,
+}
+
+/// A function whose calls in action bodies are taken by its contract, with
+/// the values of its parameters and of its result, `return`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContractCall {
+    pub function: String,
+    pub domains: Vec<(String, Vec<Value>)>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -292,6 +305,8 @@ pub struct Model {
     pub state_constraint: Option<Pred>,
     pub action_constraint: Option<Pred>,
     pub check_deadlock: bool,
+    #[serde(default)]
+    pub by_contract: Vec<ContractCall>,
     #[serde(default)]
     pub diagnostics: Vec<usize>,
 }
