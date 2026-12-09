@@ -1,5 +1,6 @@
 SUITE = tests/temporal-typing
-PY = uv run --quiet python
+# the suite's own temporal-typing, whose front-end the oracle reads models with
+PY = PYTHONPATH=$(abspath $(SUITE))/src uv run --quiet python
 TANNY = target/release/tanny
 RUNS = 300
 SEED = 1

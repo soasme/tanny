@@ -9,7 +9,9 @@ breadth-first, as TLC does, checking what semantics.md says to check. Python
 is the oracle of Python's meaning.
 
 It reads the model with temporal-typing's own front-end, for the domains,
-frames and constants, and gives up (`Skip`) on what it does not check:
+frames and constants. A call by contract runs each result its contract
+allows, the body run again for each, as a model checker branches. It gives
+up (`Skip`) on what it does not check:
 properties, fairness, refinement, symmetry, predicate-only actions and an
 `Init` it cannot enumerate. What it checks it checks exactly.
 """
@@ -31,7 +33,7 @@ from typing import Any
 import temporal_typing
 from temporal_typing import ModelValue
 from temporal_typing.frontend import load
-from temporal_typing.frontend.ir import FunctionValue, ModelValueRef
+from temporal_typing.frontend.ir import Contract, ContractCall, FunctionValue, ModelValueRef
 
 BODY_SECONDS = 2
 MAX_STATES = 20000
@@ -234,10 +236,32 @@ class Raised(Exception):
 
 
 class Failed(Exception):
-    """A runtime error, or an ``assert`` that does not hold: a FAIL."""
+    """A runtime error, or an ``assert`` that does not hold: a FAIL; ``name``
+    the function a call by contract failed at, else the action's."""
 
-    def __init__(self, kind: str, detail: str) -> None:
-        self.kind, self.detail = kind, detail
+    def __init__(self, kind: str, detail: str, name: str = "") -> None:
+        self.kind, self.detail, self.name = kind, detail, name
+        self.action = ""
+        self.label = ""
+
+
+class Choices:
+    """The results a run of a body takes at its calls by contract: ``prefix``,
+    then the first of each; ``rest`` gives the runs that take the others."""
+
+    def __init__(self, prefix: list[int]) -> None:
+        self.prefix = prefix
+        self.taken: list[int] = []
+        self.counts: list[int] = []
+
+    def pick(self, n: int) -> int:
+        i = len(self.taken)
+        self.taken.append(self.prefix[i] if i < len(self.prefix) else 0)
+        self.counts.append(n)
+        return self.taken[-1]
+
+    def rest(self) -> list[list[int]]:
+        return [self.taken[:i] + [k] for i in range(len(self.prefix), len(self.taken)) for k in range(1, self.counts[i])]
 
 
 def alarm(_signum: int, _frame: Any) -> None:
@@ -304,6 +328,41 @@ class Checker:
             if a.body is None:
                 raise Skip("an action with no body")
         self.compiled: dict[int, Any] = {}
+        self.covers = [c for c in spec.clauses.values() if c.kind == "Cover"]
+        # the action bodies and the methods they call: where a call is by contract
+        bodies = [getattr(self.cls, a.name) for a in self.actions]
+        bodies += [getattr(self.cls, o.name) for o in spec.operators.values() if not o.is_pure and not o.is_property]
+        self.bodies = {f.__code__ for f in bodies}
+        self.namespaces = list({id(f.__globals__): f.__globals__ for f in bodies}.values())
+        self.choices = Choices([])
+
+    def by_contract(self, c: ContractCall) -> Any:
+        """What stands for ``c``'s function: in an action's body its contract,
+        elsewhere its body."""
+        f = c.contract
+        real = self.p.globals(f.module)[f.name]
+
+        def stand_in(*args: Any) -> Any:
+            caller = sys._getframe(1)
+            while caller.f_code.co_name.startswith("<"):  # a generator expression's frame
+                caller = caller.f_back or caller
+            if caller.f_code not in self.bodies:
+                return real(*args)
+            names = dict(zip((p.name for p in f.params), args, strict=True))
+            pre = all(self.true(w, {w.params[0]: names[p.name]}) for p in f.params for w in p.type.wheres)
+            if not (pre and all(self.true(r, names) for r in f.requires)):
+                raise Failed("precondition", f"{f.name}{args!r}", f.name)
+            results = [
+                v
+                for v in map(self.p.value, c.domains["return"])
+                if all(self.true(w, {w.params[0]: v}) for w in f.returns.wheres)
+                and all(self.true(e, {**names, "result": v}) for e in f.ensures)
+            ]
+            if not results:
+                raise Failed("contract", "no value of the return type's domain satisfies its postconditions", f.name)
+            return copy.deepcopy(results[self.choices.pick(len(results))])
+
+        return real, stand_in
 
     def pred(self, pred: Any) -> Any:
         if id(pred) not in self.compiled:
@@ -338,6 +397,10 @@ class Checker:
     def holds(self, pred: Any, names: dict[str, Any], post: Any = None) -> bool:
         return bool(run(call, self.pred(pred), names, post))
 
+    def true(self, pred: Any, names: dict[str, Any]) -> bool:
+        """``holds``, inside a body's run, whose time limit it keeps."""
+        return bool(call(self.pred(pred), names))
+
     def init_states(self) -> list[Any]:
         clauses = [c for c in self.spec.clauses.values() if c.kind == "Init"]
         candidates: dict[str, list[Any]] = {}
@@ -371,31 +434,45 @@ class Checker:
                 try:
                     if not all(self.holds(r, {r.params[0]: obj, **names}) for r in a.requires):
                         continue
-                    post = self.instance(self.values(obj))
-                    try:
-                        result = run(getattr(post, a.name), *args.values())
-                    except Raised:
-                        continue
-                    for v in self.vars:
-                        if v not in a.frame and key(getattr(post, v)) != key(getattr(obj, v)):
-                            raise Failed("conformance", f"frame {v}")
-                    ghosts(self, a, obj, post, names)
-                    s = a.predicate.params[0] if a.predicate else "s"
-                    if a.predicate and not self.holds(a.predicate, {s: obj, **names}, post):
-                        raise Failed("conformance", "predicate")
-                    for e in a.ensures:
-                        if not self.holds(e, {e.params[0]: obj, **names, "result": result}, post):
-                            raise Failed("conformance", "ensures")
-                    for w in a.returns.wheres:
-                        if not self.holds(w, {w.params[0]: result}):
-                            raise Failed("conformance", "result")
                 except Failed as f:
-                    f.action = a.name  # type: ignore[attr-defined]
-                    f.label = label  # type: ignore[attr-defined]
+                    f.action, f.label = a.name, label
                     failed.append(f)
                     continue
-                out.append((label, post))
+                runs = [[]]  # a run for each result the calls by contract take
+                while runs:
+                    self.choices = Choices(runs.pop())
+                    try:
+                        post = self.step(obj, a, names)
+                        if post is not None:
+                            out.append((label, post))
+                    except Failed as f:
+                        f.action, f.label = a.name, label
+                        failed.append(f)
+                    runs += self.choices.rest()
         return out, failed
+
+    def step(self, obj: Any, a: Any, names: dict[str, Any]) -> Any:
+        """The state ``a`` takes ``obj`` to with the arguments ``names``, as
+        ``self.choices`` takes its calls by contract; None when it raises."""
+        post = self.instance(self.values(obj))
+        try:
+            result = run(getattr(post, a.name), *names.values())
+        except Raised:
+            return None
+        for v in self.vars:
+            if v not in a.frame and key(getattr(post, v)) != key(getattr(obj, v)):
+                raise Failed("conformance", f"frame {v}")
+        ghosts(self, a, obj, post, names)
+        s = a.predicate.params[0] if a.predicate else "s"
+        if a.predicate and not self.holds(a.predicate, {s: obj, **names}, post):
+            raise Failed("conformance", "predicate")
+        for e in a.ensures:
+            if not self.holds(e, {e.params[0]: obj, **names, "result": result}, post):
+                raise Failed("conformance", "ensures")
+        for w in a.returns.wheres:
+            if not self.holds(w, {w.params[0]: result}):
+                raise Failed("conformance", "result")
+        return post
 
     def violated(self, obj: Any) -> list[tuple[str, str]]:
         """The invariants ``obj`` breaks, as (kind, name)."""
@@ -430,6 +507,16 @@ class Checker:
                 out.append(("runtime", ""))
         return out
 
+    def cover(self, obj: Any, covered: set[str]) -> bool:
+        """Add the covers ``obj`` satisfies to ``covered``; whether evaluating one fails."""
+        for c in self.covers:
+            try:
+                if self.holds(c.predicate, {c.predicate.params[0]: obj}):
+                    covered.add(c.name)
+            except Failed:
+                return True
+        return False
+
     def in_model(self, obj: Any, pre: Any = None) -> bool | None:
         """Whether the constraints keep a state, reached from ``pre``; None
         when one fails. TLC evaluates them on each step, into a state it
@@ -454,6 +541,23 @@ class Checker:
         return out
 
     def check(self) -> Result:
+        for c in self.m.by_contract:
+            if c.contract.opaque:
+                continue  # trusted, not checked
+            r = check_contract(self.p, c.contract, c.domains)
+            if r.verdict != "PASS":
+                return r
+        stand_ins = [self.by_contract(c) for c in self.m.by_contract]
+        swapped = [(ns, k, v) for ns in self.namespaces for k, v in ns.items() for real, _ in stand_ins if v is real]
+        for ns, k, v in swapped:
+            ns[k] = next(s for real, s in stand_ins if real is v)
+        try:
+            return self.search()
+        finally:
+            for ns, k, v in swapped:
+                ns[k] = v
+
+    def search(self) -> Result:
         bad = self.assumptions()
         if bad:
             return Result("FAIL", bad[0][0], bad[0][1], first={(k, n, 0) for k, n in bad})
@@ -463,6 +567,7 @@ class Checker:
         seen: dict[Any, int] = {}
         frontier = []
         events: set[tuple[str, str, int]] = set()
+        covered: set[str] = set()  # the covers a state kept satisfies
         for obj in self.init_states():
             events |= {(kind, name, 1) for kind, name in self.violated(obj)}
             k = self.state_key(obj)
@@ -473,6 +578,8 @@ class Checker:
                 continue
             seen[k] = 0
             frontier.append(obj)
+            if self.cover(obj, covered):
+                events.add(("runtime", "", 1))
         if events:
             return self.fail(events, seen)
         if not frontier:
@@ -483,7 +590,7 @@ class Checker:
             nxt = []
             for obj in frontier:
                 steps, failed = self.steps(obj)
-                events |= {(f.kind, getattr(f, "action", ""), depth) for f in failed}
+                events |= {(f.kind, f.name or f.action, depth) for f in failed}
                 if not steps and not failed and self.m.check_deadlock:
                     events.add(("deadlock", "", depth))
                 for _label, post in steps:
@@ -501,9 +608,15 @@ class Checker:
                     if len(seen) > MAX_STATES:
                         raise Skip("too many states")
                     nxt.append(post)
+                    if self.cover(post, covered):
+                        events.add(("runtime", "", depth + 1))
             if events:
                 return self.fail(events, seen)
             frontier = nxt
+        # a Cover is decided once the search is complete with no other failure
+        missing = [c.name for c in self.covers if c.name not in covered]
+        if missing:
+            return Result("FAIL", "cover", missing[0], distinct=len(seen), first={("cover", n, 0) for n in missing})
         return Result("PASS", distinct=len(seen), states=set(seen))
 
     def fail(self, events: set[tuple[str, str, int]], seen: dict[Any, int]) -> Result:
@@ -585,12 +698,12 @@ def ghosts(c: Checker, a: Any, pre: Any, post: Any, names: dict[str, Any]) -> No
         object.__setattr__(post, g, run(call, f, {state: pre, **names}, post))
 
 
-def check_contract(p: Program) -> Result:
-    m, f = p.model, p.model.spec
-    fn = getattr(p.module, f.name)
+def check_contract(p: Program, f: Contract, domains: Any) -> Result:
+    """The verdict of ``f``'s contract over ``domains``, by parameter name."""
+    fn = p.globals(f.module)[f.name]
     tuples: list[dict[str, Any]] = [{}]
     for param in f.params:
-        values = [p.value(v) for v in m.domains[param.name]]
+        values = [p.value(v) for v in domains[param.name]]
         try:
             values = [v for v in values if all(bool(run(call, p.predicate(w), {w.params[0]: v})) for w in param.type.wheres)]
         except Failed as e:  # a Where that raises on the domain
@@ -626,10 +739,8 @@ def check(path: Path, model: str) -> Result:
     p = Program(path, model)
     if p.error:
         return Result("ERROR", p.error)
-    from temporal_typing.frontend.ir import Contract
-
     if isinstance(p.model.spec, Contract):
-        return check_contract(p)
+        return check_contract(p, p.model.spec, p.model.domains)
     return Checker(p).check()
 
 
