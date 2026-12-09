@@ -123,7 +123,7 @@ fn pull_request(posted: Option<&str>) -> (tempfile::TempDir, String) {
     let list = posted.map(|id| format!("echo {id}")).unwrap_or_default();
     let gh = format!(
         "#!/bin/sh\necho \"gh $*\" >> gh.log\nfor a in \"$@\"; do case \"$a\" in body=@*) cat \"${{a#body=@}}\" >> gh.log;; esac; done\n\
-         case \"$*\" in *--jq*) {list};; *-X*) [ -z \"$GH_FAIL\" ] || exit 1;; esac\n"
+         case \"$*\" in *--jq*) {list};; *\"-X PATCH\"*) [ -z \"$GH_FAIL$GH_FAIL_PATCH\" ] || exit 1;; *-X*) [ -z \"$GH_FAIL\" ] || exit 1;; esac\n"
     );
     std::fs::write(d.join("bin/gh"), gh).unwrap();
     Command::new("chmod").arg("+x").arg(d.join("bin/gh")).status().unwrap();
@@ -185,4 +185,39 @@ fn a_token_that_cannot_comment_is_a_warning() {
     let text = String::from_utf8(out.stdout).unwrap();
     assert_eq!(out.status.code(), Some(0), "{text}");
     assert!(text.contains("::warning::tanny could not comment on the pull request"), "{text}");
+}
+
+#[test]
+fn a_marked_comment_that_cannot_be_updated_does_not_keep_one_from_being_posted() {
+    // as a comment another user posted with the marker
+    let (dir, base) = pull_request(Some("42"));
+    let mut env = env(&base, "false").to_vec();
+    env.push(("GH_FAIL_PATCH", "1"));
+    let out = action(dir.path(), &["diff"], &env);
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    let log = std::fs::read_to_string(dir.path().join("gh.log")).unwrap();
+    assert!(log.contains("gh api -X PATCH repos/o/r/issues/comments/42"), "{log}");
+    assert!(log.contains("gh api -X POST repos/o/r/issues/7/comments -F body=@"), "{log}");
+}
+
+#[test]
+fn backticks_in_what_is_named_stay_in_the_comment_s_block() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    std::fs::create_dir_all(d.join("bin")).unwrap();
+    // a tanny whose diff names a path that holds a fence
+    std::fs::write(
+        d.join("bin/tanny"),
+        "#!/bin/sh\necho 'a```b.py::model  add.k lost 2'\necho 'c````d.py::model  no longer checked'\nexit 1\n",
+    )
+    .unwrap();
+    Command::new("chmod").arg("+x").arg(d.join("bin/tanny")).status().unwrap();
+    let fake = d.join("bin/tanny");
+    let out = action(d, &["comment", "base.json", "head.json"], &[("TANNY", fake.to_str().unwrap())]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = String::from_utf8(out.stdout).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    let open = lines.iter().position(|l| l.ends_with("text")).unwrap();
+    assert_eq!(lines[open], "`````text", "{text}");
+    assert_eq!(lines[open + 3], "`````", "{text}");
 }

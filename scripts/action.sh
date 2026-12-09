@@ -61,9 +61,13 @@ comment() {
   else
     echo "**Tanny** checks less in this pull request than in its base:"
     echo
-    echo '```text'
+    # a fence longer than any run of backticks in what is named, as a path
+    # in the pull request may hold one: the text stays in the block
+    local fence='```'
+    while [[ "$named" == *"$fence"* ]]; do fence="$fence\`"; done
+    echo "${fence}text"
     echo "$named"
-    echo '```'
+    echo "$fence"
     echo
     echo "Each is a model that passed in the base and is checked less now: no longer checked or passing, a domain with fewer values, a new state constraint, symmetry or warning, or lines of an action no reachable state runs. Where it is meant, say why in the pull request."
   fi
@@ -92,8 +96,10 @@ pull_request() {
   # none. A token that cannot comment, as a fork's, is warned of.
   {
     id=$(posted)
-    if [ -n "$id" ]; then
-      gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@"$tmp/comment.md" > /dev/null
+    # a marked comment the token cannot edit, as one another user posted,
+    # does not keep this one from being posted
+    if [ -n "$id" ] && gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@"$tmp/comment.md" > /dev/null; then
+      :
     elif [ "$status" -eq 1 ]; then
       gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" -F body=@"$tmp/comment.md" > /dev/null
     fi
