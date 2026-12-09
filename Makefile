@@ -14,8 +14,10 @@ TLA_URL = https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.
 TLA_SHA256 = 936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
 JAVA ?= $(firstword $(wildcard /opt/homebrew/opt/openjdk/bin/java) java)
 TLC = $(JAVA) -Xss64m -XX:+UseParallelGC -cp $(abspath $(TLA_JAR)) tlc2.TLC
-# llvm-profdata and llvm-cov of rustc's LLVM (rustc -vV), for coverage
-LLVM ?= $(firstword $(wildcard /opt/homebrew/opt/llvm/bin/) $(dir $(shell command -v llvm-cov)))
+# llvm-profdata and llvm-cov of rustc's LLVM (rustc -vV), for coverage: rustup's
+# llvm-tools, then Homebrew's llvm, then the PATH's, which may be older than rustc's
+RUSTLIB_BIN = $(shell rustc --print sysroot)/lib/rustlib/$(shell rustc -vV | sed -n 's/^host: //p')/bin/
+LLVM ?= $(firstword $(dir $(wildcard $(RUSTLIB_BIN)llvm-profdata)) $(wildcard /opt/homebrew/opt/llvm/bin/) $(dir $(shell command -v llvm-cov)))
 COV = $(OBJ)/cov
 # the share of tanny's code regions the layers run, below which coverage fails
 FLOOR = 89

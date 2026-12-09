@@ -82,8 +82,9 @@ list.
 
 
 
-`make coverage` builds Tanny for llvm-cov (rustc's LLVM: Homebrew's
-`llvm`, or `LLVM=dir/`), runs conformance, the oracle and the front-end's
+`make coverage` builds Tanny for llvm-cov (rustc's LLVM: rustup's
+`llvm-tools`, Homebrew's `llvm`, or `LLVM=dir/`; an older llvm-profdata
+cannot read the profiles), runs conformance, the oracle and the front-end's
 mutants with it, and reports each file's regions run; `.obj/cov/lines.txt`
 marks each line by how often, 0 for never. It fails when fewer than
 `FLOOR` percent of the regions run (89: 89.7% ran when it was set); raise
