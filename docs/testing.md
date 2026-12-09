@@ -105,9 +105,12 @@ deleted.
   from every start: 70545 cases.
 - `MCPy.tla`, written by `py_cases.py`: Py.tla's 35 operators against the
   7122 values CPython gives them.
+- `ByContract.tla`: how a call taken by its contract gives each value its
+  postconditions allow, one a choice, and fails its precondition or for
+  want of a value. `MCByContract` checks every call over three values.
 
-`check.py` checks both with Manyan (and TLC, for `tla-oracle`: the same
-states), then plants 16 bugs, each a line of a model or of Py.tla, and each
+`check.py` checks each with Manyan (and TLC, for `tla-oracle`: the same
+states), then plants 22 bugs, each a line of a model or of Py.tla, and each
 must be found. A new rule of the lowering or a new Py.tla operator goes in
 a model, with a mutant that breaks it.
 

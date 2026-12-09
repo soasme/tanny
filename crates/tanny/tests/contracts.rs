@@ -135,3 +135,12 @@ fn the_result_of_a_call_by_contract_has_a_domain() {
     assert_eq!(failure(v), ("ERROR".into(), "missing-domain".into(), String::new()), "{v}");
     assert!(v["detail"].as_str().unwrap().contains("parse.return has no domain"), "{v}");
 }
+
+#[test]
+fn a_call_whose_domain_its_where_empties_still_fails() {
+    let empty = BANK
+        .replace("def parse(text: str) -> Annotated[int,", "def parse(text: str) -> Annotated[Annotated[int, Where(lambda n: n > 9)],")
+        .replace("Requires, State,", "Requires, State, Where,");
+    let v = &verdicts(&empty)[0];
+    assert_eq!(failure(v), ("FAIL".into(), "contract".into(), "parse".into()), "{v}");
+}
