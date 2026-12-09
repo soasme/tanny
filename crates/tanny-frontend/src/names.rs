@@ -241,6 +241,7 @@ pub(crate) const NAMES: &[(&str, &[&str])] = &[
             "Model",
             "ModelValue",
             "Modifies",
+            "Opaque",
             "Property",
             "Pure",
             "Refines",

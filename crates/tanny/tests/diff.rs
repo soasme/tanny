@@ -97,3 +97,22 @@ fn a_line_no_state_runs_now_is_named() {
     let out = tanny(&["diff".as_ref(), &head, &moved]);
     assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stdout));
 }
+
+#[test]
+fn a_function_trusted_now_is_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = report(dir.path(), "base.json", SPEC);
+    // the step's size is an opaque function's now, its contract trusted
+    let opaque = SPEC
+        .replace("from temporal_typing import Action,", "from temporal_typing import Action, Ensures, Opaque,")
+        .replace(
+            "@spec(",
+            "def size(k: int) -> Annotated[int, Opaque(), Ensures(lambda k, result: result == k)]:\n    return k\n\n\n@spec(",
+        )
+        .replace("self.n += k", "self.n += size(k)");
+    let head = report(dir.path(), "head.json", &opaque);
+    let out = tanny(&["diff".as_ref(), &base, &head]);
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(1), "{text}");
+    assert!(text.contains("::model  trusts counter.size now"), "{text}");
+}

@@ -54,11 +54,16 @@ pub(crate) struct Cx<'a> {
     /// The action whose statements here are marked as run: in the model's
     /// own action bodies, in a marked translation.
     pub marked: Option<String>,
+    /// In an action's body, the action, and whether a call here is taken
+    /// by its contract: not where it may run more than once in a step (a
+    /// loop, a comprehension). None outside action bodies, where a call runs.
+    pub by_contract: Option<(String, bool)>,
 }
 
 impl<'a> Cx<'a> {
     pub fn bind(&self, name: &str, tla: String, ty: Type) -> Self {
         let mut c = self.clone();
+        c.by_contract = c.by_contract.map(|(a, _)| (a, false));
         c.bound.retain(|b| b.0 != name);
         c.bound.push((name.to_string(), tla, ty));
         c
@@ -1291,6 +1296,24 @@ impl<'p> T<'p> {
                             loc: self.program.locate(&cx.path, e.range().start().to_usize()),
                             message: format!("{n} takes {} arguments", f.params.len()),
                         });
+                    }
+                    if f.opaque || self.model.by_contract.contains(&f.qualname) {
+                        match &cx.by_contract {
+                            Some((action, true)) => {
+                                let parts = args.iter().map(|a| self.expr(cx, a).map(|r| r.0)).collect::<Result<Vec<_>>>()?;
+                                return Ok((self.by_contract(f, e, action, parts)?, f.returns.clone()));
+                            }
+                            Some((_, false)) => {
+                                let message = format!(
+                                    "{n} is called by its contract, which a loop or comprehension does not take: call it once, outside it"
+                                );
+                                return Err(self.unsupported(cx, e, message));
+                            }
+                            None if f.opaque => {
+                                return Err(self.unsupported(cx, e, "an opaque function is called only from an action's body"));
+                            }
+                            None => {}
+                        }
                     }
                     self.callable(cx, e, n, &f.body)?;
                     let parts = args.iter().map(|a| self.expr(cx, a).map(|r| r.0)).collect::<Result<Vec<_>>>()?;

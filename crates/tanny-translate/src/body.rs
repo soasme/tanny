@@ -542,6 +542,7 @@ impl<'p> T<'p> {
                 cx.fresh.retain(|f| !shared.contains(f));
                 let mut inner = cx.clone();
                 inner.mode = Mode::Body("w".into());
+                inner.by_contract = inner.by_contract.map(|(a, _)| (a, false));
                 let c = self.truth(&inner, &w.test)?;
                 let body = self.block(&mut inner, &w.body, "w")?;
                 // the types the loop gives its locals hold on its first test too
@@ -549,6 +550,7 @@ impl<'p> T<'p> {
                 cx.fresh = meet(&cx.fresh, &inner.fresh);
                 let mut again = cx.clone();
                 again.mode = Mode::Body("w".into());
+                again.by_contract = inner.by_contract.clone();
                 let c = if c.is_empty() { self.truth(&again, &w.test)? } else { c };
                 // the record is passed by name: bound once, it is evaluated once
                 // n: the turns taken, which Turns bounds
@@ -580,6 +582,7 @@ impl<'p> T<'p> {
                 made_shared(std::slice::from_ref(s), &mut shared);
                 cx.fresh.retain(|f| !shared.contains(f));
                 let mut inner = cx.clone();
+                inner.by_contract = inner.by_contract.map(|(a, _)| (a, false));
                 let start = self.assign(&mut inner, &f.target, "q[i]".into(), elem(&st).unwrap_or(ANY), "w")?;
                 inner.mode = Mode::Body("w0".into());
                 let body = self.block(&mut inner, &f.body, "w0")?;

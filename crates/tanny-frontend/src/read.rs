@@ -678,6 +678,40 @@ impl Reader {
         calls.found
     }
 
+    /// The opaque functions the bodies of the actions named call, each once.
+    fn opaque_called(&self, spec: &Spec, actions: &[String]) -> Vec<Function> {
+        use ruff_python_ast::visitor::{Visitor, walk_expr};
+        struct Calls<'r> {
+            reader: &'r Reader,
+            file: usize,
+            found: Vec<Function>,
+        }
+        impl<'a> Visitor<'a> for Calls<'_> {
+            fn visit_expr(&mut self, e: &'a Expr) {
+                if let Expr::Call(c) = e
+                    && let Sym::Def(f, s) = self.reader.resolve(self.file, &c.func)
+                    && let Stmt::FunctionDef(d) = &self.reader.files[f].body[s]
+                    && let Some(func) = self.reader.program.function(&format!("{}.{}", self.reader.files[f].module, d.name.id))
+                    && func.opaque
+                    && !self.found.iter().any(|g| g.qualname == func.qualname)
+                {
+                    self.found.push(func.clone());
+                }
+                walk_expr(self, e);
+            }
+        }
+        let mut found = Vec::new();
+        for a in spec.actions.iter().filter(|a| actions.contains(&a.name)) {
+            let (Some(body), Some(file)) = (&a.body, self.files.iter().position(|f| f.path == a.loc.path)) else { continue };
+            let mut calls = Calls { reader: self, file, found };
+            for s in body {
+                calls.visit_stmt(s);
+            }
+            found = calls.found;
+        }
+        found
+    }
+
     /// Whether an annotation names anything of temporal_typing.
     fn mentions_lib(&self, file: usize, e: &Expr) -> bool {
         use ruff_python_ast::visitor::{Visitor, walk_expr};
@@ -1554,18 +1588,23 @@ impl Reader {
         let returns = match self.ty(file, ret) {
             Ok(t) => t,
             Err(m) => {
-                if clauses.iter().any(|c| self.lib_call(file, c).is_some_and(|(m, _)| m == "Requires" || m == "Ensures")) {
+                if clauses
+                    .iter()
+                    .any(|c| self.lib_call(file, c).is_some_and(|(m, _)| ["Requires", "Ensures", "Opaque"].contains(&m.as_str())))
+                {
                     let at = self.loc(file, d.name.range.start());
                     self.diag("unsupported", at, format!("{}: {m}", d.name.id), unit);
                 }
                 return None;
             }
         };
-        let (mut requires, mut ensures, mut wheres) = (Vec::new(), Vec::new(), Vec::new());
-        let contract = clauses.iter().any(|c| self.lib_call(file, c).is_some_and(|(m, _)| m == "Requires" || m == "Ensures"));
+        let (mut requires, mut ensures, mut wheres, mut opaque) = (Vec::new(), Vec::new(), Vec::new(), false);
+        let contract =
+            clauses.iter().any(|c| self.lib_call(file, c).is_some_and(|(m, _)| ["Requires", "Ensures", "Opaque"].contains(&m.as_str())));
         for c in clauses {
             let Some((m, call)) = self.lib_call(file, c) else { continue };
             match m.as_str() {
+                "Opaque" => opaque = true,
                 "Requires" => requires.extend(self.predicate(file, call, &unit)),
                 "Ensures" => ensures.extend(self.predicate(file, call, &unit)),
                 "Where" => wheres.extend(self.predicate(file, call, &unit)),
@@ -1580,7 +1619,7 @@ impl Reader {
                 _ => {}
             }
         }
-        if requires.is_empty() && ensures.is_empty() && d.parameters.iter().any(|p| p.annotation().is_none()) {
+        if !contract && d.parameters.iter().any(|p| p.annotation().is_none()) {
             return None; // no contract: an untyped parameter is no error, only what tanny cannot call
         }
         let loc = self.loc(file, d.name.range.start()); // the def line, as Python has it, not a decorator's
@@ -1607,18 +1646,29 @@ impl Reader {
             params,
             requires,
             ensures,
-            body: d.body.iter().cloned().collect(),
+            // an opaque function's body is not read: its contract stands for it
+            body: if opaque { Vec::new() } else { d.body.iter().cloned().collect() },
             returns,
             loc,
             refused,
+            opaque,
         })
     }
 
     // == Models ==
 
     fn model(&mut self, file: usize, stmt: usize) {
-        const FIELDS: [&str; 8] =
-            ["actions", "invariants", "properties", "constants", "domains", "state_constraint", "action_constraint", "check_deadlock"];
+        const FIELDS: [&str; 9] = [
+            "actions",
+            "invariants",
+            "properties",
+            "constants",
+            "domains",
+            "state_constraint",
+            "action_constraint",
+            "check_deadlock",
+            "by_contract",
+        ];
         let Stmt::Assign(a) = &self.files[file].body[stmt] else { return };
         let [Expr::Name(target)] = a.targets.as_slice() else { return };
         if !matches!(self.sym(file, &target.id), Sym::Def(f, s) if (f, s) == (file, stmt)) {
@@ -1643,6 +1693,7 @@ impl Reader {
             state_constraint: None,
             action_constraint: None,
             check_deadlock: true,
+            by_contract: Vec::new(),
         };
         let [subject] = &*call.arguments.args else {
             self.diag("bad-model", self.loc(file, call.range().start()), "Model takes one specification, then keywords".into(), unit);
@@ -1681,6 +1732,17 @@ impl Reader {
                     self.program.models.push(model);
                     return;
                 } else if let Some(func) = self.program.function(&q) {
+                    if func.opaque {
+                        let at = self.loc(file, subject.range().start());
+                        self.diag(
+                            "bad-model",
+                            at,
+                            format!("{named} is opaque: its contract is trusted, and there is nothing to check"),
+                            unit,
+                        );
+                        self.program.models.push(model);
+                        return;
+                    }
                     if func.requires.is_empty() && func.ensures.is_empty() {
                         let at = self.loc(file, subject.range().start());
                         self.diag("bad-model", at, format!("{named} has no Requires or Ensures, so there is nothing to check"), unit);
@@ -1859,6 +1921,44 @@ impl Reader {
                     }
                     None => self.diag("bad-model", kloc, format!("{arg} is a lambda"), unit.clone()),
                 },
+                "by_contract" => {
+                    let (Expr::List(ast::ExprList { elts, .. }) | Expr::Tuple(ast::ExprTuple { elts, .. })) = &kw.value else {
+                        self.diag("bad-model", kloc, "by_contract is a list of functions".into(), unit.clone());
+                        continue;
+                    };
+                    for e in elts {
+                        let at = self.loc(file, e.range().start());
+                        let q = match self.resolve(file, e) {
+                            Sym::Def(f, s) => match &self.files[f].body[s] {
+                                Stmt::FunctionDef(d) => Some(format!("{}.{}", self.files[f].module, d.name.id)),
+                                _ => None,
+                            },
+                            _ => None,
+                        };
+                        let written = self.files[file].source[e.range()].to_string();
+                        match q.as_ref().and_then(|q| self.program.function(q)) {
+                            Some(f) if f.opaque => {
+                                let message = format!("{written} is opaque: a call to it is taken by its contract, which is trusted");
+                                self.diag("bad-model", at, message, unit.clone());
+                            }
+                            Some(f) if !f.requires.is_empty() || !f.ensures.is_empty() => {
+                                if model.by_contract.contains(&f.qualname) {
+                                    self.diag("duplicate-clause", at, format!("by_contract names {written} twice"), unit.clone());
+                                } else {
+                                    model.by_contract.push(f.qualname.clone());
+                                }
+                            }
+                            // a function whose own error refuses it refuses the model
+                            _ if q.as_ref().is_some_and(|q| {
+                                self.program.diagnostics.iter().any(|d| d.severity == Severity::Error && d.unit.as_ref() == Some(q))
+                            }) => {}
+                            _ => {
+                                let message = format!("by_contract names {written}, which is not a function with Requires or Ensures");
+                                self.diag("bad-model", at, message, unit.clone());
+                            }
+                        }
+                    }
+                }
                 "check_deadlock" => match &kw.value {
                     Expr::BooleanLiteral(b) => model.check_deadlock = b.value,
                     _ => self.diag("bad-model", kloc, "check_deadlock is True or False".into(), unit.clone()),
@@ -1967,6 +2067,30 @@ impl Reader {
                     for r in &s.refinements {
                         if let Some(Some(t)) = self.specs.get(&r.target) {
                             todo.push((t.clone(), false));
+                        }
+                    }
+                }
+                // what a call taken by its contract quantifies over: each
+                // parameter of a contract named, and the result of each and
+                // of every opaque function the actions call
+                let mut by_contract: Vec<(Function, bool)> =
+                    model.by_contract.iter().filter_map(|q| self.program.function(q)).map(|f| (f.clone(), true)).collect();
+                let called = self.opaque_called(&spec, &model.actions);
+                let all: Vec<String> = spec.actions.iter().map(|a| a.name.clone()).collect();
+                for f in self.opaque_called(&spec, &all) {
+                    if !by_contract.iter().any(|(g, _)| g.qualname == f.qualname) {
+                        by_contract.push((f, false));
+                    }
+                }
+                for (f, checked) in &by_contract {
+                    let params = if *checked { f.params.as_slice() } else { &[] };
+                    let ret = Param { name: "return".into(), ty: f.returns.clone(), written: String::new() };
+                    for p in params.iter().chain([&ret]) {
+                        let key = format!("{}.{}", f.name, p.name);
+                        let Err(t) = self.domain(&mut model, &by_type, &key, &p.ty, &unit, &mut used) else { continue };
+                        // an action the model does not select may call it: refused where translated
+                        if *checked || called.iter().any(|g| g.qualname == f.qualname) {
+                            self.diag("missing-domain", model.loc.clone(), format!("{key} has no domain: give one for {t}"), unit.clone());
                         }
                     }
                 }

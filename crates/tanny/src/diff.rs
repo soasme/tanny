@@ -2,7 +2,8 @@
 //!
 //! A specification can be weakened and still PASS: a domain with fewer
 //! values, a state constraint, a symmetry, a model deleted, a line of an
-//! action no state runs. Each is named here, so that a review sees it.
+//! action no state runs, an opaque function trusted. Each is named here,
+//! so that a review sees it.
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -79,6 +80,9 @@ fn weakened(base: &Report, head: &Report) -> Vec<String> {
         }
         for s in hc.symmetry.iter().filter(|s| !bc.symmetry.contains(s)) {
             out.push(format!("{id}  symmetry of {s} now"));
+        }
+        for f in hc.trusted.iter().filter(|f| !bc.trusted.contains(f)) {
+            out.push(format!("{id}  trusts {f} now"));
         }
         // more lines unrun: those unrun before, as numbered, are not named
         // again; an edit that only moves lines names none

@@ -80,6 +80,10 @@ pub struct Checked {
     /// The lines of action bodies no reachable state runs, as `path:line`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unreached: Vec<String>,
+    /// The opaque functions the model's actions call, by qualified name,
+    /// sorted: their contracts are trusted, not checked.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub trusted: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -275,7 +279,24 @@ fn verdict(program: &Program, model: &Model, workers: u32) -> Verdict {
             return v;
         }
     };
+    // each contract its calls are taken by, checked first, as its own model
+    for q in &model.by_contract {
+        let contract = Model { unit: Some(tanny_frontend::Unit::Contract(q.clone())), by_contract: Vec::new(), ..model.clone() };
+        match tanny_translate::translate(program, &contract) {
+            Ok(t) => judged(&mut v, &Job::python(t, program, &contract), workers),
+            Err(tanny_translate::Error::User { code, loc, message }) => {
+                v.kind = Some(code.into());
+                v.detail = format!("{}:{}: {message}", relative(&loc.path), loc.line);
+            }
+        }
+        if v.verdict != "PASS" {
+            return v;
+        }
+        (v.verdict, v.detail, v.checked) = ("ERROR", String::new(), None);
+        v.warnings.retain(|w| !["never-taken", "never-run"].contains(&w.as_str()));
+    }
     let mut job = Job::python(t, program, model);
+    job.by_contract = model.by_contract.clone();
     job.marked = tanny_translate::translate_marked(program, model)
         .ok()
         .map(|m| Marked { marks: m.marks.iter().map(|(a, l)| (a.clone(), (relative(&l.path), l.line))).collect(), modules: m.modules });
@@ -307,6 +328,10 @@ pub(crate) struct Job {
     pub marked: Option<Marked>,
     /// Each `Cover`: its TLA⁺ state predicate and its source name.
     pub covers: Vec<(String, String)>,
+    /// The functions whose calls are taken by their contract, which was
+    /// checked; and those whose contract is trusted. Qualified names.
+    pub by_contract: Vec<String>,
+    pub trusted: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -373,6 +398,8 @@ impl Job {
             bounded: model.state_constraint.is_some(),
             symmetry: model.symmetry.clone(),
             covers: t.covers.clone(),
+            by_contract: Vec::new(),
+            trusted: t.trusted.clone(),
             show: Rc::new(PythonShow { t, params }),
             marked: None,
         }
@@ -655,6 +682,7 @@ fn judge(v: &mut Verdict, t: &Job, o: &manyan::Outcome) {
                 bounded: t.bounded,
                 symmetry: t.symmetry.clone(),
                 unreached: Vec::new(),
+                trusted: t.trusted.clone(),
             });
             let mut parts = vec![format!("{states} states")];
             if !t.domains.is_empty() {
@@ -666,6 +694,12 @@ fn judge(v: &mut Verdict, t: &Job, o: &manyan::Outcome) {
             }
             if !t.symmetry.is_empty() {
                 parts.push(format!("symmetry of {}", t.symmetry.join(", ")));
+            }
+            if !t.by_contract.is_empty() {
+                parts.push(format!("by contract: {}", t.by_contract.join(", ")));
+            }
+            if !t.trusted.is_empty() {
+                parts.push(format!("trusted: {}", t.trusted.join(", ")));
             }
             v.detail = parts.join("; ");
         }

@@ -67,6 +67,9 @@ pub struct Translation {
     /// Each `Cover`: the TLA⁺ state predicate of a reached state that
     /// satisfies it, and its name.
     pub covers: Vec<(String, String)>,
+    /// The opaque functions an action calls, by qualified name, sorted:
+    /// their contracts are trusted.
+    pub trusted: Vec<String>,
 }
 
 pub(crate) struct T<'p> {
@@ -79,6 +82,11 @@ pub(crate) struct T<'p> {
     pub model_values: RefCell<BTreeSet<(String, String)>>,
     /// The statements marked, in a marked translation.
     pub marks: Option<RefCell<Vec<(String, Loc)>>>,
+    /// The results of the calls taken by contract in the action translated:
+    /// each its name and the set it is chosen from.
+    choices: RefCell<Vec<(String, String)>>,
+    /// The opaque functions an action calls, by qualified name.
+    trusted: RefCell<BTreeSet<String>>,
 }
 
 /// A model value or Python value as TLA⁺.
@@ -168,6 +176,8 @@ fn translate_with(program: &Program, model: &Model, marked: bool) -> Result<Tran
         function_errors: RefCell::new(Vec::new()),
         model_values: RefCell::new(BTreeSet::new()),
         marks: marked.then(|| RefCell::new(Vec::new())),
+        choices: RefCell::new(Vec::new()),
+        trusted: RefCell::new(BTreeSet::new()),
     };
     let mut mv = BTreeSet::new();
     for (_, v) in &model.constants {
@@ -188,6 +198,7 @@ fn translate_with(program: &Program, model: &Model, marked: bool) -> Result<Tran
         Unit::Contract(q) => t.contract_model(program.function(q).expect("read"))?,
     };
     translation.marks = t.marks.as_ref().map(RefCell::take).unwrap_or_default();
+    translation.trusted = t.trusted.take().into_iter().collect();
     // a function called that has no operator: its body's error is the model's
     match t.function_errors.into_inner().into_iter().next() {
         Some(e) => Err(e),
@@ -233,6 +244,73 @@ impl<'p> T<'p> {
         }
     }
 
+    /// A call to `f` in `action`'s body, taken by its contract (semantics.md
+    /// §9): a choice among the values of its return type's domain that its
+    /// postconditions hold of, each a step of its own. An infeasible choice
+    /// gives the step of a feasible one, which the search counts once.
+    pub(crate) fn by_contract(&self, f: &Function, at: &Expr, action: &str, args: Vec<String>) -> Result<String> {
+        let name = format!("C{}", fn_name(f));
+        if !self.functions.borrow().contains(&name) {
+            self.functions.borrow_mut().push(name.clone());
+            let params: Vec<String> = f.params.iter().map(|p| format!("a_{}", p.name)).collect();
+            let names: Vec<(String, String, Type)> =
+                f.params.iter().map(|p| (p.name.clone(), format!("a_{}", p.name), p.ty.clone())).collect();
+            let mut pre = Vec::new();
+            for p in &f.params {
+                for w in p.ty.wheres() {
+                    pre.push(self.where_on(w, &format!("a_{}", p.name), &p.ty)?);
+                }
+            }
+            for r in &f.requires {
+                pre.push(self.pred(None, r, &names, Pred::State, false)?);
+            }
+            let mut with_result = names.clone();
+            with_result.push(("result".into(), "x".into(), f.returns.clone()));
+            let post_parts = f.ensures.iter().map(|e| self.pred(None, e, &with_result, Pred::State, false)).collect::<Result<Vec<_>>>()?;
+            let domain = self.result_domain(f)?;
+            // the postconditions of a result `v`
+            let post = |v: &str| format!("{name}_post({})", params.iter().map(String::as_str).chain([v]).collect::<Vec<_>>().join(", "));
+            let fail = |kind: &str, what: &str| format!("\"tanny|{kind}|{}|{what}\"", f.name);
+            let body = format!(
+                "LET D == {domain} IN\n  IF Assert({}, {} \\o at)\n     /\\ Assert(\\E x \\in D : {}, {})\n  THEN IF {} THEN c ELSE CHOOSE x \\in D : {} ELSE c",
+                conj(&pre),
+                fail("precondition", "called from "),
+                post("x"),
+                fail("contract", "no value of the return type's domain satisfies its postconditions"),
+                post("c"),
+                post("x"),
+            );
+            let body = if params.is_empty() { body } else { format!("Strict(<<{}>>, {body})", params.join(", ")) };
+            let all: Vec<String> = params.iter().cloned().chain(["c".into(), "at".into()]).collect();
+            self.helper(format!("{} == {}\n{name}({}) == {body}", post("x"), conj(&post_parts), all.join(", ")));
+        }
+        if f.opaque {
+            self.trusted.borrow_mut().insert(f.qualname.clone());
+        }
+        // one choice a call, however often its expression is translated
+        let site = format!("c_{}_", ruff_text_size::Ranged::range(at).start().to_usize());
+        if !self.choices.borrow().iter().any(|(c, _)| c == &site) {
+            let set = self.result_domain(f)?;
+            self.choices.borrow_mut().push((site.clone(), set));
+        }
+        Ok(format!("{name}({})", args.into_iter().chain([site, format!("\"{action}\"")]).collect::<Vec<_>>().join(", ")))
+    }
+
+    /// The values a call taken by its contract may return: the model's
+    /// domain of its return type, where the type's `Where` holds.
+    fn result_domain(&self, f: &Function) -> Result<String> {
+        let key = format!("{}.return", f.name);
+        if !self.model.domains.iter().any(|(k, _)| k == &key) {
+            // the model's actions call it with one: an action it does not select
+            return Err(Error::User {
+                code: "unsupported",
+                loc: f.loc.clone(),
+                message: format!("{key} has no domain, where an action the model does not select calls {}: give it one", f.name),
+            });
+        }
+        self.domain_set(&key, &f.returns)
+    }
+
     /// A call to an operator or function whose body is `body`: refused when
     /// the body may raise, as nothing at the call stands for the exception.
     pub(crate) fn callable(&self, cx: &Cx, at: &Expr, name: &str, body: &[ruff_python_ast::Stmt]) -> Result<()> {
@@ -264,6 +342,7 @@ impl<'p> T<'p> {
             returns: crate::expr::ANY,
             path: path.to_path_buf(),
             marked: None,
+            by_contract: None,
         }
     }
 
@@ -483,10 +562,13 @@ impl<'p> T<'p> {
         cx.returns = a.returns.clone();
         cx.assigned = locals.clone();
         cx.marked = (self.model.unit == Some(Unit::Spec(spec.qualname.clone()))).then(|| a.name.clone());
+        cx.by_contract = Some((a.name.clone(), true));
         let start = self.start(&cx, var, &locals, &a.params);
         let b = self.lower_body(&mut cx, body)?;
+        // the result of each call taken by its contract, chosen for the step
+        let choices = self.choices.take();
         let run = format!("Run_{}", a.name);
-        let params: Vec<String> = a.params.iter().map(|p| format!("a_{}", p.name)).collect();
+        let params: Vec<String> = a.params.iter().map(|p| format!("a_{}", p.name)).chain(choices.iter().map(|(c, _)| c.clone())).collect();
         let call = if params.is_empty() { run.clone() } else { format!("{run}({})", params.join(", ")) };
         self.helper(format!("{call} == LET st0 == {start} IN {b}"));
         let tag = |kind: &str, what: &str| format!("\"tanny|{kind}|{}|{what}\"", a.name);
@@ -529,7 +611,8 @@ impl<'p> T<'p> {
         for w in a.returns.wheres() {
             step.push(format!("Assert({}, {})", self.where_on(w, "r.ret", &a.returns)?, tag("conformance", "result")));
         }
-        parts.push(format!("LET r == {call} IN\n     {}", conj_lines(&step).replace('\n', "\n   ")));
+        let choose: String = choices.iter().map(|(c, set)| format!("\\E {c} \\in {set} : ")).collect();
+        parts.push(format!("{choose}LET r == {call} IN\n     {}", conj_lines(&step).replace('\n', "\n   ")));
         Ok(format!("{head} ==\n  {}", conj_lines(&parts)))
     }
 
@@ -702,6 +785,8 @@ impl<'p> T<'p> {
                 }
             }
         }
+        // a function's, for its calls taken by contract: `f.param`, `f.return`
+        domains.extend(model.domains.iter().filter(|(k, _)| k.matches('.').count() == 1).cloned());
         Ok(Translation {
             modules: all,
             cfg: cfg.join("\n") + "\n",
@@ -718,6 +803,7 @@ impl<'p> T<'p> {
             domains,
             marks: Vec::new(),
             covers,
+            trusted: Vec::new(),
         })
     }
 
@@ -817,6 +903,7 @@ impl<'p> T<'p> {
             domains: model.domains.clone(),
             marks: Vec::new(),
             covers: Vec::new(),
+            trusted: Vec::new(),
         })
     }
 }

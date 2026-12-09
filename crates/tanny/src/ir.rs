@@ -245,6 +245,8 @@ fn verdict(doc: &Document, model: &Model, workers: u32) -> Verdict {
         show: Rc::new(show),
         marked: None,
         covers: Vec::new(),
+        by_contract: Vec::new(),
+        trusted: Vec::new(),
     };
     judged(&mut v, &job, workers);
     v

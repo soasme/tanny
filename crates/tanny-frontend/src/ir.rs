@@ -299,8 +299,8 @@ impl Spec {
     }
 }
 
-/// A module-level function with `Requires` or `Ensures`, or one a
-/// specification calls.
+/// A module-level function with `Requires`, `Ensures` or `Opaque`, or one
+/// a specification calls.
 #[derive(Debug, Clone)]
 pub struct Function {
     pub name: String,
@@ -314,6 +314,8 @@ pub struct Function {
     /// A parameter of a type tanny cannot read, as `float`: where it is, and
     /// why. A call to the function is refused saying so (#4).
     pub refused: Option<(Loc, String)>,
+    /// `Opaque()`: its body is not read, and its contract is trusted.
+    pub opaque: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -335,9 +337,13 @@ pub struct Model {
     /// The constants a `Symmetry` binds, when the model may use it.
     pub symmetry: Vec<String>,
     /// Each quantified parameter's values, by `Spec.action.param` (or
-    /// `function.param` for a contract).
+    /// `function.param` for a contract, and for a call by contract;
+    /// `function.return` for its result).
     pub domains: Vec<(String, Vec<Value>)>,
     pub state_constraint: Option<Lambda>,
     pub action_constraint: Option<Lambda>,
     pub check_deadlock: bool,
+    /// The contracts whose calls in action bodies are taken by their
+    /// contract, by qualified name, in the order named.
+    pub by_contract: Vec<String>,
 }
