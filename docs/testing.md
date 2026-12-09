@@ -29,11 +29,14 @@ suite does not expect is Tanny's bug, unless `KNOWN` lists it with why.
 ## Oracle
 
 `tests/reference.py FILE MODEL` checks a model by running it: it imports
-the file, reads the model with Temporal Typing's front-end, and explores
+the file, reads the model with Temporal Typing's front-end (the
+submodule's: `make oracle` puts its `src` first on `PYTHONPATH`), and explores
 the states breadth-first in CPython, with TLC's meaning of a `.cfg`
 (each rule measured against TLC 1.8.0: a state outside the constraint is
 checked, not explored; a raise disables the step). What it skips (a
 property, fairness, refinement, symmetry, more than 20000 states) it says.
+A call by contract runs the body again for each result the contract allows,
+as a model checker branches.
 
 `tests/fuzz.py` compares Tanny with it:
 

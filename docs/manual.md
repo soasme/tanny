@@ -158,8 +158,8 @@ specs/bank_account.py::small_account_model  bounded by state_constraint now
 ```
 
 It names a model that is no longer checked or no longer passes, a domain
-value that is gone, a `state_constraint` or `Symmetry` that is new, a new
-warning, and lines no reachable state runs now (`never runs specs/a.py:12
+value that is gone, a `state_constraint` or `Symmetry` that is new, a
+function trusted now (`trusts f now`, an `Opaque()` one), a new warning, and lines no reachable state runs now (`never runs specs/a.py:12
 now`). Lines are compared by number, so these are named only when there
 are more of them than before: an edit that only moves lines names none. It exits `0` when there is nothing to name, `1` when there
 is, and `2` when a report cannot be read. In CI, check the base branch and
@@ -211,6 +211,7 @@ Every obligation in the model held across all reachable states. The detail line 
 - Quantified action parameter domains (contiguous integer ranges of length > 2 are formatted as `lo..hi`, e.g., `deposit.amount ∈ 1..3`; other domains are formatted as sets).
 - `bounded by state_constraint` if the model declares a `state_constraint`.
 - `symmetry of <constants>` if symmetry reduction was applied.
+- `by contract: <functions>` for each function `Model(..., by_contract=[f])` names, and `trusted: <functions>` for each `Opaque()` function an action calls: see [Calls by contract](#calls-by-contract).
 - `never taken: <actions>` for each action no reachable state enables, as Kani's vacuity check finds an assertion no run reaches: the `PASS` says nothing of them, which is often a `Requires` too strong. The verdict warns `never-taken`.
 - `never run: <file>:<line>, <line>, ...` for each line of a Python action's body that no reachable state runs: the `PASS` says nothing of it either, which is often a domain too small to reach a branch. The verdict warns `never-run`, and `checked.unreached` lists the lines.
 
@@ -232,6 +233,39 @@ The check finds both warnings in the same run as the verdict.
 
 If non-fatal warnings were attached to the model, ` (warns code1, code2)` is appended.
 
+#### Calls by contract
+
+`Model(Spec, by_contract=[f])` checks `f`'s contract first, as a model of
+`f` would, over the domains `f.x` and `f.return` the model gives
+(`domains={int: ...}` names them all); a contract that does not hold is
+that `FAIL`. Then each call to `f` in an action's body is any value of the
+return type's domain that the return type's `Where` and `f`'s `Ensures`
+allow, a choice the search branches on: the body is not run. A function
+whose return type is marked `Opaque()` is taken by its contract the same
+way in every model, and its contract is trusted, never checked: its body
+is not read at all. A `PASS` names both, in the detail and in
+`checked.trusted`:
+
+```text
+PASS tests/regress/by_contract.py::by_contract  6 states; step.x ∈ 0..6, step.return ∈ 0..6; by contract: by_contract.step
+PASS tests/regress/by_contract.py::trusted  3 states; read.return ∈ 0..3; trusted: by_contract.read
+```
+
+A call whose arguments break `f`'s `Requires` or a parameter's `Where` is
+`FAIL precondition f` (`called from <action>`), and one that no value of
+the domain satisfies is `FAIL contract f`. A call taken by contract in a
+loop or a comprehension, and a call to an `Opaque()` function anywhere but
+an action's body, are `unsupported`. Each call is a choice of its own, so
+two calls `f(x)` in one body may give two values.
+
+#### Covers
+
+`Cover(p)` in `@spec` is a state the model must reach. It is decided once
+the search is complete with no other failure: a model that reaches no
+state, kept by its constraints, satisfying `p` is `FAIL cover <name>`, the
+first such `Cover` declared, with no trace. A `Cover` that raises is a
+`FAIL runtime`.
+
 ### `FAIL`
 
 A specification obligation was violated. The output shows `FAIL <file>::<model>  <kind> <name>[: <detail>]`, followed by a counterexample trace formatted in Python syntax:
@@ -250,7 +284,9 @@ A specification obligation was violated. The output shows `FAIL <file>::<model> 
 | `property` | A temporal `Property` clause was violated (e.g., `always`, `eventually`, `leads_to`). |
 | `assumption` | An `Assume` clause evaluated to false for the model's constants. |
 | `refinement` | A `Refines[AbstractSpec]` obligation failed; `<name>` identifies which part failed (`init`, `step`, or the abstract clause name) and `<detail>` names the abstract spec (`of <Target>`). |
-| `contract` | A function's `Ensures` or return-type `Where` failed for some input in the model's domains satisfying `Requires`. |
+| `contract` | A function's `Ensures` or return-type `Where` failed for some input in the model's domains satisfying `Requires`; or, for a call by contract, no value of the return type's domain satisfies its postconditions. |
+| `precondition` | A call by contract broke the function's `Requires` or a parameter's `Where`. |
+| `cover` | A `Cover` clause holds in no reachable state the constraints keep, and nothing else failed. |
 | `deadlock` | A reachable state has no enabled action and `check_deadlock=True`. |
 | `conformance` | A method body disagreed with its `Action` predicate (`predicate`), `Ensures` postcondition (`ensures`), `Modifies` frame (`frame <var>`), or return-type `Where` (`result`). |
 | `assertion` | A Python `assert` statement inside a method body evaluated to false (`assert at line <N>`). |
@@ -349,7 +385,7 @@ With `--json`, `tanny check` prints a single JSON object to stdout (formal JSON 
 | `verdicts[].warnings` | `string[]` | Deduplicated warning codes associated with the model. |
 | `verdicts[].trace` | `string[]` | Counterexample steps in Python syntax (`FAIL` only; empty otherwise). |
 | `verdicts[].steps` | `object[]`, absent if empty | The counterexample as Temporal IR values (temporal-typing docs/ir.md §2), of a Python model as of an IR one: each step's `action` (`null` for the initial state), its `args` and the `state` after it. A Python `tuple[T, ...]` and `list[T]` are each a `seq`, a `set` and `frozenset` a `set`, a `dict` a `map`, a `ModelValue` a `model`, and `None` `null`: the replay reads which one from the class's annotations. A front-end reads it back to replay the trace as a test. Absent when a value of the trace is not an IR value. |
-| `verdicts[].checked` | `object`, `PASS` only | What the `PASS` checked: `states`, the `domains` by `action.parameter` with each value as the source language prints it, whether a state constraint `bounded` the search, the `symmetry` sets applied, and, absent if none, the lines of action bodies no reachable state runs, `unreached`, sorted, as `file:line`. `tanny diff` compares it. |
+| `verdicts[].checked` | `object`, `PASS` only | What the `PASS` checked: `states`, the `domains` by `action.parameter` (and `function.parameter`, `function.return` for a call by contract) with each value as the source language prints it, whether a state constraint `bounded` the search, the `symmetry` sets applied, the `trusted` functions, `Opaque()` ones, whose contracts it took unchecked (absent if none), and, absent if none, the lines of action bodies no reachable state runs, `unreached`, sorted, as `file:line`. `tanny diff` compares it. |
 
 ### Translate Schema (`v1`)
 

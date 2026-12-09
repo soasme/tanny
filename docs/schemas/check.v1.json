@@ -50,7 +50,7 @@
         },
         "kind": {
           "type": ["string", "null"],
-          "description": "Failure kind on FAIL (`invariant`, `action-invariant`, `property`, `assumption`, `refinement`, `contract`, `deadlock`, `conformance`, `assertion`, `runtime`), diagnostic code on ERROR, or null on PASS."
+          "description": "Failure kind on FAIL (`invariant`, `action-invariant`, `property`, `assumption`, `refinement`, `contract`, `precondition`, `cover`, `deadlock`, `conformance`, `assertion`, `runtime`), diagnostic code on ERROR, or null on PASS."
         },
         "name": {
           "type": ["string", "null"],
@@ -93,11 +93,16 @@
             "states": { "type": "integer", "minimum": 0, "description": "Distinct states reached." },
             "domains": {
               "type": "object",
-              "description": "Each action parameter's domain, by `action.parameter`: every value as the source language prints it.",
+              "description": "Each action parameter's domain, by `action.parameter`, and each domain of a call by contract, by `function.parameter` and `function.return`: every value as the source language prints it.",
               "additionalProperties": { "type": "array", "items": { "type": "string" } }
             },
             "bounded": { "type": "boolean", "description": "Whether a state_constraint bounded the search." },
             "symmetry": { "type": "array", "description": "The symmetry sets applied.", "items": { "type": "string" } },
+            "trusted": {
+              "type": "array",
+              "description": "The Opaque() functions whose contracts the check took for their calls without checking them, by qualified name; absent when none.",
+              "items": { "type": "string" }
+            },
             "unreached": {
               "type": "array",
               "description": "The lines of a Python model's action bodies that no reachable state runs, sorted, as `<path>:<line>`; absent when none.",
