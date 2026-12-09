@@ -366,7 +366,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: soasme/tanny@v0.5.1
+      - uses: soasme/tanny@v0.6.0
         with:
           root: src/
           paths: specs/
@@ -387,7 +387,7 @@ Add Tanny to `.pre-commit-config.yaml`. The hook lives in [tanny-pre-commit](htt
 ```yaml
 repos:
   - repo: https://github.com/soasme/tanny-pre-commit
-    rev: v0.5.1
+    rev: v0.6.0
     hooks:
       - id: tanny
         args: [--root, src/]
