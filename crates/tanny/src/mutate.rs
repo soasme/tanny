@@ -107,7 +107,7 @@ pub fn mutate(args: &MutateArgs) -> ExitCode {
     let report = mutate_report(&args.path, &args.root, args.model.as_deref(), args.max, jobs);
     if args.json {
         println!("{}", serde_json::to_string_pretty(&report).expect("json"));
-    } else {
+    } else if !report.models.is_empty() || !report.unread.is_empty() {
         println!("{}", text(&report));
     }
     if report.models.is_empty() && args.model.is_some() {
