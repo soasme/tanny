@@ -107,6 +107,29 @@
               "type": "array",
               "description": "The lines of a Python model's action bodies that no reachable state runs, sorted, as `<path>:<line>`; absent when none.",
               "items": { "type": "string" }
+            },
+            "check_deadlock": { "type": "boolean", "description": "Whether a reachable state that no action leaves fails the check. Absent in reports of Tanny 0.7.0 and older." },
+            "clauses": {
+              "type": "array",
+              "description": "Each clause the model checks, each action it takes, and each contract its calls are taken by, sorted by kind, `of` and `name`; absent in reports of Tanny 0.7.0 and older.",
+              "items": {
+                "type": "object",
+                "required": ["kind", "digest"],
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "description": "`init`, `assume`, `invariant`, `action-invariant`, `property`, `fairness`, `cover`, `action` (an action taken, with its `Action` predicate), `requires`, `ensures`, `modifies`, `where` (of a parameter, a result, a variable or a constant), `pure` (a `Pure` operator), `refinement` (its mapping, with what the specification refined checks), `state_constraint` or `action_constraint`."
+                  },
+                  "of": { "type": "string", "description": "The action, or the function by qualified name, it belongs to; absent for a clause of the specification or the model." },
+                  "name": { "type": "string", "description": "The clause's name, the action's, the operator's, the specification refined, or the parameter's, variable's or constant's a `where` is of (`return` for a result's); absent for an unnamed one." },
+                  "digest": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$",
+                    "description": "SHA-256, in hex, of the clause normalized: of a Python one, its syntax tree without places, its lambda's parameters numbered; of a Temporal IR one, its expression as canonical JSON without places. Layout and comments do not change it."
+                  }
+                }
+              }
             }
           }
         }

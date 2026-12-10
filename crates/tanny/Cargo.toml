@@ -16,8 +16,10 @@ readme = "../../README.md"
 [dependencies]
 clap = { workspace = true }
 manyan = { workspace = true }
+ruff_python_ast = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+sha2 = { workspace = true }
 tanny-cli = { workspace = true }
 tanny-frontend = { workspace = true }
 tanny-ir = { workspace = true }
@@ -25,4 +27,5 @@ tanny-translate = { workspace = true }
 tempfile = { workspace = true }
 
 [dev-dependencies]
+ruff_python_parser = { workspace = true }
 tempfile = { workspace = true }

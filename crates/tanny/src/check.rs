@@ -11,6 +11,8 @@ use tanny_cli::{CheckArgs, TranslateArgs};
 use tanny_frontend::{Diagnostic, Model, Program, Severity, Type, Value};
 use tanny_translate::{Obligation, PRELUDE, Translation};
 
+use crate::clauses::Clause;
+
 /// Version of the `tanny check --json` and `tanny translate --json` schemas.
 pub const SCHEMA_VERSION: u32 = 1;
 
@@ -84,6 +86,13 @@ pub struct Checked {
     /// sorted: their contracts are trusted, not checked.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub trusted: Vec<String>,
+    /// Whether a state no action leaves fails. None in a report of Tanny
+    /// 0.7.0 or older, as are the clauses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check_deadlock: Option<bool>,
+    /// Each clause checked, and each action taken, sorted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clauses: Option<Vec<Clause>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -332,6 +341,8 @@ pub(crate) struct Job {
     /// checked; and those whose contract is trusted. Qualified names.
     pub by_contract: Vec<String>,
     pub trusted: Vec<String>,
+    /// What the model checks, clause by clause.
+    pub clauses: Vec<Clause>,
 }
 
 #[derive(Clone)]
@@ -400,6 +411,7 @@ impl Job {
             covers: t.covers.clone(),
             by_contract: Vec::new(),
             trusted: t.trusted.clone(),
+            clauses: crate::clauses::python(program, model, &t.trusted),
             show: Rc::new(PythonShow { t, params }),
             marked: None,
         }
@@ -683,6 +695,8 @@ fn judge(v: &mut Verdict, t: &Job, o: &manyan::Outcome) {
                 symmetry: t.symmetry.clone(),
                 unreached: Vec::new(),
                 trusted: t.trusted.clone(),
+                check_deadlock: Some(t.check_deadlock),
+                clauses: Some(t.clauses.clone()),
             });
             let mut parts = vec![format!("{states} states")];
             if !t.domains.is_empty() {

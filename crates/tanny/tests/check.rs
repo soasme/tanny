@@ -333,3 +333,44 @@ fn a_state_the_constraints_exclude_does_not_cover() {
         assert_eq!((&v["kind"], &v["name"]), (&"cover".into(), &"can_fill".into()), "{v}");
     }
 }
+
+#[test]
+fn a_pass_records_each_clause_it_checks_and_whether_it_checks_deadlock() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("clock.py"), CLOCK).unwrap();
+    let door = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/ir/door.json");
+    let out = Command::new(env!("CARGO_BIN_EXE_tanny"))
+        .arg("check")
+        .arg("--json")
+        .arg("clock.py")
+        .arg(&door)
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let shape = |v: &serde_json::Value| -> Vec<String> {
+        let clauses = v["checked"]["clauses"].as_array().unwrap();
+        assert!(clauses.iter().all(|c| c["digest"].as_str().unwrap().len() == 64), "{v}");
+        clauses.iter().map(|c| [&c["kind"], &c["of"], &c["name"]].iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(" ")).collect()
+    };
+    let (clock, door) = (&json["verdicts"][0], &json["verdicts"][2]);
+    assert_eq!(clock["checked"]["check_deadlock"], false);
+    assert_eq!(shape(clock), ["action tick", "invariant in_range"]);
+    assert_eq!(door["checked"]["check_deadlock"], true);
+    assert_eq!(
+        shape(door),
+        [
+            "action close",
+            "action open_it",
+            "action unlock",
+            "init",
+            "invariant shut",
+            "modifies close",
+            "modifies open_it",
+            "modifies unlock",
+            "requires close",
+            "requires open_it",
+            "requires unlock"
+        ]
+    );
+}

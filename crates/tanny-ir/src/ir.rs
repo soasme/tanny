@@ -46,7 +46,7 @@ impl Document {
 }
 
 /// `[file, line, column]`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 pub struct At(pub usize, pub usize, pub usize);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -311,7 +311,7 @@ pub struct Model {
     pub diagnostics: Vec<usize>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Arm<B> {
     pub tag: String,
@@ -320,7 +320,7 @@ pub struct Arm<B> {
     pub body: B,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(tag = "k", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Expr {
     Lit {
@@ -418,7 +418,7 @@ pub enum Expr {
     },
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(tag = "k", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Stmt {
     Assign {

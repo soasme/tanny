@@ -257,6 +257,7 @@ fn job(doc: &Document, model: &Model, t: tanny_ir::Translation) -> Job {
             })
             .unwrap_or_default(),
     };
+    let clauses = crate::clauses::ir(doc, model, &t.trusted);
     Job {
         modules: t.modules,
         cfg: t.cfg,
@@ -273,6 +274,7 @@ fn job(doc: &Document, model: &Model, t: tanny_ir::Translation) -> Job {
         covers: t.covers,
         by_contract: Vec::new(),
         trusted: t.trusted,
+        clauses,
     }
 }
 
