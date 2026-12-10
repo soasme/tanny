@@ -343,6 +343,7 @@ impl<'p> T<'p> {
             path: path.to_path_buf(),
             marked: None,
             by_contract: None,
+            within: None,
         }
     }
 

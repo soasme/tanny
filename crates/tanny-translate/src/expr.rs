@@ -58,6 +58,9 @@ pub(crate) struct Cx<'a> {
     /// by its contract: not where it may run more than once in a step (a
     /// loop, a comprehension). None outside action bodies, where a call runs.
     pub by_contract: Option<(String, bool)>,
+    /// Inside the argument of `prime` or `unchanged`: a state expression,
+    /// where neither may stand again.
+    pub within: Option<&'static str>,
 }
 
 impl<'a> Cx<'a> {
@@ -1035,6 +1038,13 @@ impl<'p> T<'p> {
         if matches!(n, "prime" | "unchanged" | "enabled" | "choose") && !matches!(cx.mode, Mode::Pred) {
             return Err(self.unsupported(cx, e, format!("{n} belongs in a predicate")));
         }
+        if let (Some(outer), "prime" | "unchanged") = (cx.within, n) {
+            return Err(crate::Error::User {
+                code: "level-error",
+                loc: self.program.locate(&cx.path, e.range().start().to_usize()),
+                message: format!("{n} inside {outer}: its argument is a state expression, not a step"),
+            });
+        }
         if matches!(n, "prime" | "unchanged") && !cx.step {
             return Err(crate::Error::User {
                 code: "level-error",
@@ -1047,10 +1057,13 @@ impl<'p> T<'p> {
                 arity(1)?;
                 let mut p = cx.clone();
                 p.primed = true;
+                p.within = Some("prime");
                 self.expr(&p, &args[0])
             }
             "unchanged" => {
-                let vs = args.iter().map(|a| self.expr(cx, a).map(|r| r.0)).collect::<Result<Vec<_>>>()?;
+                let mut inner = cx.clone();
+                inner.within = Some("unchanged");
+                let vs = args.iter().map(|a| self.expr(&inner, a).map(|r| r.0)).collect::<Result<Vec<_>>>()?;
                 Ok((format!("UNCHANGED <<{}>>", vs.join(", ")), Type::Bool))
             }
             "enabled" => {
