@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.7.0
+
+- Check a `Cover` clause: a model whose search completes with no other failure, and reaches no state the constraints keep that satisfies it, is `FAIL cover`.
+- Take a call in an action's body by its contract where `Model(by_contract=[f])` asks, after `f`'s own contract passes: each result its postconditions allow is a step. A call whose precondition is false is `FAIL precondition`, and one no result satisfies is `FAIL contract`. A call in a loop or comprehension is refused as `unsupported`.
+- Take each call to an `Opaque()` function by its contract, without reading its body: a PASS that rests on it lists it in `checked.trusted`, and `tanny diff` names a model that trusts one it did not.
+- Read `Cover`, `by_contract` and opaque functions in Temporal IR documents, as TypeScript's front-end writes them.
+- Warn `never-run` where a PASS leaves a line of a Python action's body that no reachable state runs, list those lines in `checked.unreached`, and name new ones in `tanny diff`.
+- Give a Python model's counterexample in `tanny check --json` as Temporal IR values, in `steps`, as an IR model's, so `python -m temporal_typing replay` can run it on the code.
+- Add `diff` to the GitHub Action: on a pull request, check its base too and comment what `tanny diff` names, in one comment updated in place; `fail-on-diff` fails the step on it.
+- Refuse `prime` or `unchanged` inside `prime` or `unchanged` as `level-error`, as Python does: `unchanged(s.x, unchanged(s.x))` gave `ERROR internal`, and `prime(prime(s.n)) == 0` a PASS read as `prime(s.n) == 0`.
+- Run `make coverage` with rustup's llvm-tools where they are installed.
+- Check against Temporal Typing 0.10.0, and print its agent skill in `tanny skill`.
+
+Release checks (racknerd, x86_64 Linux, 4 cores):
+
+- `make check`: 442/442 verdicts as expected; 211 regression models, 5751
+  matrix cases, 300 random specifications and 58 front-end files agree
+  with Python, 0 differ; 22/22 planted bugs found in the TLA+ models.
+- `make fuzz RUNS=10000 SEED=20261212`: 10000 random specifications, 0
+  differ; 10000 mutants, no internal error, 5 timeouts, each of a model the
+  mutant made unbounded or huge (the index that ended it removed, twice;
+  the `Requires`, and the `raise`, that bounded it dropped; and a step of
+  10^9). The seed first found the internal error above, now a regression.
+- `make coverage`: 89.92% of regions (floor 89%).
+- `make tla-oracle`: TLC 1.7.4; Manyan and TLC agree on MCByContract (128
+  states, new), MCLowering (70545) and MCPy (7214); 22/22 planted bugs
+  found.
+- `make bench-check`: 0 worse before the fix above (counters 3.02 s,
+  two_phase 4.20 s, `limits.py` read in 0.40 s). After it, `limits.py` was
+  flagged at 0.56 s while another job held two of the four cores, and
+  Tanny 0.6.0 read it in 0.51 to 0.54 s beside it. Built alike, counters
+  takes about 10% longer than 0.6.0 (3.0 s, was 2.7 s), the cost of
+  marking each line for `never-run`.
+
 ## 0.6.0
 
 - Give each PASS in `tanny check --json` what it checked, under `checked`: the states, each domain's values, whether a state constraint bounded it, and its symmetry.
