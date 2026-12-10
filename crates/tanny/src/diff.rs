@@ -93,6 +93,12 @@ fn weakened(base: &Report, head: &Report) -> Vec<String> {
         if hc.unreached.len() > bc.unreached.len() && !new.is_empty() {
             out.push(format!("{id}  never runs {} now", new.join(", ")));
         }
+        // a constant gone from the specification: its clauses are named
+        for (name, value) in &bc.constants {
+            if hc.constants.get(name).is_some_and(|now| now != value) {
+                out.push(format!("{id}  changes constant {name}"));
+            }
+        }
         if bc.check_deadlock == Some(true) && hc.check_deadlock == Some(false) {
             out.push(format!("{id}  deadlock unchecked now"));
         }

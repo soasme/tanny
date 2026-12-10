@@ -61,6 +61,13 @@ impl Program {
         self.lib.iter().find(|l| l.0 == path && l.1 == name).map(|l| l.2.as_str())
     }
 
+    /// The function a module's name calls: the module's own, or one it
+    /// imports.
+    pub fn function_named(&self, path: &Path, name: &str) -> Option<&Function> {
+        let module = self.modules.iter().find(|m| m.0 == path).map(|m| m.1.as_str())?;
+        self.function(&format!("{module}.{name}")).or_else(|| self.imported(path, name))
+    }
+
     pub fn spec(&self, qualname: &str) -> Option<&Spec> {
         self.specs.iter().find(|s| s.qualname == qualname)
     }

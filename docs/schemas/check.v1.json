@@ -126,10 +126,15 @@
                   "digest": {
                     "type": "string",
                     "pattern": "^[0-9a-f]{64}$",
-                    "description": "SHA-256, in hex, of the clause normalized: of a Python one, its syntax tree without places, its lambda's parameters numbered; of a Temporal IR one, its expression as canonical JSON without places. Layout and comments do not change it."
+                    "description": "SHA-256, in hex, of the clause normalized: of a Python one, its syntax tree without places, its lambda's parameters numbered; of a Temporal IR one, its expression as canonical JSON without places; with, so normalized, each module constant, function and `Pure` operator it reads, transitively. Layout and comments do not change it."
                   }
                 }
               }
+            },
+            "constants": {
+              "type": "object",
+              "description": "Each constant of the specification checked, by name, with the value the model gives it, its default's where it gives none, as the source language prints it; absent if none, and in reports of Tanny 0.7.0 and older.",
+              "additionalProperties": { "type": "string" }
             }
           }
         }

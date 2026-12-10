@@ -292,3 +292,108 @@ fn an_ir_model_only_moved_names_nothing() {
     });
     assert_eq!(named(&base, &head), (Some(0), String::new()));
 }
+
+const READS: &str = r#"
+from dataclasses import dataclass
+from typing import Annotated
+
+from temporal_typing import Action, Constant, Invariant, Model, Pure, Requires, State, spec
+
+LIMIT = 9
+
+
+def room(n: int) -> int:
+    return LIMIT - n
+
+
+@spec(small=Invariant(lambda s: s.fits()), roomy=Invariant(lambda s: room(s.n) >= 0))
+@dataclass
+class Counter:
+    cap: Constant[int]
+    n: State[int] = 0
+
+    def fits(self) -> Pure[bool]:
+        return self.n <= self.cap
+
+    def add(self, k: int) -> Annotated[None, Action(), Requires(lambda s, k: s.n + k <= LIMIT)]:
+        self.n += k
+
+
+model = Model(Counter, constants={"cap": 9}, domains={int: range(1, 4)}, check_deadlock=False)
+"#;
+
+/// What `tanny diff` names of `READS` and `READS` edited, without the model's name.
+fn named_of(edited: &str) -> Vec<String> {
+    let dir = tempfile::tempdir().unwrap();
+    let base = report(dir.path(), "base.json", READS);
+    let head = report(dir.path(), "head.json", edited);
+    let (_, text) = named(&base, &head);
+    text.lines().map(|l| l.split_once("  ").unwrap().1.to_string()).collect()
+}
+
+#[test]
+fn a_module_constant_a_clause_reads_changed_is_named() {
+    // read by add's Requires, and by roomy through the function room
+    assert_eq!(named_of(&READS.replace("LIMIT = 9", "LIMIT = 8")), ["changes invariant roomy", "changes requires of add"]);
+}
+
+#[test]
+fn a_function_or_pure_operator_a_clause_calls_edited_is_named() {
+    assert_eq!(named_of(&READS.replace("return LIMIT - n", "return LIMIT - n + 1")), ["changes invariant roomy"]);
+    assert_eq!(
+        named_of(&READS.replace("return self.n <= self.cap", "return self.n <= self.cap + 1")),
+        ["changes invariant small", "changes pure fits"]
+    );
+    // laid out again: nothing
+    assert!(named_of(&READS.replace("return LIMIT - n", "return (LIMIT  -  n)  # what is left")).is_empty());
+}
+
+#[test]
+fn a_model_constant_changed_is_named() {
+    assert_eq!(named_of(&READS.replace("{\"cap\": 9}", "{\"cap\": 12}")), ["changes constant cap"]);
+    // a constant left to its default: the default's value
+    let defaulted = READS.replace("cap: Constant[int]", "cap: Constant[int] = 9").replace("constants={\"cap\": 9}, ", "");
+    let dir = tempfile::tempdir().unwrap();
+    let base = report(dir.path(), "base.json", &defaulted);
+    let head = report(dir.path(), "head.json", &defaulted.replace("Constant[int] = 9", "Constant[int] = 12"));
+    let (_, text) = named(&base, &head);
+    assert!(text.ends_with("::model  changes constant cap\n") && text.lines().count() == 1, "{text}");
+    // bound to its default's value: nothing
+    let head = report(dir.path(), "bound.json", &READS.replace("cap: Constant[int]", "cap: Constant[int] = 9"));
+    assert_eq!(named(&base, &head), (Some(0), String::new()));
+}
+
+/// door.json with its invariant `shut` an operator's, and a constant `cap`
+/// its model binds to 3.
+fn door_reads(doc: &mut serde_json::Value) {
+    let spec = &mut doc["specs"][0];
+    let shut = spec["clauses"][0]["pred"]["expr"].take();
+    spec["operators"] = serde_json::json!([
+        {"name": "is_shut", "params": [], "returns": {"t": "bool"}, "body": [{"k": "return", "value": shut}], "at": [0, 8, 5]}
+    ]);
+    spec["clauses"][0]["pred"]["expr"] = serde_json::json!({"k": "apply", "operator": "is_shut", "args": []});
+    spec["constants"] = serde_json::json!([{"name": "cap", "type": {"t": "int"}, "wheres": [], "at": [0, 4, 5]}]);
+    doc["models"][0]["constants"] = serde_json::json!([["cap", 3]]);
+}
+
+#[test]
+fn an_ir_operator_or_constant_a_clause_reads_changed_is_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = ir_report(dir.path(), "base.json", door_reads);
+    let lines = |head: &Path| {
+        let (_, text) = named(&base, head);
+        text.lines().map(|l| l.split_once("  ").unwrap().1.to_string()).collect::<Vec<_>>()
+    };
+    // the operator's body edited: what it returns negated twice
+    let head = ir_report(dir.path(), "op.json", |doc| {
+        door_reads(doc);
+        let body = &mut doc["specs"][0]["operators"][0]["body"][0]["value"];
+        *body = serde_json::json!({"k": "op", "op": "not", "args": [{"k": "op", "op": "not", "args": [body.take()]}]});
+    });
+    assert_eq!(lines(&head), ["changes invariant shut", "changes pure is_shut"]);
+    let head = ir_report(dir.path(), "cap.json", |doc| {
+        door_reads(doc);
+        doc["models"][0]["constants"] = serde_json::json!([["cap", 4]]);
+    });
+    assert_eq!(lines(&head), ["changes constant cap"]);
+}

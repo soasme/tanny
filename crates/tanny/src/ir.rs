@@ -258,6 +258,9 @@ fn job(doc: &Document, model: &Model, t: tanny_ir::Translation) -> Job {
             .unwrap_or_default(),
     };
     let clauses = crate::clauses::ir(doc, model, &t.trusted);
+    let types = model.spec.as_ref().and_then(|q| doc.spec(q)).map(|s| s.constants.as_slice()).unwrap_or_default();
+    let constants =
+        model.constants.iter().map(|(k, v)| (k.clone(), show.value(v, types.iter().find(|c| &c.name == k).map(|c| &c.ty)))).collect();
     Job {
         modules: t.modules,
         cfg: t.cfg,
@@ -275,6 +278,7 @@ fn job(doc: &Document, model: &Model, t: tanny_ir::Translation) -> Job {
         by_contract: Vec::new(),
         trusted: t.trusted,
         clauses,
+        constants,
     }
 }
 

@@ -12,7 +12,7 @@ use crate::expr::{ANY, Cx, Mode, elem, join};
 use crate::{Error, Result, T};
 
 /// The locals a body assigns, in order.
-pub(crate) fn locals(body: &[Stmt]) -> Vec<String> {
+pub fn locals(body: &[Stmt]) -> Vec<String> {
     fn target(e: &Expr, out: &mut Vec<String>) {
         match e {
             Expr::Name(n) if !out.contains(&n.id.to_string()) => out.push(n.id.to_string()),

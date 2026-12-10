@@ -11,6 +11,7 @@ use std::collections::BTreeSet;
 use ruff_python_ast::{BoolOp, CmpOp, Expr};
 use tanny_frontend::{Action, ClauseKind, Function, Loc, Model, Program, Role, Spec, Type, Unit, Value};
 
+pub use body::locals;
 use expr::{Cx, Mode};
 
 /// The module every translation extends: Python's operators.
@@ -218,8 +219,7 @@ impl<'p> T<'p> {
     }
 
     pub(crate) fn function_named(&self, cx: &Cx, name: &str) -> Option<&'p Function> {
-        let module = self.program.modules.iter().find(|m| m.0 == cx.path).map(|m| m.1.as_str())?;
-        self.program.function(&format!("{module}.{name}")).or_else(|| self.program.imported(&cx.path, name))
+        self.program.function_named(&cx.path, name)
     }
 
     /// Define a module-level function as an operator, once.

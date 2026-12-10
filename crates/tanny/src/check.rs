@@ -93,6 +93,9 @@ pub struct Checked {
     /// Each clause checked, and each action taken, sorted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clauses: Option<Vec<Clause>>,
+    /// Each constant's value, by name, as the source language prints it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub constants: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -343,6 +346,8 @@ pub(crate) struct Job {
     pub trusted: Vec<String>,
     /// What the model checks, clause by clause.
     pub clauses: Vec<Clause>,
+    /// Each constant's value, as the source language prints it.
+    pub constants: BTreeMap<String, String>,
 }
 
 #[derive(Clone)]
@@ -412,6 +417,7 @@ impl Job {
             by_contract: Vec::new(),
             trusted: t.trusted.clone(),
             clauses: crate::clauses::python(program, model, &t.trusted),
+            constants: crate::clauses::python_constants(program, model),
             show: Rc::new(PythonShow { t, params }),
             marked: None,
         }
@@ -697,6 +703,7 @@ fn judge(v: &mut Verdict, t: &Job, o: &manyan::Outcome) {
                 trusted: t.trusted.clone(),
                 check_deadlock: Some(t.check_deadlock),
                 clauses: Some(t.clauses.clone()),
+                constants: t.constants.clone(),
             });
             let mut parts = vec![format!("{states} states")];
             if !t.domains.is_empty() {

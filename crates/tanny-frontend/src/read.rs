@@ -1146,7 +1146,8 @@ impl Reader {
                         }
                     };
                     let default = a.value.as_deref().and_then(|v| self.default(file, v));
-                    let field = Field { name: n.id.to_string(), role, ty, default, loc };
+                    let value = default.as_ref().and_then(|d| self.value(file, d).ok());
+                    let field = Field { name: n.id.to_string(), role, ty, default, value, loc };
                     spec.constants.retain(|f| f.name != field.name);
                     spec.variables.retain(|f| f.name != field.name);
                     if role == Role::Constant { spec.constants.push(field) } else { spec.variables.push(field) }

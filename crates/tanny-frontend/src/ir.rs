@@ -199,6 +199,8 @@ pub struct Field {
     pub role: Role,
     pub ty: Type,
     pub default: Option<Expr>,
+    /// The default's value, where the reader computes it as a model's.
+    pub value: Option<Value>,
     pub loc: Loc,
 }
 
