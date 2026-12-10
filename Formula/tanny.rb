@@ -4,7 +4,7 @@
 class Tanny < Formula
   desc "Model-check Python's Temporal Typing specifications with Manyan"
   homepage "https://tanny.julin.ai"
-  url "https://github.com/soasme/tanny.git", tag: "v0.7.0"
+  url "https://github.com/soasme/tanny.git", tag: "v0.8.0"
   license "MIT"
   head "https://github.com/soasme/tanny.git", branch: "main"
 

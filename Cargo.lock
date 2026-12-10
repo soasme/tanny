@@ -839,7 +839,7 @@ dependencies = [
 
 [[package]]
 name = "tanny"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "clap",
  "manyan",
@@ -858,14 +858,14 @@ dependencies = [
 
 [[package]]
 name = "tanny-cli"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "clap",
 ]
 
 [[package]]
 name = "tanny-frontend"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "ruff_python_ast",
  "ruff_python_parser",
@@ -875,7 +875,7 @@ dependencies = [
 
 [[package]]
 name = "tanny-ir"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -884,7 +884,7 @@ dependencies = [
 
 [[package]]
 name = "tanny-translate"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "ruff_python_ast",
  "ruff_text_size",

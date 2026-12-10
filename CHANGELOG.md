@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.8.0
+
+- Add `tanny mutate PATH`: plant small bugs in each Python action's body (a literal moved by one, an operator swapped, a condition negated, a statement deleted, a return value changed), check each mutant in its own process, and list each one the specification still passes. A survivor whose PASS stops another action says so, as `survives, but never taken: pop`. `--json` writes `docs/schemas/mutate.v1.json`; the MCP server has a `mutate` tool. It exits 1 where a mutant survives.
+- Record in each PASS's `checked` whether it checks deadlock, each clause it checks, action it takes and contract it takes calls by, with a SHA-256 of the clause (Python's syntax tree, or the IR's canonical JSON) and of the module constants, functions and `Pure` operators it reads, and each constant's value. Layout and comments do not change a digest.
+- Name in `tanny diff` a clause dropped or changed, a `Requires` or parameter's `Where` added, a helper or constant a clause reads changed (`N = 3` made `N = 30`; `changes constant cap`), an action no longer taken, and deadlock no longer checked, so a PASS whose specification was weakened says so. A clause renamed, a function no longer called, and the domains of an action no longer taken name nothing. A report of Tanny 0.7.0 or older names no clause.
+- Type a loop's locals by every type its turns assign them: `changed = 1` in a `while changed:` loop gave `ERROR internal`, and Tanny 0.7.0 has it too. The truth of a local that holds a bool or an int is refused as `unsupported`.
+- Check against Temporal Typing 0.10.1, whose bounded queue example now covers a full ring buffer, and print its agent skill, which names `tanny mutate`, in `tanny skill`. The Python package needs `temporal-typing>=0.10.0`, the first with `Cover`, `Opaque` and `by_contract`.
+
+Release checks (racknerd, x86_64 Linux, 4 cores):
+
+- `make check`: 446/446 verdicts as expected; 215 regression models, 5751
+  matrix cases, 300 random specifications and 58 front-end files agree
+  with Python, 0 differ; 22/22 planted bugs found in the TLA+ models.
+- `make fuzz RUNS=10000 SEED=20261211`: 10000 random specifications, 0
+  differ; 10000 mutants, no internal error, 4 timeouts, each of a model the
+  mutant made unbounded (the `raise` that ended it deleted, twice; the index
+  that ended it removed; and `x -= 1` made `x -= -1`).
+- `make coverage`: 90.23% of regions (floor 89%).
+- `make tla-oracle`: Manyan and TLC agree on MCByContract (128 states),
+  MCLowering (70545) and MCPy (7214); 22/22 planted bugs found.
+- `make bench-check`: `limits.py` flagged at 0.51 s while another job held
+  two of the four cores. Built alike and run in turn beside it, Tanny 0.7.0
+  and 0.8.0 take the same time: counters 2.86 to 2.98 s and 2.90 to 3.06 s,
+  two_phase 4.20 to 4.35 s and 4.19 to 4.31 s, `limits.py` read in 0.41 to
+  0.45 s and 0.43 to 0.47 s.
+
 ## 0.7.0
 
 - Check a `Cover` clause: a model whose search completes with no other failure, and reaches no state the constraints keep that satisfies it, is `FAIL cover`.

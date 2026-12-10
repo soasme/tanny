@@ -19,7 +19,7 @@ wheels = [
 
 [[package]]
 name = "tanny"
-version = "0.7.0"
+version = "0.8.0"
 source = { editable = "." }
 dependencies = [
     { name = "temporal-typing" },
@@ -32,19 +32,19 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "temporal-typing", specifier = ">=0.7.0" }]
+requires-dist = [{ name = "temporal-typing", specifier = ">=0.10.0" }]
 
 [package.metadata.requires-dev]
 dev = [
     { name = "manyan", specifier = "==0.21.0" },
-    { name = "temporal-typing", specifier = "==0.7.0" },
+    { name = "temporal-typing", specifier = "==0.10.1" },
 ]
 
 [[package]]
 name = "temporal-typing"
-version = "0.7.0"
+version = "0.10.1"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/ee/30/64b080402e97dd547426bea01e400758ce4f3979132a30ab0e22d4155483/temporal_typing-0.7.0.tar.gz", hash = "sha256:8891c2fd4a17566124868183f935f06c13a19aceda966dd07d383872eb13bd9e", size = 55213, upload-time = "2026-12-01T10:31:41.03Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/69/09/80593498463daab4d589269b47dc1fde25dd430a1fe9f031d0a26e4c2295/temporal_typing-0.10.1.tar.gz", hash = "sha256:9b95e6cb21b923901189f9365b9279191a4818adcd9cbce6643146f18104ac12", size = 78469, upload-time = "2026-12-10T18:41:46.891Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/94/aa/24b1f9c4bde5303b3c82c875652c74a1db689e7cc3efd00bf6a847cf965e/temporal_typing-0.7.0-py3-none-any.whl", hash = "sha256:3588e5b249e1ba83bb7243d71c8b3c4fceca9125ae865aab7b3a2325553c9f02", size = 64035, upload-time = "2026-12-01T10:31:39.998Z" },
+    { url = "https://files.pythonhosted.org/packages/28/09/33d36bb3d63c43a731cc0dec97b2a249d7f82810593d552428182df54800/temporal_typing-0.10.1-py3-none-any.whl", hash = "sha256:175a5f96b317f88a0b13e4a87d38e506560f842e7c8a87c4f822014639cb1e6e", size = 89854, upload-time = "2026-12-10T18:41:45.828Z" },
 ]
