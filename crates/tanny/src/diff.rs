@@ -113,7 +113,9 @@ fn weakened(base: &Report, head: &Report) -> Vec<String> {
 /// Each clause dropped or edited, and each added that narrows what is
 /// checked, as a `Requires` does; one gone that narrowed it is not named.
 /// Clauses are matched by kind, name and what they belong to, then by
-/// digest: of two `Requires` of an action, one edited is a change.
+/// digest: of two `Requires` of an action, one edited is a change. A
+/// clause renamed, its digest now another name's of the same kind and
+/// owner, is the same clause.
 fn changed(before: &[Clause], now: &[Clause], trusted: &[String]) -> Vec<String> {
     type Key<'a> = (&'a str, Option<&'a str>, Option<&'a str>);
     let mut groups: BTreeMap<Key, (Vec<&str>, Vec<&str>, &Clause)> = BTreeMap::new();
@@ -121,6 +123,22 @@ fn changed(before: &[Clause], now: &[Clause], trusted: &[String]) -> Vec<String>
         for c in cs {
             let g = groups.entry((&c.kind, c.of.as_deref(), c.name.as_deref())).or_insert((Vec::new(), Vec::new(), c));
             if i == 0 { &mut g.0 } else { &mut g.1 }.push(&c.digest);
+        }
+    }
+    // a digest gone from one name and new under another of the same kind and
+    // owner: a rename, which checks no less, taken out of both
+    let renamed: Vec<(Key, &str)> = groups
+        .iter()
+        .filter(|(k, _)| k.2.is_some())
+        .flat_map(|(k, (b, h, _))| b.iter().filter(|d| !h.contains(d)).map(|d| (*k, *d)))
+        .collect();
+    for (from, d) in renamed {
+        let to = groups
+            .iter()
+            .find(|(k, (b, h, _))| k.0 == from.0 && k.1 == from.1 && k.2.is_some() && k.2 != from.2 && h.contains(&d) && !b.contains(&d));
+        if let Some((&to, _)) = to {
+            groups.get_mut(&from).expect("grouped").0.retain(|x| *x != d);
+            groups.get_mut(&to).expect("grouped").1.retain(|x| *x != d);
         }
     }
     // an action no longer taken is named, not each clause of it

@@ -363,6 +363,38 @@ fn a_model_constant_changed_is_named() {
     assert_eq!(named(&base, &head), (Some(0), String::new()));
 }
 
+#[test]
+fn a_clause_renamed_names_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = report(dir.path(), "base.json", CLAUSES);
+    let head = report(dir.path(), "head.json", &CLAUSES.replace("small=Invariant", "bounded=Invariant"));
+    assert_eq!(named(&base, &head), (Some(0), String::new()));
+}
+
+#[test]
+fn a_clause_renamed_and_edited_is_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = report(dir.path(), "base.json", CLAUSES);
+    // renamed, and another clause edited: only the edit
+    let head = report(
+        dir.path(),
+        "head.json",
+        &CLAUSES.replace("small=Invariant", "bounded=Invariant").replace("prime(s.n) == 0", "prime(s.n) <= 1"),
+    );
+    let (code, text) = named(&base, &head);
+    assert_eq!(code, Some(1), "{text}");
+    assert!(text.ends_with("::model  changes ensures of reset\n") && text.lines().count() == 1, "{text}");
+    // renamed and its predicate edited: the old one dropped
+    let head = report(
+        dir.path(),
+        "edited.json",
+        &CLAUSES.replace("small=Invariant(lambda s: s.n <= 9)", "bounded=Invariant(lambda s: s.n <= 10)"),
+    );
+    let (code, text) = named(&base, &head);
+    assert_eq!(code, Some(1), "{text}");
+    assert!(text.ends_with("::model  drops invariant small\n") && text.lines().count() == 1, "{text}");
+}
+
 /// door.json with its invariant `shut` an operator's, and a constant `cap`
 /// its model binds to 3.
 fn door_reads(doc: &mut serde_json::Value) {
@@ -396,4 +428,15 @@ fn an_ir_operator_or_constant_a_clause_reads_changed_is_named() {
         doc["models"][0]["constants"] = serde_json::json!([["cap", 4]]);
     });
     assert_eq!(lines(&head), ["changes constant cap"]);
+}
+
+#[test]
+fn an_ir_clause_renamed_names_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = ir_report(dir.path(), "base.json", |_| {});
+    let head = ir_report(dir.path(), "head.json", |doc| {
+        doc["specs"][0]["clauses"][0]["name"] = "closed".into();
+        doc["models"][0]["invariants"] = serde_json::json!(["closed"]);
+    });
+    assert_eq!(named(&base, &head), (Some(0), String::new()));
 }

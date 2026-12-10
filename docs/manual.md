@@ -201,13 +201,15 @@ small`; a `Pure` operator is a clause of its own too (`changes pure
 total`), and a refinement's digest holds what the specification refined
 checks.
 
-A clause renamed is the old one dropped; a function's clauses gone, as
-those of one no longer called, are each dropped. A clause that only checks
-more is not named: an `Invariant`, `ActionInvariant`, `Property`,
-`Ensures` or `Cover` added, or a `Requires` dropped. An action's body is
-in no digest: an edit of it is checked against its clauses, not named. A
-report of Tanny 0.7.0 or older records no clauses and no constants:
-against one, none of these is named.
+A clause renamed, its digest now another name's of the same kind and the
+same action or function, checks no less, and is not named; renamed and
+edited, it is the old one dropped. A function's clauses gone, as those of
+one no longer called, are each dropped. A clause that only checks more is
+not named: an `Invariant`, `ActionInvariant`, `Property`, `Ensures` or
+`Cover` added, or a `Requires` dropped. An action's body is in no digest:
+an edit of it is checked against its clauses, not named. A report of Tanny
+0.7.0 or older records no clauses and no constants: against one, none of
+these is named.
 
 It exits `0` when there is nothing to name, `1` when there
 is, and `2` when a report cannot be read. In CI, check the base branch and
