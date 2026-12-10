@@ -189,7 +189,7 @@ Run Tanny as a [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) 
 
 ### `tanny diff`
 
-Name each model a later `tanny check --json` report checks less than an earlier one: a model no longer checked or no longer passing, a domain that lost values, a new `state_constraint` or `Symmetry`, a new warning, more lines of action bodies that no reachable state runs. It exits 1 when it names any:
+Name each model a later `tanny check --json` report checks less than an earlier one: a model no longer checked or no longer passing, a domain that lost values, a new `state_constraint` or `Symmetry`, a new warning, more lines of action bodies that no reachable state runs, deadlock no longer checked, an action no longer taken, and a clause dropped (`drops invariant small`), edited (`changes ensures of bump`) or added where it narrows the check (`adds requires to withdraw`). It exits 1 when it names any:
 
 ```sh
 tanny diff base.json head.json

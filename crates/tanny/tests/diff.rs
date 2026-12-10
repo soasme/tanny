@@ -58,6 +58,12 @@ fn a_pass_that_checks_less_is_named() {
     assert_eq!(out.status.code(), Some(1), "{text}");
     assert!(text.contains("::model  add.k lost 2, 3"), "{text}");
     assert!(text.contains("::model  bounded by state_constraint now"), "{text}");
+    assert!(!text.contains("adds state_constraint"), "{text}");
+    // a constraint edited
+    let other = report(dir.path(), "other.json", &narrower.replace("s.n <= 5", "s.n <= 3"));
+    let out = tanny(&["diff".as_ref(), &head, &other]);
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.ends_with("::model  changes state_constraint\n") && text.lines().count() == 1, "{text}");
 }
 
 #[test]
@@ -115,4 +121,174 @@ fn a_function_trusted_now_is_named() {
     let text = String::from_utf8(out.stdout).unwrap();
     assert_eq!(out.status.code(), Some(1), "{text}");
     assert!(text.contains("::model  trusts counter.size now"), "{text}");
+}
+
+const CLAUSES: &str = r#"
+from dataclasses import dataclass
+from typing import Annotated
+
+from temporal_typing import Action, Ensures, Invariant, Model, Requires, State, Where, prime, spec
+
+
+@spec(small=Invariant(lambda s: s.n <= 9))
+@dataclass
+class Counter:
+    n: State[int] = 0
+
+    def add(self, k: int) -> Annotated[None, Action(), Requires(lambda s, k: s.n + k <= 9)]:
+        self.n += k
+
+    def reset(self) -> Annotated[None, Action(), Ensures(lambda s: prime(s.n) == 0)]:
+        self.n = 0
+
+
+model = Model(Counter, domains={int: range(1, 4)})
+"#;
+
+/// What `tanny diff` names of `base` and `head`, and its status.
+fn named(base: &Path, head: &Path) -> (Option<i32>, String) {
+    let out = tanny(&["diff".as_ref(), base, head]);
+    (out.status.code(), String::from_utf8(out.stdout).unwrap())
+}
+
+#[test]
+fn a_clause_dropped_or_changed_is_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = report(dir.path(), "base.json", CLAUSES);
+    let edited = CLAUSES.replace("@spec(small=Invariant(lambda s: s.n <= 9))", "@spec()").replace("prime(s.n) == 0", "prime(s.n) <= 1");
+    let head = report(dir.path(), "head.json", &edited);
+    let (code, text) = named(&base, &head);
+    assert_eq!(code, Some(1), "{text}");
+    assert!(text.contains("::model  drops invariant small\n"), "{text}");
+    assert!(text.contains("::model  changes ensures of reset\n"), "{text}");
+}
+
+#[test]
+fn a_precondition_added_is_named_and_a_check_added_is_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = report(dir.path(), "base.json", CLAUSES);
+    let narrower = CLAUSES
+        .replace("def add(self, k: int)", "def add(self, k: Annotated[int, Where(lambda k: k < 3)])")
+        .replace("Action(), Ensures(", "Action(), Requires(lambda s: s.n > 0), Ensures(")
+        // more checked: not named
+        .replace("small=Invariant(lambda s: s.n <= 9)", "small=Invariant(lambda s: s.n <= 9), big=Invariant(lambda s: s.n >= 0)")
+        .replace("Requires(lambda s, k: s.n + k <= 9)]", "Requires(lambda s, k: s.n + k <= 9), Ensures(lambda s, k: prime(s.n) > s.n)]");
+    let head = report(dir.path(), "head.json", &narrower);
+    let (code, text) = named(&base, &head);
+    assert_eq!(code, Some(1), "{text}");
+    assert_eq!(text.lines().map(|l| l.split_once("  ").unwrap().1).collect::<Vec<_>>(), ["adds requires to reset", "adds where k to add"]);
+}
+
+#[test]
+fn an_action_no_longer_taken_is_named_and_not_each_clause_of_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let both = CLAUSES.replace("range(1, 4)}", "range(1, 4)}, check_deadlock=False");
+    let base = report(dir.path(), "base.json", &both);
+    let head = report(dir.path(), "head.json", &both.replace("check_deadlock=False", "check_deadlock=False, actions=[\"add\"]"));
+    let (code, text) = named(&base, &head);
+    assert_eq!(code, Some(1), "{text}");
+    assert!(text.ends_with("::model  drops action reset\n") && text.lines().count() == 1, "{text}");
+}
+
+#[test]
+fn deadlock_unchecked_now_is_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = report(dir.path(), "base.json", CLAUSES);
+    let head = report(dir.path(), "head.json", &CLAUSES.replace("range(1, 4)}", "range(1, 4)}, check_deadlock=False"));
+    let (code, text) = named(&base, &head);
+    assert_eq!(code, Some(1), "{text}");
+    assert!(text.ends_with("::model  deadlock unchecked now\n") && text.lines().count() == 1, "{text}");
+    // checked again: more, so not named
+    assert_eq!(named(&head, &base), (Some(0), String::new()));
+}
+
+#[test]
+fn a_clause_only_reformatted_names_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = report(dir.path(), "base.json", CLAUSES);
+    // laid out again, commented, its parameter renamed, the lambda moved into a function
+    let reformatted = CLAUSES
+        .replace("Requires(lambda s, k: s.n + k <= 9)", "Requires(lambda st, k: (\n        st.n + k  <=  9  # room for k\n    ))")
+        .replace(
+            "@spec(small=Invariant(lambda s: s.n <= 9))",
+            "def small(state):\n    return state.n <= 9\n\n\n@spec(small=Invariant(small))",
+        );
+    let head = report(dir.path(), "head.json", &reformatted);
+    assert_eq!(named(&base, &head), (Some(0), String::new()));
+}
+
+#[test]
+fn a_report_of_tanny_0_7_names_no_clause() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = report(dir.path(), "base.json", CLAUSES);
+    // as Tanny 0.7.0 wrote it: no clauses, no check_deadlock
+    let mut old: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&base).unwrap()).unwrap();
+    let checked = old["verdicts"][0]["checked"].as_object_mut().unwrap();
+    assert!(checked.remove("clauses").is_some() && checked.remove("check_deadlock").is_some());
+    std::fs::write(&base, old.to_string()).unwrap();
+    let weaker = CLAUSES
+        .replace("@spec(small=Invariant(lambda s: s.n <= 9))", "@spec()")
+        .replace("range(1, 4)}", "range(1, 4)}, check_deadlock=False");
+    let head = report(dir.path(), "head.json", &weaker);
+    assert_eq!(named(&base, &head), (Some(0), String::new()));
+}
+
+/// `tanny check --json` of tests/ir/door.json, edited by `edit`, written to `dir/name`.
+fn ir_report(dir: &Path, name: &str, edit: impl Fn(&mut serde_json::Value)) -> std::path::PathBuf {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/ir/door.json");
+    let mut doc: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(fixture).unwrap()).unwrap();
+    edit(&mut doc);
+    let path = dir.join("door.json");
+    std::fs::write(&path, serde_json::to_string_pretty(&doc).unwrap()).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_tanny")).arg("check").arg("--json").arg(&path).output().unwrap();
+    let json = dir.join(name);
+    std::fs::write(&json, out.stdout).unwrap();
+    json
+}
+
+#[test]
+fn an_ir_model_checked_less_is_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = ir_report(dir.path(), "base.json", |_| {});
+    let head = ir_report(dir.path(), "head.json", |doc| {
+        let spec = &mut doc["specs"][0];
+        spec["clauses"] = serde_json::json!([]);
+        let actions = spec["actions"].as_array_mut().unwrap();
+        let unlocked = actions[0]["requires"][0].clone();
+        actions[0]["requires"][0]["expr"] = serde_json::json!({"k": "lit", "v": true});
+        actions[1]["requires"].as_array_mut().unwrap().push(unlocked);
+        let model = &mut doc["models"][0];
+        model["check_deadlock"] = false.into();
+        model["actions"] = serde_json::json!(["open_it", "close"]);
+    });
+    let (code, text) = named(&base, &head);
+    assert_eq!(code, Some(1), "{text}");
+    let lines: Vec<&str> = text.lines().map(|l| l.split_once("  ").unwrap().1).collect();
+    assert_eq!(
+        lines,
+        ["deadlock unchecked now", "drops action unlock", "drops invariant shut", "adds requires to close", "changes requires of open_it"]
+    );
+}
+
+#[test]
+fn an_ir_model_only_moved_names_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = ir_report(dir.path(), "base.json", |_| {});
+    // every clause a line further down
+    let head = ir_report(dir.path(), "head.json", |doc| {
+        fn shift(v: &mut serde_json::Value) {
+            match v {
+                serde_json::Value::Object(m) => {
+                    if let Some(at) = m.get_mut("at").and_then(|a| a.as_array_mut()) {
+                        at[1] = (at[1].as_u64().unwrap() + 1).into();
+                    }
+                    m.values_mut().for_each(shift);
+                }
+                serde_json::Value::Array(xs) => xs.iter_mut().for_each(shift),
+                _ => {}
+            }
+        }
+        shift(doc);
+    });
+    assert_eq!(named(&base, &head), (Some(0), String::new()));
 }

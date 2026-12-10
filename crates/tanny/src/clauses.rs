@@ -28,6 +28,31 @@ impl Clause {
         let digest = Sha256::digest(canonical.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
         Clause { kind: kind.into(), of: of.map(Into::into), name: name.map(Into::into), digest }
     }
+
+    /// Whether it narrows what is checked, as a `Requires` does: one added
+    /// checks less; one gone, more. A trusted function's contract is
+    /// assumed: each part of it narrows.
+    pub fn narrows(&self, trusted: &[String]) -> bool {
+        let of_trusted = self.of.as_ref().is_some_and(|f| trusted.contains(f));
+        match self.kind.as_str() {
+            "requires" | "init" | "fairness" | "state_constraint" | "action_constraint" => true,
+            "where" => self.of.is_some() && (self.name.as_deref() != Some("return") || of_trusted),
+            "ensures" => of_trusted,
+            _ => false,
+        }
+    }
+
+    /// As `tanny diff` names it, with `of` (or `to`) before what it belongs to.
+    pub fn shown(&self, of: &str) -> String {
+        let mut out = self.kind.clone();
+        if let Some(n) = &self.name {
+            out.push_str(&format!(" {n}"));
+        }
+        if let Some(f) = &self.of {
+            out.push_str(&format!(" {of} {f}"));
+        }
+        out
+    }
 }
 
 /// What a Python model checks: of its specification, the clauses it

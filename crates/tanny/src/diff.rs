@@ -2,9 +2,11 @@
 //!
 //! A specification can be weakened and still PASS: a domain with fewer
 //! values, a state constraint, a symmetry, a model deleted, a line of an
-//! action no state runs, an opaque function trusted. Each is named here,
-//! so that a review sees it.
+//! action no state runs, an opaque function trusted, a clause dropped,
+//! edited or narrowed, deadlock no longer checked. Each is named here, so
+//! that a review sees it.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -12,6 +14,7 @@ use serde::Deserialize;
 use tanny_cli::DiffArgs;
 
 use crate::check::Checked;
+use crate::clauses::Clause;
 
 #[derive(Deserialize)]
 struct Report {
@@ -90,6 +93,49 @@ fn weakened(base: &Report, head: &Report) -> Vec<String> {
         if hc.unreached.len() > bc.unreached.len() && !new.is_empty() {
             out.push(format!("{id}  never runs {} now", new.join(", ")));
         }
+        if bc.check_deadlock == Some(true) && hc.check_deadlock == Some(false) {
+            out.push(format!("{id}  deadlock unchecked now"));
+        }
+        // a report of Tanny 0.7.0 or older has no clauses: none is named
+        if let (Some(before), Some(now)) = (&bc.clauses, &hc.clauses) {
+            out.extend(changed(before, now, &hc.trusted).into_iter().map(|c| format!("{id}  {c}")));
+        }
     }
     out
+}
+
+/// Each clause dropped or edited, and each added that narrows what is
+/// checked, as a `Requires` does; one gone that narrowed it is not named.
+/// Clauses are matched by kind, name and what they belong to, then by
+/// digest: of two `Requires` of an action, one edited is a change.
+fn changed(before: &[Clause], now: &[Clause], trusted: &[String]) -> Vec<String> {
+    type Key<'a> = (&'a str, Option<&'a str>, Option<&'a str>);
+    let mut groups: BTreeMap<Key, (Vec<&str>, Vec<&str>, &Clause)> = BTreeMap::new();
+    for (i, cs) in [before, now].into_iter().enumerate() {
+        for c in cs {
+            let g = groups.entry((&c.kind, c.of.as_deref(), c.name.as_deref())).or_insert((Vec::new(), Vec::new(), c));
+            if i == 0 { &mut g.0 } else { &mut g.1 }.push(&c.digest);
+        }
+    }
+    // an action no longer taken is named, not each clause of it
+    let taken = |cs: &[Clause], a: &str| cs.iter().any(|c| c.kind == "action" && c.name.as_deref() == Some(a));
+    let mut out = Vec::new();
+    for (b, h, c) in groups.values() {
+        if c.of.as_deref().is_some_and(|a| taken(before, a) && !taken(now, a)) {
+            continue;
+        }
+        match (more(b, h), more(h, b)) {
+            (true, true) => out.push(format!("changes {}", c.shown("of"))),
+            (true, false) if !c.narrows(trusted) => out.push(format!("drops {}", c.shown("of"))),
+            // a new state_constraint is named as the search bounded
+            (false, true) if c.narrows(trusted) && c.kind != "state_constraint" => out.push(format!("adds {}", c.shown("to"))),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Whether `a` has a digest `b` has not.
+fn more(a: &[&str], b: &[&str]) -> bool {
+    a.iter().any(|d| !b.contains(d))
 }

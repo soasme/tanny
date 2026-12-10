@@ -155,13 +155,51 @@ tanny diff base.json head.json
 ```text
 specs/bank_account.py::small_account_model  deposit.amount lost 2, 3
 specs/bank_account.py::small_account_model  bounded by state_constraint now
+specs/bank_account.py::small_account_model  deadlock unchecked now
+specs/bank_account.py::small_account_model  drops invariant non_negative
+specs/bank_account.py::small_account_model  adds requires to withdraw
+specs/bank_account.py::small_account_model  changes ensures of deposit
 ```
 
 It names a model that is no longer checked or no longer passes, a domain
 value that is gone, a `state_constraint` or `Symmetry` that is new, a
 function trusted now (`trusts f now`, an `Opaque()` one), a new warning, and lines no reachable state runs now (`never runs specs/a.py:12
 now`). Lines are compared by number, so these are named only when there
-are more of them than before: an edit that only moves lines names none. It exits `0` when there is nothing to name, `1` when there
+are more of them than before: an edit that only moves lines names none.
+
+It names, too, what the specification itself checks less, from each
+clause in `checked.clauses` (see [JSON Output](#json-output)):
+
+- `deadlock unchecked now`: `check_deadlock=False` where it was checked.
+- `drops <kind> <name>`: a clause no longer checked, deleted or left out of
+  `Model(invariants=[...])` or `Model(properties=[...])`, as `drops
+  invariant small`; `drops action withdraw` for an action no longer taken,
+  left out of `Model(actions=[...])`, and not each clause of it.
+- `changes <kind> of <action>`: a clause edited, as `changes ensures of
+  bump`, `changes invariant small` or `changes state_constraint`.
+- `adds <kind> to <action>`: a precondition new, which narrows what is
+  checked: a `Requires`, or a parameter's `Where`, of an action or of a
+  function taken by contract (`adds where amount to withdraw`); an `Init`,
+  a `Fairness` or an `action_constraint` new. A new part of a trusted
+  function's contract, `Ensures` or its result's `Where`, is named too: it
+  is assumed, not checked.
+
+A clause is matched by its kind, its name and the action or function it
+belongs to, then compared by a digest of its source normalized: of a
+Python clause, its syntax tree, with no place in the file and its
+lambda's parameters numbered; of a Temporal IR clause, its expression as
+canonical JSON, with no place. So layout, comments, a lambda's parameter
+renamed or a lambda moved into a function of its own change nothing; a
+clause renamed is the old one dropped. A clause that only checks more is
+not named: an `Invariant`, `ActionInvariant`, `Property`, `Ensures` or
+`Cover` added, or a `Requires` dropped. What a clause calls, as a function
+or a module's constant, is not in its digest; a `Pure` operator of the
+specification is a clause of its own (`changes pure total`), and a
+refinement's digest holds what the specification refined checks. A report
+of Tanny 0.7.0 or older records no clauses: against one, none of these
+is named.
+
+It exits `0` when there is nothing to name, `1` when there
 is, and `2` when a report cannot be read. In CI, check the base branch and
 the pull request each with `--json`, then diff the two reports, so a
 review sees what the pull request stopped checking.

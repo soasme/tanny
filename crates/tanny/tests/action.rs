@@ -47,8 +47,8 @@ fn the_comment_names_what_tanny_diff_names() {
         "<!-- tanny-diff -->\n**Tanny** checks less in this pull request than in its base:\n\n```text\n\
          specs/counter.py::model  add.k lost 2, 3\n```\n\n\
          Each is a model that passed in the base and is checked less now: no longer checked or passing, a domain with fewer \
-         values, a new state constraint, symmetry or warning, or lines of an action no reachable state runs. Where it is \
-         meant, say why in the pull request.\n"
+         values, a new state constraint, symmetry or warning, lines of an action no reachable state runs, deadlock unchecked, \
+         or a clause dropped, edited or narrowed. Where it is meant, say why in the pull request.\n"
     );
 }
 

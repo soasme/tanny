@@ -69,7 +69,7 @@ comment() {
     echo "$named"
     echo "$fence"
     echo
-    echo "Each is a model that passed in the base and is checked less now: no longer checked or passing, a domain with fewer values, a new state constraint, symmetry or warning, or lines of an action no reachable state runs. Where it is meant, say why in the pull request."
+    echo "Each is a model that passed in the base and is checked less now: no longer checked or passing, a domain with fewer values, a new state constraint, symmetry or warning, lines of an action no reachable state runs, deadlock unchecked, or a clause dropped, edited or narrowed. Where it is meant, say why in the pull request."
   fi
   return "$status"
 }
