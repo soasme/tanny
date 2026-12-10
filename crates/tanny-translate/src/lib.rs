@@ -218,6 +218,20 @@ impl<'p> T<'p> {
         self.helpers.borrow_mut().push(text);
     }
 
+    /// The helpers and marks made so far, to go back to with `rollback`.
+    pub(crate) fn checkpoint(&self) -> (usize, usize) {
+        (self.helpers.borrow().len(), self.marks.as_ref().map_or(0, |m| m.borrow().len()))
+    }
+
+    /// Drop the helpers and marks made since `checkpoint`: a translation
+    /// thrown away leaves nothing behind.
+    pub(crate) fn rollback(&self, (helpers, marks): (usize, usize)) {
+        self.helpers.borrow_mut().truncate(helpers);
+        if let Some(m) = &self.marks {
+            m.borrow_mut().truncate(marks);
+        }
+    }
+
     pub(crate) fn function_named(&self, cx: &Cx, name: &str) -> Option<&'p Function> {
         self.program.function_named(&cx.path, name)
     }

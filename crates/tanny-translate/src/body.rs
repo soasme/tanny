@@ -246,6 +246,30 @@ impl<'p> T<'p> {
         }
     }
 
+    /// A loop's turns, translated by `turn` from the locals `cx` holds: a
+    /// later turn finds a local of any type an earlier one assigned it, so
+    /// the loop is translated again, from those types, until a turn gives
+    /// its locals no type they did not hold. What a translation thrown away
+    /// made is dropped.
+    fn turns<'c, R>(&self, cx: &mut Cx<'c>, at: &Stmt, turn: impl Fn(&Cx<'c>) -> Result<(R, Cx<'c>)>) -> Result<(R, Cx<'c>)> {
+        for _ in 0..8 {
+            let made = self.checkpoint();
+            let (r, inner) = turn(cx)?;
+            let mut entry = cx.locals.clone();
+            for (n, ty) in &mut entry {
+                if let Some((_, t)) = inner.locals.iter().find(|l| &l.0 == n) {
+                    *ty = join(std::mem::replace(ty, ANY), t.clone());
+                }
+            }
+            if entry == cx.locals {
+                return Ok((r, inner));
+            }
+            self.rollback(made);
+            cx.locals = entry;
+        }
+        Err(self.unsupported(cx, at, "a local's type grows on every turn of this loop: give a local values of one type"))
+    }
+
     /// After a branch: what either path assigned is known, of either type.
     fn merge(cx: &mut Cx, path: &Cx) {
         for (n, ty) in &path.locals {
@@ -540,11 +564,15 @@ impl<'p> T<'p> {
                 let mut shared = Vec::new();
                 made_shared(&w.body, &mut shared);
                 cx.fresh.retain(|f| !shared.contains(f));
-                let mut inner = cx.clone();
-                inner.mode = Mode::Body("w".into());
-                inner.by_contract = inner.by_contract.map(|(a, _)| (a, false));
-                let c = self.truth(&inner, &w.test)?;
-                let body = self.block(&mut inner, &w.body, "w")?;
+                let at = line();
+                let ((c, body), inner) = self.turns(cx, s, |cx| {
+                    let mut inner = cx.clone();
+                    inner.mode = Mode::Body("w".into());
+                    inner.by_contract = inner.by_contract.map(|(a, _)| (a, false));
+                    let c = self.truth(&inner, &w.test)?;
+                    let body = self.block(&mut inner, &w.body, "w")?;
+                    Ok(((c, body), inner))
+                })?;
                 // the types the loop gives its locals hold on its first test too
                 cx.locals = inner.locals.clone();
                 cx.fresh = meet(&cx.fresh, &inner.fresh);
@@ -561,7 +589,7 @@ impl<'p> T<'p> {
                     "RECURSIVE {name}({})\n{name}({}) == LET w == w_ IN\n  IF w.o # \"go\" \\/ ~{c} THEN w ELSE\n  IF n = Turns THEN PyLoop({}) ELSE\n  LET r == {body} IN\n  IF r.o = \"brk\" THEN [r EXCEPT !.o = \"go\"]\n  ELSE IF r.o \\in {{\"go\", \"cnt\"}} THEN {name}({})\n  ELSE r",
                     vec!["_"; params.len() + 2].join(", "),
                     call("w_", "n"),
-                    line(),
+                    at,
                     call("[r EXCEPT !.o = \"go\"]", "n + 1"),
                 ));
                 Ok((format!("{name}({})", call(cur, "0")), true))
@@ -581,11 +609,14 @@ impl<'p> T<'p> {
                 let mut shared = Vec::new();
                 made_shared(std::slice::from_ref(s), &mut shared);
                 cx.fresh.retain(|f| !shared.contains(f));
-                let mut inner = cx.clone();
-                inner.by_contract = inner.by_contract.map(|(a, _)| (a, false));
-                let start = self.assign(&mut inner, &f.target, "q[i]".into(), elem(&st).unwrap_or(ANY), "w")?;
-                inner.mode = Mode::Body("w0".into());
-                let body = self.block(&mut inner, &f.body, "w0")?;
+                let ((start, body), inner) = self.turns(cx, s, |cx| {
+                    let mut inner = cx.clone();
+                    inner.by_contract = inner.by_contract.map(|(a, _)| (a, false));
+                    let start = self.assign(&mut inner, &f.target, "q[i]".into(), elem(&st).unwrap_or(ANY), "w")?;
+                    inner.mode = Mode::Body("w0".into());
+                    let body = self.block(&mut inner, &f.body, "w0")?;
+                    Ok(((start, body), inner))
+                })?;
                 cx.locals = inner.locals.clone();
                 cx.fresh = meet(&cx.fresh, &inner.fresh);
                 let call = |r: &str, i: &str| {

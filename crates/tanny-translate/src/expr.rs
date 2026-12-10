@@ -225,7 +225,18 @@ impl<'p> T<'p> {
 
     /// Python's truth of `t`, a value of `ty`, as a boolean.
     fn test(&self, cx: &Cx, at: &Expr, t: &str, ty: &Type) -> Result<String> {
-        truthy(t, ty).ok_or_else(|| self.unsupported(cx, at, "the truth of a value of either of two types"))
+        truthy(t, ty).ok_or_else(|| match (at, ty.bare()) {
+            // a local a loop or a branch assigned values of other types
+            (Expr::Name(n), Type::Union(ps)) => {
+                let kinds: Vec<String> = ps.iter().map(a_value).collect();
+                self.unsupported(
+                    cx,
+                    at,
+                    format!("the truth of {} here, which holds {}: give a local values of one type", n.id, kinds.join(" or ")),
+                )
+            }
+            _ => self.unsupported(cx, at, "the truth of a value of either of two types"),
+        })
     }
 
     /// A sequence of numbers to add: its bools as 1 and 0, as Python adds
@@ -1411,6 +1422,22 @@ impl<'p> T<'p> {
             }
             (_, m) => return Err(self.unsupported(cx, e, format!("method {m} is not supported here"))),
         })
+    }
+}
+
+/// A value of `ty`, as a message names it.
+fn a_value(ty: &Type) -> String {
+    match ty.bare() {
+        Type::Bool => "a bool".into(),
+        Type::Int => "an int".into(),
+        Type::Str => "a str".into(),
+        Type::None => "None".into(),
+        Type::Seq { list: true, .. } => "a list".into(),
+        Type::Seq { .. } => "a tuple".into(),
+        Type::Set { .. } => "a set".into(),
+        Type::Dict(..) => "a dict".into(),
+        Type::Model(n) => format!("a {n}"),
+        _ => "a value of another type".into(),
     }
 }
 
