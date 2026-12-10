@@ -174,7 +174,8 @@ clause in `checked.clauses` (see [JSON Output](#json-output)):
 - `drops <kind> <name>`: a clause no longer checked, deleted or left out of
   `Model(invariants=[...])` or `Model(properties=[...])`, as `drops
   invariant small`; `drops action withdraw` for an action no longer taken,
-  left out of `Model(actions=[...])`, and not each clause of it.
+  left out of `Model(actions=[...])`, and not each clause or domain of
+  it.
 - `changes <kind> of <action>`: a clause edited, as `changes ensures of
   bump`, `changes invariant small` or `changes state_constraint`.
 - `changes constant <name>`: a constant's value changed, as the model's
@@ -203,13 +204,14 @@ checks.
 
 A clause renamed, its digest now another name's of the same kind and the
 same action or function, checks no less, and is not named; renamed and
-edited, it is the old one dropped. A function's clauses gone, as those of
-one no longer called, are each dropped. A clause that only checks more is
-not named: an `Invariant`, `ActionInvariant`, `Property`, `Ensures` or
-`Cover` added, or a `Requires` dropped. An action's body is in no digest:
-an edit of it is checked against its clauses, not named. A report of Tanny
-0.7.0 or older records no clauses and no constants: against one, none of
-these is named.
+edited, it is the old one dropped. A function none of whose clauses is
+left, as one no longer called or one whose calls its body now runs, not
+its contract, is not named either, nor are its domains: the calls checked
+by its contract are gone. A clause that only checks more is not named: an
+`Invariant`, `ActionInvariant`, `Property`, `Ensures` or `Cover` added, or
+a `Requires` dropped. An action's body is in no digest: an edit of it is
+checked against its clauses, not named. A report of Tanny 0.7.0 or older
+records no clauses and no constants: against one, none of these is named.
 
 It exits `0` when there is nothing to name, `1` when there
 is, and `2` when a report cannot be read. In CI, check the base branch and

@@ -395,6 +395,46 @@ fn a_clause_renamed_and_edited_is_named() {
     assert!(text.ends_with("::model  drops invariant small\n") && text.lines().count() == 1, "{text}");
 }
 
+const CALLED: &str = r#"
+from dataclasses import dataclass
+from typing import Annotated
+
+from temporal_typing import Action, Ensures, Invariant, Model, Opaque, Requires, State, spec
+
+
+def step(x: int) -> Annotated[int, Requires(lambda x: x >= 0), Ensures(lambda x, result: x < result <= x + 2)]:
+    return x + 1
+
+
+def size() -> Annotated[int, Opaque(), Ensures(lambda result: 0 <= result <= 1)]:
+    return 0
+
+
+@spec(bounded=Invariant(lambda s: 0 <= s.n <= 6))
+@dataclass
+class Climb:
+    n: State[int] = 0
+
+    def up(self, k: int) -> Annotated[None, Action(), Requires(lambda s, k: s.n < 4 and k < 2)]:
+        self.n = step(self.n) + size()
+
+
+model = Model(Climb, domains={int: range(0, 7)}, check_deadlock=False, by_contract=[step])
+"#;
+
+#[test]
+fn a_function_no_longer_called_by_contract_names_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = report(dir.path(), "base.json", CALLED);
+    // step's calls taken by its body, size no longer called
+    let edited = CALLED.replace(", by_contract=[step]", "").replace(" + size()", "");
+    let head = report(dir.path(), "head.json", &edited);
+    assert_eq!(named(&base, &head), (Some(0), String::new()));
+    // no longer called at all
+    let head = report(dir.path(), "uncalled.json", &edited.replace("step(self.n)", "self.n + 1"));
+    assert_eq!(named(&base, &head), (Some(0), String::new()));
+}
+
 /// door.json with its invariant `shut` an operator's, and a constant `cap`
 /// its model binds to 3.
 fn door_reads(doc: &mut serde_json::Value) {

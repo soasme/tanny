@@ -67,8 +67,14 @@ fn weakened(base: &Report, head: &Report) -> Vec<String> {
             out.push(format!("{id}  warns {w}"));
         }
         let (Some(bc), Some(hc)) = (&b.checked, &h.checked) else { continue };
+        let gone = match (&bc.clauses, &hc.clauses) {
+            (Some(before), Some(now)) => gone(before, now),
+            _ => Vec::new(),
+        };
         for (param, values) in &bc.domains {
             match hc.domains.get(param) {
+                // of an action no longer taken, or a function no longer called by its contract
+                None if param.rsplit_once('.').is_some_and(|(of, _)| gone.iter().any(|g| g == of || g.ends_with(&format!(".{of}")))) => {}
                 None => out.push(format!("{id}  {param} has no domain now")),
                 Some(now) => {
                     let lost: Vec<&str> = values.iter().filter(|v| !now.contains(v)).map(String::as_str).collect();
@@ -141,11 +147,10 @@ fn changed(before: &[Clause], now: &[Clause], trusted: &[String]) -> Vec<String>
             groups.get_mut(&to).expect("grouped").1.retain(|x| *x != d);
         }
     }
-    // an action no longer taken is named, not each clause of it
-    let taken = |cs: &[Clause], a: &str| cs.iter().any(|c| c.kind == "action" && c.name.as_deref() == Some(a));
+    let gone = gone(before, now);
     let mut out = Vec::new();
     for (b, h, c) in groups.values() {
-        if c.of.as_deref().is_some_and(|a| taken(before, a) && !taken(now, a)) {
+        if c.of.as_ref().is_some_and(|of| gone.contains(of)) {
             continue;
         }
         match (more(b, h), more(h, b)) {
@@ -156,6 +161,21 @@ fn changed(before: &[Clause], now: &[Clause], trusted: &[String]) -> Vec<String>
             _ => {}
         }
     }
+    out
+}
+
+/// What is gone, and its clauses with it, not each named: an action no
+/// longer taken (`drops action` names it), and a function none of whose
+/// clauses is left, whose calls are gone or taken by its body: neither
+/// checks less.
+fn gone(before: &[Clause], now: &[Clause]) -> Vec<String> {
+    let taken = |cs: &[Clause], a: &str| cs.iter().any(|c| c.kind == "action" && c.name.as_deref() == Some(a));
+    let owns = |cs: &[Clause], f: &str| cs.iter().any(|c| c.of.as_deref() == Some(f));
+    let actions = before.iter().filter(|c| c.kind == "action").filter_map(|c| c.name.clone()).filter(|a| !taken(now, a));
+    let functions = before.iter().filter_map(|c| c.of.clone()).filter(|f| !taken(before, f) && !owns(now, f));
+    let mut out: Vec<String> = actions.chain(functions).collect();
+    out.sort();
+    out.dedup();
     out
 }
 
