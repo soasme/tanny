@@ -128,7 +128,7 @@ impl Verdict {
     }
 }
 
-fn diagnostic(d: &Diagnostic) -> String {
+pub(crate) fn diagnostic(d: &Diagnostic) -> String {
     format!("{}: {} {}", d.loc, d.code, d.message)
 }
 
@@ -248,7 +248,7 @@ fn translate_report_of(program: &Program, only: Option<&str>) -> TranslateReport
 }
 
 /// An error outside every model, as a file that does not compile: none of its models is read.
-fn unread(program: &Program) -> Vec<&Diagnostic> {
+pub(crate) fn unread(program: &Program) -> Vec<&Diagnostic> {
     program
         .diagnostics
         .iter()
@@ -257,12 +257,12 @@ fn unread(program: &Program) -> Vec<&Diagnostic> {
         .collect()
 }
 
-fn relative(path: &Path) -> String {
+pub(crate) fn relative(path: &Path) -> String {
     let cwd = std::env::current_dir().ok();
     cwd.and_then(|c| path.strip_prefix(&c).ok().map(|p| p.display().to_string())).unwrap_or_else(|| path.display().to_string())
 }
 
-fn verdict(program: &Program, model: &Model, workers: u32) -> Verdict {
+pub(crate) fn verdict(program: &Program, model: &Model, workers: u32) -> Verdict {
     let mut v = Verdict {
         file: relative(&model.loc.path),
         model: model.name.clone(),

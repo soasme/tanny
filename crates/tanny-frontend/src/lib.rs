@@ -127,5 +127,10 @@ pub fn model_unit(model_name: &str, path: &Path) -> String {
 /// Read the Python files and directories given, with `roots` searched for
 /// imports before each file's own directory.
 pub fn load(paths: &[PathBuf], roots: &[PathBuf]) -> Program {
-    read::Reader::new(roots).run(paths)
+    load_with(paths, roots, &[])
+}
+
+/// As `load`, with each file of `sources` read as the text given with it.
+pub fn load_with(paths: &[PathBuf], roots: &[PathBuf], sources: &[(PathBuf, String)]) -> Program {
+    read::Reader::new(roots, sources).run(paths)
 }

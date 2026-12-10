@@ -65,7 +65,7 @@ fn translate_json_emits_versioned_schema() {
 #[test]
 fn published_json_schemas_are_valid_json() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    for name in ["check.v1.json", "translate.v1.json"] {
+    for name in ["check.v1.json", "translate.v1.json", "mutate.v1.json"] {
         let raw = std::fs::read_to_string(root.join("docs/schemas").join(name)).unwrap();
         let schema: serde_json::Value = serde_json::from_str(&raw).unwrap();
         assert_eq!(schema["properties"]["schema_version"]["const"], 1, "{name}");

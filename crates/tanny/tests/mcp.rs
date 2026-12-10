@@ -100,10 +100,16 @@ fn mcp_initialize_list_and_call_tools() {
             "method": "tools/call",
             "params": { "name": "translate", "arguments": { "path": passing, "model": "model" } }
         }),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "tools/call",
+            "params": { "name": "mutate", "arguments": { "path": passing } }
+        }),
     ]);
 
-    // Notification produces no response: 6 requests -> 6 responses.
-    assert_eq!(responses.len(), 6);
+    // Notification produces no response: 7 requests -> 7 responses.
+    assert_eq!(responses.len(), 7);
 
     assert_eq!(responses[0]["id"], 1);
     assert_eq!(responses[0]["result"]["protocolVersion"], "2025-06-18");
@@ -114,7 +120,7 @@ fn mcp_initialize_list_and_call_tools() {
 
     let tools = responses[2]["result"]["tools"].as_array().unwrap();
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names, vec!["check", "translate"]);
+    assert_eq!(names, vec!["check", "translate", "mutate"]);
 
     // File check -> FAIL with counterexample
     let check_fail = &responses[3]["result"];
@@ -137,6 +143,14 @@ fn mcp_initialize_list_and_call_tools() {
     assert_eq!(translated["structuredContent"]["models"][0]["model"], "model");
     assert!(translated["structuredContent"]["models"][0]["error"].is_null());
     assert!(translated["structuredContent"]["models"][0]["cfg"].as_str().unwrap().contains("INVARIANT"));
+
+    // Mutate -> each mutant of the passing model's body: one that raises
+    // where it should not only takes inc less, and survives
+    let mutated = &responses[6]["result"];
+    assert_eq!(mutated["isError"], false);
+    let model = &mutated["structuredContent"]["models"][0];
+    assert_eq!((&model["verdict"], &model["killed"], &model["survived"]), (&json!("PASS"), &json!(8), &json!(2)));
+    assert!(mutated["content"][0]["text"].as_str().unwrap().contains("::model  killed 8 of 10\n"));
 }
 
 #[test]

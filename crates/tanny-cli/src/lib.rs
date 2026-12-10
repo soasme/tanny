@@ -25,6 +25,9 @@ pub enum Command {
     Diff(DiffArgs),
     /// Print the agent skill for this version: SKILL.md, or a file it links to.
     Skill(SkillArgs),
+    /// Plant small bugs in the action bodies of each model that passes, and
+    /// name each one the specification still passes.
+    Mutate(MutateArgs),
 }
 
 #[derive(Debug, Args)]
@@ -70,6 +73,30 @@ pub struct DiffArgs {
     pub base: PathBuf,
     /// The later report.
     pub head: PathBuf,
+}
+
+#[derive(Debug, Args)]
+pub struct MutateArgs {
+    /// A Python file or a directory of them.
+    pub path: PathBuf,
+    /// Mutate only the model of this name.
+    pub model: Option<String>,
+    /// A directory searched for imports before each file's own.
+    #[arg(long)]
+    pub root: Vec<PathBuf>,
+    /// Give the outcomes as JSON.
+    #[arg(long)]
+    pub json: bool,
+    /// Check at most this many mutants of each model, spread evenly over them.
+    #[arg(long)]
+    pub max: Option<usize>,
+    /// Mutants checked at once; the machine's parallelism when not given.
+    #[arg(long)]
+    pub jobs: Option<usize>,
+    /// Check the one mutant numbered `model:mutant` and print its verdict:
+    /// what `tanny mutate` runs each mutant as.
+    #[arg(long, hide = true)]
+    pub one: Option<String>,
 }
 
 #[derive(Debug, Args)]

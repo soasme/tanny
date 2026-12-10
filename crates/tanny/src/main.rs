@@ -8,6 +8,7 @@ mod clauses;
 mod diff;
 mod ir;
 mod mcp;
+mod mutate;
 mod skill;
 
 fn main() -> ExitCode {
@@ -18,5 +19,6 @@ fn main() -> ExitCode {
         Command::Mcp => mcp::serve(),
         Command::Diff(args) => diff::diff(&args),
         Command::Skill(args) => skill::print(&args),
+        Command::Mutate(args) => mutate::mutate(&args),
     }
 }

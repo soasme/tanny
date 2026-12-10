@@ -1,7 +1,7 @@
 //! `tanny mcp`: a Model Context Protocol (MCP) server over stdio.
 //!
 //! Speaks newline-delimited JSON-RPC 2.0 on standard input and output,
-//! exposing `check` and `translate` with the same reports as `--json`.
+//! exposing `check`, `translate` and `mutate` with the same reports as `--json`.
 
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
@@ -12,6 +12,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::check::{check_report, translate_report};
+use crate::mutate::mutate_report;
 
 /// The MCP revision that defines `structuredContent`; the only one served.
 const PROTOCOL_VERSION: &str = "2025-06-18";
@@ -101,6 +102,21 @@ fn tools() -> Value {
                 "required": ["path"],
                 "additionalProperties": false
             }
+        },
+        {
+            "name": "mutate",
+            "description": "Plant small bugs in the action bodies of each Temporal Typing model that passes, check each, and name each one the specification still passes: a behaviour change no clause notices.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Python file or directory to mutate." },
+                    "root": roots,
+                    "model": { "type": "string", "description": "Mutate only this model; every model when omitted." },
+                    "max": { "type": "integer", "minimum": 1, "description": "Check at most this many mutants of each model, spread evenly over them." }
+                },
+                "required": ["path"],
+                "additionalProperties": false
+            }
         }
     ])
 }
@@ -126,6 +142,16 @@ struct TranslateInput {
     model: Option<String>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MutateInput {
+    path: PathBuf,
+    #[serde(default)]
+    root: Vec<PathBuf>,
+    model: Option<String>,
+    max: Option<usize>,
+}
+
 fn one() -> u32 {
     1
 }
@@ -144,6 +170,11 @@ fn call(id: Value, params: Value) -> Value {
             let report = translate_report(&i.path, &i.root, i.model.as_deref());
             let text = serde_json::to_string_pretty(&report).unwrap_or_default();
             (text, serde_json::to_value(&report))
+        }),
+        "mutate" => run(args, |i: MutateInput| {
+            let jobs = std::thread::available_parallelism().map_or(1, |n| n.get());
+            let report = mutate_report(&i.path, &i.root, i.model.as_deref(), i.max, jobs);
+            (crate::mutate::text(&report), serde_json::to_value(&report))
         }),
         _ => return rpc_error(id, -32602, format!("unknown tool: {name}")),
     };

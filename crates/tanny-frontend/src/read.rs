@@ -47,6 +47,8 @@ enum Sym {
 
 pub(crate) struct Reader {
     roots: Vec<PathBuf>,
+    /// Text read in place of a file's own.
+    sources: Vec<(PathBuf, String)>,
     files: Vec<File>,
     program: Program,
     specs: HashMap<String, Option<Spec>>,
@@ -151,9 +153,10 @@ const MUTATORS: &[&str] = &[
 ];
 
 impl Reader {
-    pub(crate) fn new(roots: &[PathBuf]) -> Self {
+    pub(crate) fn new(roots: &[PathBuf], sources: &[(PathBuf, String)]) -> Self {
         Self {
             roots: roots.to_vec(),
+            sources: sources.to_vec(),
             files: Vec::new(),
             program: Program::default(),
             specs: HashMap::new(),
@@ -297,7 +300,8 @@ impl Reader {
             return;
         }
         let module = module_name(path);
-        let source = match std::fs::read_to_string(path) {
+        let text = self.sources.iter().find(|(p, _)| p.canonicalize().ok().as_ref() == Some(&canon)).map(|(_, s)| s.clone());
+        let source = match text.map_or_else(|| std::fs::read_to_string(path), Ok) {
             Ok(s) => s,
             Err(e) => {
                 self.diag("syntax-error", Loc { path: path.into(), line: 1, column: 1 }, format!("cannot read: {e}"), None);
