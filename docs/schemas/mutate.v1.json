@@ -74,7 +74,12 @@
           "description": "The FAIL's kind of a killed mutant (`invariant`, `conformance`, `ensures`, ...), the ERROR's code of an invalid one, or null."
         },
         "name": { "type": ["string", "null"], "description": "The clause, action or function that killed the mutant, or null." },
-        "detail": { "type": "string", "description": "The mutant's check: its verdict's detail, or why it was stopped." }
+        "detail": { "type": "string", "description": "The mutant's check: its verdict's detail, or why it was stopped." },
+        "warns": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "A survivor's warnings the model's PASS does not have, as `never taken: pop`: the mutant passes by not doing something. Absent when there are none."
+        }
       }
     }
   }

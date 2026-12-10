@@ -238,8 +238,8 @@ tanny mutate --max 50 --json specs/
 
 ```text
 bounded_queue.py::ring_buffer_model  killed 13 of 19; 3 invalid
-bounded_queue.py:90  push  self.size += 1 → pass  survives
-bounded_queue.py:90  push  1 → 0  survives
+bounded_queue.py:90  push  self.size += 1 → pass  survives, but never taken: pop
+bounded_queue.py:90  push  1 → 0  survives, but never taken: pop
 bounded_queue.py:94  pop  assert item is not None → pass  survives
 bounded_queue.py:96  pop  buf[self.head] = None → pass  survives
 bounded_queue.py:97  pop  self.buf = tuple(buf) → pass  survives

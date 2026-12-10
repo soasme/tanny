@@ -66,6 +66,10 @@ pub struct Outcome {
     /// The clause that caught it.
     pub name: Option<String>,
     pub detail: String,
+    /// What a survivor's PASS warns of that the model's does not, as
+    /// `never taken: pop`: the mutant passes by not doing something.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warns: Vec<String>,
 }
 
 /// A small bug in an action body: `text` in place of the source from
@@ -147,7 +151,8 @@ pub fn text(report: &MutateReport) -> String {
                 "timeout" => "times out",
                 _ => continue,
             };
-            out.push(format!("{}:{}  {}  {} → {}  {what}", o.file, o.line, o.action, o.before, o.after));
+            let warns = if o.warns.is_empty() { String::new() } else { format!(", but {}", o.warns.join("; ")) };
+            out.push(format!("{}:{}  {}  {} → {}  {what}{warns}", o.file, o.line, o.action, o.before, o.after));
         }
         let mut idle: Vec<(&str, usize, &str)> =
             m.mutants.iter().filter(|o| o.outcome == "never-run").map(|o| (o.file.as_str(), o.line, o.action.as_str())).collect();
@@ -191,7 +196,7 @@ pub fn mutate_report(path: &Path, roots: &[PathBuf], only: Option<&str>, max: Op
                 idle.iter().map(|&i| (i, None)).chain(found.into_iter().map(|(i, f)| (i, Some(f)))).collect();
             outcomes.sort_by_key(|(i, _)| *i);
             for (i, found) in outcomes {
-                let o = outcome(&mutants[i], found);
+                let o = outcome(&mutants[i], found, &v.detail);
                 match o.outcome {
                     "killed" => m.killed += 1,
                     "survived" => m.survived += 1,
@@ -210,7 +215,7 @@ pub fn mutate_report(path: &Path, roots: &[PathBuf], only: Option<&str>, max: Op
 
 /// The mutant's outcome from its verdict: none for one never run, and a
 /// verdict of `timeout` for one stopped.
-fn outcome(m: &Mutant, found: Option<Found>) -> Outcome {
+fn outcome(m: &Mutant, found: Option<Found>, passed: &str) -> Outcome {
     let mut o = Outcome {
         file: relative(&m.path),
         line: m.line,
@@ -222,6 +227,7 @@ fn outcome(m: &Mutant, found: Option<Found>) -> Outcome {
         kind: None,
         name: None,
         detail: String::new(),
+        warns: Vec::new(),
     };
     if let Some(f) = found {
         o.outcome = match f.verdict.as_str() {
@@ -231,6 +237,10 @@ fn outcome(m: &Mutant, found: Option<Found>) -> Outcome {
             _ => "invalid",
         };
         (o.kind, o.name, o.detail) = (f.kind, f.name, f.detail);
+        if o.outcome == "survived" {
+            let had: Vec<&str> = passed.split("; ").collect();
+            o.warns = o.detail.split("; ").filter(|p| p.starts_with("never ") && !had.contains(p)).map(String::from).collect();
+        }
     }
     o
 }

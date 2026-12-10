@@ -114,3 +114,37 @@ fn a_model_not_found_is_an_error() {
     let (code, _) = mutate(dir.path(), WEAK, &["nothing"]);
     assert_eq!(code, Some(2));
 }
+
+#[test]
+fn a_survivor_that_stops_an_action_says_so() {
+    // deleting the step up passes the invariant, but nothing ever steps down
+    let spec = r#"
+from dataclasses import dataclass
+from typing import Annotated
+
+from temporal_typing import Action, Invariant, Model, Requires, State, spec
+
+
+@spec(bounded=Invariant(lambda s: 0 <= s.n <= 2))
+@dataclass
+class Counter:
+    n: State[int] = 0
+
+    def up(self) -> Annotated[None, Requires(lambda s: s.n < 2), Action()]:
+        self.n += 1
+
+    def down(self) -> Annotated[None, Requires(lambda s: s.n > 0), Action()]:
+        self.n -= 1
+
+
+model = Model(Counter, check_deadlock=False)
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let (code, text) = mutate(dir.path(), spec, &[]);
+    assert_eq!(code, Some(1), "{text}");
+    assert!(text.contains("counter.py:14  up  self.n += 1 → pass  survives, but never taken: down"), "{text}");
+    let (_, json) = mutate(dir.path(), spec, &["--json"]);
+    let report: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let warns: Vec<&serde_json::Value> = report["models"][0]["mutants"].as_array().unwrap().iter().filter_map(|m| m.get("warns")).collect();
+    assert_eq!(warns, [&serde_json::json!(["never taken: down"]); 2], "{json}");
+}
