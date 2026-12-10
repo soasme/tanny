@@ -256,6 +256,8 @@ fn sample(all: &[usize], max: Option<usize>) -> Vec<usize> {
 /// once, each in a process of its own, stopped past `limit`.
 fn run_all(path: &Path, roots: &[PathBuf], index: usize, todo: &[usize], jobs: usize, limit: Duration) -> Vec<(usize, Found)> {
     let exe = std::env::current_exe().expect("tanny's own path");
+    // what a process stopped leaves in its temporary directory goes with this one
+    let tmp = tempfile::tempdir().ok();
     let mut todo = todo.iter().rev().copied().collect::<Vec<_>>();
     let mut running: Vec<(usize, std::process::Child, Instant)> = Vec::new();
     let mut done = Vec::new();
@@ -267,6 +269,9 @@ fn run_all(path: &Path, roots: &[PathBuf], index: usize, todo: &[usize], jobs: u
             cmd.arg("mutate").arg(path).arg("--one").arg(format!("{index}:{i}"));
             for r in roots {
                 cmd.arg("--root").arg(r);
+            }
+            if let Some(t) = &tmp {
+                cmd.env("TMPDIR", t.path());
             }
             let child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
             match child {
