@@ -47,6 +47,12 @@ by the task and do not require repeated confirmation.
 * Each layer of the harness is in `docs/testing.md`, with what to do when
   it fails. A bug fixed gets a shrunk model in `tests/regress/` with its
   `Expected:` verdict; `make oracle` checks Python agrees with it.
+* A wrong PASS is the worst bug tanny can have: worse than a crash, as a
+  user acts on it. When one is found and the fix is not quick, contain it
+  first: in its own commit, refuse what triggers it as `unsupported`,
+  naming the construct and changing no other verdict, so no release can
+  give that PASS again. Then fix the cause, delete the refusal, and keep
+  the shrunk model in `tests/regress/` with its right verdict.
 * A new Py.tla operator gets cases in `tests/tla/py_cases.py`; a new rule
   of the lowering, a line of `tests/tla/Lowering.tla`; each with a mutant
   in `tests/tla/check.py` that the models must find.
