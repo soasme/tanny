@@ -58,6 +58,7 @@ Commands:
   mcp        Run a Model Context Protocol (MCP) server over stdio
   diff       Name what a check --json report checks less than an earlier one
   skill      Print the agent skill for this version: SKILL.md, or a file it links to
+  mutate     Plant small bugs in action bodies and name each the specification still passes
   help       Print this message or the help of the given subcommand(s)
 
 Options:
@@ -137,10 +138,11 @@ Example MCP client configuration:
 }
 ```
 
-The server exposes two tools whose `structuredContent` is the same report as `--json`:
+The server exposes three tools whose `structuredContent` is the same report as `--json`:
 
 - `check`: `paths`, with optional `root`, `models`, and `workers`.
 - `translate`: `path`, with optional `root` and `model`.
+- `mutate`: `path`, with optional `root`, `model`, and `max`.
 
 ### `tanny diff`
 
@@ -217,6 +219,105 @@ It exits `0` when there is nothing to name, `1` when there
 is, and `2` when a report cannot be read. In CI, check the base branch and
 the pull request each with `--json`, then diff the two reports, so a
 review sees what the pull request stopped checking.
+
+### `tanny mutate`
+
+A PASS says the code satisfies the specification. It does not say the
+specification constrains the code: an invariant that holds of almost any
+state passes almost any body. `tanny mutate` measures how much the
+specification constrains the code. It plants small bugs in the action
+bodies of each model that passes, checks each mutated model as `tanny
+check` would, and names each mutant the specification still passes. It
+is mutation testing, with the specification as the test suite:
+
+```sh
+tanny mutate specs/
+tanny mutate specs/bounded_queue.py ring_buffer_model
+tanny mutate --max 50 --json specs/
+```
+
+```text
+bounded_queue.py::ring_buffer_model  killed 13 of 19; 3 invalid
+bounded_queue.py:90  push  self.size += 1 → pass  survives
+bounded_queue.py:90  push  1 → 0  survives
+bounded_queue.py:94  pop  assert item is not None → pass  survives
+bounded_queue.py:96  pop  buf[self.head] = None → pass  survives
+bounded_queue.py:97  pop  self.buf = tuple(buf) → pass  survives
+bounded_queue.py:100  pop  return item → pass  survives
+```
+
+Each mutant changes one place in the body of an action the model takes,
+or of the function a contract's model checks. Clauses, the `Model`,
+`Requires` and `Ensures` are never mutated. The mutations:
+
+| Operator | Mutation |
+| --- | --- |
+| `integer` | An integer literal one more, or one less where it is positive. |
+| `arithmetic` | `+` and `-` swapped, and `+=` and `-=`. |
+| `comparison` | `<` and `<=`, `>` and `>=`, `==` and `!=` swapped. |
+| `boolean` | `and` and `or` swapped. |
+| `condition` | An `if` or `elif` condition negated, as `not (...)`. |
+| `delete` | A statement replaced by `pass`. |
+| `return` | A returned value replaced by another of its type: a `bool` by its negation, an `int` by `0` (`1` where it is `0`). |
+
+Each mutant ends one of five ways:
+
+- **killed**: the check FAILs. `--json` records the clause that caught it.
+- **survived**: the check PASSes. Listed, with `survives`.
+- **invalid**: the check gives an ERROR, as a mutant that leaves a name
+  undefined or returns a value not of its type. Not counted.
+- **timeout**: the check ran past ten times the model's own check, and
+  two seconds more, and was stopped. Listed, with `times out`, and not
+  counted: a mutant that removes a bound often makes the states without end.
+- **never-run**: on a line no reachable state runs (the PASS's
+  `never-run` warning, `checked.unreached`), or in an action no reachable
+  state takes. Such a mutant passes as the model does, so it is not
+  checked; each such line is listed once, with `never runs`. Make the
+  line reachable, or delete it, before you read anything into it.
+
+`killed K of N` counts the killed and the survivors. A model that does
+not PASS is not mutated: it is shown as `tanny check` shows it.
+
+Each mutant is checked in a process of its own, `--jobs` at a time (the
+machine's parallelism by default), each with one worker. `--max N`
+checks at most `N` of each model's mutants, spread evenly through the
+source, so the same `N` gives the same mutants on each run; the rest are
+counted as `unsampled`. `--json` gives the report of
+[mutate.v1.json](schemas/mutate.v1.json).
+
+It exits `0` when every mutant is killed, invalid, timed out or on a
+never-run line; `1` when one survives; and `2` when a model does not
+PASS, a file cannot be read, or the model named is not found.
+
+#### Acting on a survivor
+
+A survivor is a change of behaviour that no clause notices. For each:
+
+- **Strengthen a clause** the mutant breaks in spirit: an `Invariant`
+  that bounds a variable, or ties two together (`size == len(items)`).
+- **Say what the action does.** An `Action(lambda s, ...: ...)`
+  predicate, an `ActionInvariant`, or an `Ensures` on the result
+  constrains each step, not only the states it reaches: a deleted
+  statement that leaves the state as it was passes every invariant, and
+  fails a predicate that says what the state becomes.
+- **Accept it** as an equivalent mutant: one that does not change what
+  the action does, as a search that starts one later and still finds the
+  same answer, or a `<` that gives what `<=` does on every value the
+  code can meet. No check can kill it.
+
+#### Limits
+
+- Python only: a Temporal IR document or a TypeScript file is not mutated.
+- A mutant is judged within the model's bounds: the domains, constants
+  and `state_constraint`. A survivor may be killed by a larger model, and
+  a mutant the model cannot tell apart from the original is not always
+  equivalent.
+- Only action bodies are mutated; a `Pure` operator, a helper function
+  an action calls, or a function taken by contract is not.
+- The mutations are few, small and one at a time. All killed is not
+  proof that the specification says everything the code does.
+- A model whose own check is slow makes every mutant slow: use `--max`,
+  or a model with smaller domains.
 
 ### `tanny skill`
 

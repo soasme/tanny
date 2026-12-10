@@ -25,8 +25,7 @@ pub enum Command {
     Diff(DiffArgs),
     /// Print the agent skill for this version: SKILL.md, or a file it links to.
     Skill(SkillArgs),
-    /// Plant small bugs in the action bodies of each model that passes, and
-    /// name each one the specification still passes.
+    /// Plant small bugs in action bodies and name each the specification still passes.
     Mutate(MutateArgs),
 }
 

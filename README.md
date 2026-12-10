@@ -21,9 +21,10 @@ Tanny is written in Rust and distributed as a self-contained CLI and Python pack
 - **Full specification coverage:** Implements the [Temporal Typing checker specification](https://github.com/soasme/temporal-typing/blob/main/docs/checker.md), checking assumptions, invariants, action invariants, temporal properties under weak and strong fairness, method-body conformance, frame conditions, assertions, function contracts, deadlocks, and refinements.
 - **Python-level counterexamples:** Reports failing traces in terms of Python actions, arguments, and state variables.
 - **In-process TLA⁺ model checking:** Embeds [Manyan](https://github.com/soasme/manyan) natively with deterministic multi-worker state exploration (`--workers`).
-- **CI-friendly output:** Supports human-readable output, `--quiet` filtering, versioned `--json` reports ([check.v1.json](docs/schemas/check.v1.json), [translate.v1.json](docs/schemas/translate.v1.json)), and standard exit codes.
+- **CI-friendly output:** Supports human-readable output, `--quiet` filtering, versioned `--json` reports ([check.v1.json](docs/schemas/check.v1.json), [translate.v1.json](docs/schemas/translate.v1.json), [mutate.v1.json](docs/schemas/mutate.v1.json)), and standard exit codes.
 - **Inspectable translation:** Emits the generated TLA⁺ modules and model configuration via `tanny translate`.
-- **MCP server:** Exposes `check` and `translate` to AI coding agents over stdio via `tanny mcp`.
+- **Mutation testing of specifications:** `tanny mutate` plants small bugs in action bodies and names each one the specification still passes.
+- **MCP server:** Exposes `check`, `translate` and `mutate` to AI coding agents over stdio via `tanny mcp`.
 
 ## Installation
 
@@ -174,7 +175,7 @@ tanny translate --json examples/die_hard.py
 
 ### `tanny mcp`
 
-Run Tanny as a [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server over stdio, exposing `check` and `translate` to coding agents:
+Run Tanny as a [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server over stdio, exposing `check`, `translate` and `mutate` to coding agents:
 
 ```json
 {
@@ -193,6 +194,19 @@ Name each model a later `tanny check --json` report checks less than an earlier 
 
 ```sh
 tanny diff base.json head.json
+```
+
+### `tanny mutate`
+
+A PASS says the code satisfies the specification, not that the specification constrains the code. Plant small bugs in the action bodies of each model that passes (an integer one off, `+` for `-`, `<` for `<=`, `and` for `or`, a condition negated, a statement deleted, a different return value) and name each one the specification still passes. It exits 1 when one survives:
+
+```sh
+tanny mutate examples/bounded_queue.py
+```
+
+```text
+bounded_queue.py::ring_buffer_model  killed 13 of 19; 3 invalid
+bounded_queue.py:90  push  self.size += 1 → pass  survives
 ```
 
 ### `tanny skill`
