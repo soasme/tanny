@@ -685,12 +685,18 @@ impl<'p> T<'p> {
     }
 
     fn header(&self, name: &str) -> Vec<String> {
-        let mut out = vec![format!("---- MODULE {name} ----"), "EXTENDS Integers, Sequences, FiniteSets, TLC, Py".into()];
+        vec![format!("---- MODULE {name} ----"), "EXTENDS Integers, Sequences, FiniteSets, TLC, Py".into()]
+    }
+
+    /// A module's text, once every module is translated: it declares each
+    /// model value, as the configuration does, those an action's body names
+    /// too, which are found only as it is translated, after the header.
+    fn module_text(&self, mut text: Vec<String>) -> String {
         let mvs: Vec<String> = self.model_values.borrow().iter().map(|(s, n)| model_value_name(s, n)).collect();
         if !mvs.is_empty() {
-            out.push(format!("CONSTANTS {}", mvs.join(", ")));
+            text.insert(2, format!("CONSTANTS {}", mvs.join(", ")));
         }
-        out
+        text.join("\n")
     }
 
     fn spec_model(&self, spec: &'p Spec) -> Result<Translation> {
@@ -760,7 +766,7 @@ impl<'p> T<'p> {
                 }
                 obligations.push((name, ob));
             }
-            modules.push((mname, text.join("\n")));
+            modules.push((mname, text));
         }
         // the root
         let mut text = self.header("Main");
@@ -834,7 +840,7 @@ impl<'p> T<'p> {
         text.extend(refinement_defs);
         text.push("====".into());
         self.finish(&mut cfg, &invariants, &properties);
-        let mut all = vec![("Main".to_string(), text.join("\n"))];
+        let mut all = vec![("Main".to_string(), self.module_text(text))];
         // a state the constraint excludes is not reached, though it is checked
         let kept = if model.state_constraint.is_some() { "Constraint /\\ " } else { "" };
         let covers = spec
@@ -843,7 +849,7 @@ impl<'p> T<'p> {
             .filter(|c| c.kind == ClauseKind::Cover)
             .map(|c| (format!("{kept}Cover_{}", c.name), c.name.clone()))
             .collect();
-        all.extend(modules);
+        all.extend(modules.into_iter().map(|(name, text)| (name, self.module_text(text))));
         let mut domains = Vec::new();
         for a in spec.actions.iter().filter(|a| model.actions.contains(&a.name)) {
             for p in &a.params {
@@ -954,7 +960,7 @@ impl<'p> T<'p> {
         let mut cfg = vec!["SPECIFICATION Spec".to_string()];
         self.finish(&mut cfg, &["Asserts".to_string(), "Contract".to_string()], &[]);
         Ok(Translation {
-            modules: vec![("Main".into(), text.join("\n"))],
+            modules: vec![("Main".into(), self.module_text(text))],
             cfg: cfg.join("\n") + "\n",
             check_deadlock: false,
             obligations: vec![
