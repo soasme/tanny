@@ -1,6 +1,6 @@
 [project]
 name = "tanny"
-version = "0.9.0"
+version = "0.10.0"
 description = "Check Python's temporal typing: a model checker for temporal-typing specifications, in Rust, on Manyan."
 readme = "README.md"
 license = "MIT"

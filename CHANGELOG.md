@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.10.0
+
+- Add `tanny check --simulate N`: check N random behaviors of `--depth` steps (100) instead of every state, for a model too large to check whole. A violation is a `FAIL` with the behavior that met it as its trace; none found is `INCONCLUSIVE`, not a `PASS`, and names the behaviors, steps and seed. `--seed` repeats a run. Temporal properties and covers are not checked, and the verdict says so; a contract calls are taken by is checked whole first. The MCP `check` tool takes `simulate`, `depth` and `seed`.
+- Check against Temporal Typing 0.12.0, whose `npx temporal-typing replay` runs a TypeScript counterexample from `tanny check --json` on the code, and print its agent skill in `tanny skill`. Build on Manyan 0.24.0.
+
 ## 0.9.0
 
 - Take a call from an action's body to a function of another module that has `Requires` or `Ensures`, whose body Tanny cannot translate, by its contract, trusted: the verdict warns `unread-body` and `checked.trusted` names it. A call to a function of a module Tanny does not read, as `json.loads`, is taken by the contract a function marked `Opaque(json.loads)` gives it. Another module's function may be called as `m.f` after `import m`.
