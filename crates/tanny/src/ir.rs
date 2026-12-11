@@ -12,7 +12,7 @@ use std::process::ExitCode;
 
 use tanny_cli::TranslateArgs;
 
-use crate::check::{CheckReport, Job, SCHEMA_VERSION, Show, TranslateError, TranslateReport, TranslatedModel, Verdict, judged};
+use crate::check::{CheckReport, Job, SCHEMA_VERSION, Search, Show, TranslateError, TranslateReport, TranslatedModel, Verdict, judged};
 
 /// Whether a path is a Temporal IR document, or a TypeScript file read as one: not Python.
 pub(crate) fn is_document(path: &Path) -> bool {
@@ -183,7 +183,7 @@ pub(crate) fn translate(args: &TranslateArgs) -> ExitCode {
 }
 
 /// A verdict for each model of the document at `path`.
-pub(crate) fn check(path: &Path, models: &[String], workers: u32, report: &mut CheckReport, each: &mut impl FnMut(&Verdict)) {
+pub(crate) fn check(path: &Path, models: &[String], search: &Search, report: &mut CheckReport, each: &mut impl FnMut(&Verdict)) {
     let doc = match read(path) {
         Ok(doc) => doc,
         Err(e) => {
@@ -194,13 +194,13 @@ pub(crate) fn check(path: &Path, models: &[String], workers: u32, report: &mut C
     report.diagnostics.extend(doc.diagnostics.iter().map(|d| diagnostic(&doc, d)));
     report.unread.extend(unread(&doc));
     for model in doc.models.iter().filter(|m| models.is_empty() || models.contains(&m.name)) {
-        let v = verdict(&doc, model, workers);
+        let v = verdict(&doc, model, search);
         each(&v);
         report.verdicts.push(v);
     }
 }
 
-pub(crate) fn verdict(doc: &Document, model: &Model, workers: u32) -> Verdict {
+pub(crate) fn verdict(doc: &Document, model: &Model, search: &Search) -> Verdict {
     let mut v = Verdict {
         file: doc.files.get(model.at.0).cloned().unwrap_or_default(),
         model: model.name.clone(),
@@ -223,7 +223,7 @@ pub(crate) fn verdict(doc: &Document, model: &Model, workers: u32) -> Verdict {
         let domains = c.domains.iter().filter(|(k, _)| k != "return").map(|(k, vs)| (format!("{}.{k}", f.name), vs.clone())).collect();
         let contract = Model { spec: None, contract: Some(f.qualname.clone()), domains, by_contract: Vec::new(), ..model.clone() };
         match translated(doc, &contract) {
-            Ok(t) => judged(&mut v, &job(doc, &contract, t), workers),
+            Ok(t) => judged(&mut v, &job(doc, &contract, t), &search.every()),
             Err((code, detail)) => (v.kind, v.detail) = (Some(code), detail),
         }
         if v.verdict != "PASS" {
@@ -242,7 +242,7 @@ pub(crate) fn verdict(doc: &Document, model: &Model, workers: u32) -> Verdict {
     let mut job = job(doc, model, t);
     job.by_contract =
         model.by_contract.iter().filter(|c| doc.function(&c.function).is_some_and(|f| !f.opaque)).map(|c| c.function.clone()).collect();
-    judged(&mut v, &job, workers);
+    judged(&mut v, &job, search);
     v
 }
 

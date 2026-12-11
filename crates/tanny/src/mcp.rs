@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use crate::check::{check_report, translate_report};
+use crate::check::{Search, check_report, translate_report};
 use crate::mutate::mutate_report;
 
 /// The MCP revision that defines `structuredContent`; the only one served.
@@ -76,14 +76,17 @@ fn tools() -> Value {
     json!([
         {
             "name": "check",
-            "description": "Model-check the Temporal Typing models in Python files or directories: a PASS, FAIL or ERROR verdict per model, with a Python counterexample on FAIL.",
+            "description": "Model-check the Temporal Typing models in Python files or directories: a PASS, FAIL or ERROR verdict per model, with a Python counterexample on FAIL. With simulate, check random behaviors instead of every state: a violation is a FAIL, none found INCONCLUSIVE.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "paths": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "Python files or directories to check." },
                     "root": roots,
                     "models": { "type": "array", "items": { "type": "string" }, "description": "Check only the models with these variable names." },
-                    "workers": { "type": "integer", "minimum": 1, "default": 1, "description": "Worker processes expanding states per check." }
+                    "workers": { "type": "integer", "minimum": 1, "default": 1, "description": "Worker processes expanding states per check." },
+                    "simulate": { "type": "integer", "minimum": 1, "description": "Check this many random behaviors instead of every state, for a model too large to check whole." },
+                    "depth": { "type": "integer", "minimum": 1, "default": 100, "description": "With simulate, the steps in each behavior." },
+                    "seed": { "type": "integer", "description": "With simulate, the seed the behaviors are chosen by; the verdict names the one used." }
                 },
                 "required": ["paths"],
                 "additionalProperties": false
@@ -131,6 +134,10 @@ struct CheckInput {
     models: Vec<String>,
     #[serde(default = "one")]
     workers: u32,
+    simulate: Option<u64>,
+    #[serde(default = "hundred")]
+    depth: u64,
+    seed: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -156,12 +163,17 @@ fn one() -> u32 {
     1
 }
 
+fn hundred() -> u64 {
+    100
+}
+
 fn call(id: Value, params: Value) -> Value {
     let name = params.get("name").and_then(Value::as_str).unwrap_or_default();
     let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
     let result = match name {
         "check" => run(args, |i: CheckInput| {
-            let report = check_report(&i.paths, &i.root, &i.models, i.workers.max(1), |_| {});
+            let report =
+                check_report(&i.paths, &i.root, &i.models, &Search::simulating(i.workers.max(1), i.simulate, i.depth, i.seed), |_| {});
             let mut lines: Vec<String> = report.verdicts.iter().map(|v| v.line()).collect();
             lines.extend(report.unread.iter().cloned());
             (lines.join("\n"), serde_json::to_value(&report))

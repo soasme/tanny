@@ -154,6 +154,22 @@ fn mcp_initialize_list_and_call_tools() {
 }
 
 #[test]
+fn mcp_check_simulates() {
+    let dir = tempfile::tempdir().unwrap();
+    let passing = dir.path().join("passing.py");
+    std::fs::write(&passing, PASSING_SPEC).unwrap();
+    let responses = run_mcp(&[json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": { "name": "check", "arguments": { "paths": [passing], "simulate": 20, "depth": 5, "seed": 9 } }
+    })]);
+    let v = &responses[0]["result"]["structuredContent"]["verdicts"][0];
+    assert_eq!(v["verdict"], "INCONCLUSIVE");
+    assert_eq!(v["detail"], "no violation in 20 behaviors of 5 steps, seed 9");
+}
+
+#[test]
 fn mcp_reports_invalid_requests_and_tool_arguments() {
     let responses = run_mcp(&[
         json!({ "jsonrpc": "2.0", "id": 1, "method": "unknown/method" }),

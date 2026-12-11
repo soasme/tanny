@@ -45,8 +45,8 @@
         },
         "verdict": {
           "type": "string",
-          "enum": ["PASS", "FAIL", "ERROR"],
-          "description": "Verification outcome for the model."
+          "enum": ["PASS", "FAIL", "ERROR", "INCONCLUSIVE"],
+          "description": "Verification outcome for the model. INCONCLUSIVE: `tanny check --simulate` found no violation in the behaviors it checked."
         },
         "kind": {
           "type": ["string", "null"],

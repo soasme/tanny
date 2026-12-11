@@ -141,7 +141,39 @@ pub(crate) fn diagnostic(d: &Diagnostic) -> String {
 }
 
 /// Check each selected model, telling `each` its verdict as soon as it is found.
-pub fn check_report(paths: &[PathBuf], roots: &[PathBuf], models: &[String], workers: u32, mut each: impl FnMut(&Verdict)) -> CheckReport {
+/// How a check searches a model's states: every one, with `workers`
+/// processes, or random behaviors, as `simulate` says.
+#[derive(Debug, Clone, Default)]
+pub struct Search {
+    pub workers: u32,
+    pub simulate: Option<manyan::Simulate>,
+}
+
+impl Search {
+    /// `behaviors` random behaviors of `depth` steps, chosen by `seed`, or
+    /// by a seed of the clock's when none is given.
+    pub fn simulating(workers: u32, behaviors: Option<u64>, depth: u64, seed: Option<i64>) -> Search {
+        let clock = || {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+            (now.as_nanos() % i64::MAX as u128) as i64
+        };
+        let simulate = behaviors.map(|behaviors| manyan::Simulate { behaviors, depth, seed: Some(seed.unwrap_or_else(clock)) });
+        Search { workers, simulate }
+    }
+
+    /// Every state: a function's contract is checked so, simulating or not.
+    pub(crate) fn every(&self) -> Search {
+        Search { workers: self.workers, simulate: None }
+    }
+}
+
+pub fn check_report(
+    paths: &[PathBuf],
+    roots: &[PathBuf],
+    models: &[String],
+    search: &Search,
+    mut each: impl FnMut(&Verdict),
+) -> CheckReport {
     let (mut documents, python): (Vec<PathBuf>, Vec<PathBuf>) = paths.iter().cloned().partition(|p| crate::ir::is_document(p));
     // a directory's TypeScript specifications, after its Python ones
     for dir in python.iter().filter(|p| p.is_dir()) {
@@ -151,7 +183,7 @@ pub fn check_report(paths: &[PathBuf], roots: &[PathBuf], models: &[String], wor
     if !python.is_empty() {
         let program = tanny_frontend::load(&python, roots);
         for model in program.models.iter().filter(|m| models.is_empty() || models.contains(&m.name)) {
-            let v = verdict(&program, model, workers);
+            let v = verdict(&program, model, search);
             each(&v);
             report.verdicts.push(v);
         }
@@ -159,13 +191,14 @@ pub fn check_report(paths: &[PathBuf], roots: &[PathBuf], models: &[String], wor
         report.unread.extend(unread(&program).into_iter().map(diagnostic));
     }
     for path in &documents {
-        crate::ir::check(path, models, workers, &mut report, &mut each);
+        crate::ir::check(path, models, search, &mut report, &mut each);
     }
     report
 }
 
 pub fn check(args: &CheckArgs) -> ExitCode {
-    let report = check_report(&args.paths, &args.root, &args.model, args.workers, |v| {
+    let search = Search::simulating(args.workers, args.simulate, args.depth, args.seed);
+    let report = check_report(&args.paths, &args.root, &args.model, &search, |v| {
         if !args.json && !(args.quiet && v.verdict == "PASS") {
             println!("{}", v.line());
         }
@@ -270,7 +303,7 @@ pub(crate) fn relative(path: &Path) -> String {
     cwd.and_then(|c| path.strip_prefix(&c).ok().map(|p| p.display().to_string())).unwrap_or_else(|| path.display().to_string())
 }
 
-pub(crate) fn verdict(program: &Program, model: &Model, workers: u32) -> Verdict {
+pub(crate) fn verdict(program: &Program, model: &Model, search: &Search) -> Verdict {
     let mut v = Verdict {
         file: relative(&model.loc.path),
         model: model.name.clone(),
@@ -308,7 +341,7 @@ pub(crate) fn verdict(program: &Program, model: &Model, workers: u32) -> Verdict
     for q in &model.by_contract {
         let contract = Model { unit: Some(tanny_frontend::Unit::Contract(q.clone())), by_contract: Vec::new(), ..model.clone() };
         match tanny_translate::translate(program, &contract) {
-            Ok(t) => judged(&mut v, &Job::python(t, program, &contract), workers),
+            Ok(t) => judged(&mut v, &Job::python(t, program, &contract), &search.every()),
             Err(tanny_translate::Error::User { code, loc, message }) => {
                 v.kind = Some(code.into());
                 v.detail = format!("{}:{}: {message}", relative(&loc.path), loc.line);
@@ -325,7 +358,7 @@ pub(crate) fn verdict(program: &Program, model: &Model, workers: u32) -> Verdict
     job.marked = tanny_translate::translate_marked(program, model)
         .ok()
         .map(|m| Marked { marks: m.marks.iter().map(|(a, l)| (a.clone(), (relative(&l.path), l.line))).collect(), modules: m.modules });
-    judged(&mut v, &job, workers);
+    judged(&mut v, &job, search);
     v
 }
 
@@ -438,7 +471,11 @@ impl Job {
 }
 
 /// Run the job and give the verdict it finds.
-pub(crate) fn judged(v: &mut Verdict, t: &Job, workers: u32) {
+pub(crate) fn judged(v: &mut Verdict, t: &Job, search: &Search) {
+    if let Some(sim) = &search.simulate {
+        return simulated(v, t, sim);
+    }
+    let workers = search.workers;
     // the run that marks what it reaches: a Cover is checked only there
     let (outcome, seen) = match taken_job(t).map(|job| run(&job, workers)) {
         Some(Ok(o)) if !t.covers.is_empty() || matches!(o.status, Status::Ok | Status::Safety | Status::Liveness | Status::Deadlock) => {
@@ -499,7 +536,45 @@ pub(crate) fn judged(v: &mut Verdict, t: &Job, workers: u32) {
     }
 }
 
+/// Random behaviors' verdict: a FAIL as a check's, with the behavior that
+/// fails as its trace; else INCONCLUSIVE, as the states no behavior reached
+/// may fail. Temporal properties and covers are not checked: a behavior cut
+/// at its depth tells neither.
+fn simulated(v: &mut Verdict, t: &Job, sim: &manyan::Simulate) {
+    let mut job = t.clone();
+    job.cfg = t.cfg.lines().filter(|l| !l.starts_with("PROPERTY")).map(|l| format!("{l}\n")).collect();
+    let options = Options { check_deadlock: t.check_deadlock, simulate: Some(sim.clone()), ..Options::default() };
+    match run_with(&job, &options) {
+        Ok(o) => judge(v, &job, &o),
+        Err(e) => {
+            v.kind = Some("internal".into());
+            v.detail = e;
+            return;
+        }
+    }
+    if v.verdict != "PASS" {
+        return;
+    }
+    v.verdict = "INCONCLUSIVE";
+    v.checked = None;
+    let mut parts =
+        vec![format!("no violation in {} behaviors of {} steps, seed {}", sim.behaviors, sim.depth, sim.seed.unwrap_or_default())];
+    // the domains, constraint, symmetry and contracts a PASS names, after its states
+    parts.extend(v.detail.split("; ").skip(1).map(str::to_string));
+    let properties = t.cfg.lines().any(|l| l.starts_with("PROPERTY"));
+    let unchecked: Vec<&str> =
+        [(properties, "properties"), (!t.covers.is_empty(), "covers")].into_iter().filter_map(|(has, what)| has.then_some(what)).collect();
+    if !unchecked.is_empty() {
+        parts.push(format!("{} unchecked", unchecked.join(" and ")));
+    }
+    v.detail = parts.join("; ");
+}
+
 fn run(t: &Job, workers: u32) -> Result<manyan::Outcome, String> {
+    run_with(t, &Options { check_deadlock: t.check_deadlock, workers, ..Options::default() })
+}
+
+fn run_with(t: &Job, options: &Options) -> Result<manyan::Outcome, String> {
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
     let write = |name: &str, text: &str| std::fs::write(dir.path().join(name), text).map_err(|e| e.to_string());
     write(&format!("{}.tla", t.prelude.0), t.prelude.1)?;
@@ -507,8 +582,7 @@ fn run(t: &Job, workers: u32) -> Result<manyan::Outcome, String> {
         write(&format!("{name}.tla"), text)?;
     }
     write("Main.cfg", &t.cfg)?;
-    let options = Options { check_deadlock: t.check_deadlock, workers, ..Options::default() };
-    manyan::check(&dir.path().join("Main"), &options).map_err(|e| e.to_string())
+    manyan::check(&dir.path().join("Main"), options).map_err(|e| e.to_string())
 }
 
 /// A value as TLA⁺ reads it. Manyan writes a function of no arguments `()`;

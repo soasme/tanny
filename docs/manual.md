@@ -82,6 +82,9 @@ tanny check [OPTIONS] <PATHS>...
 | `--json` | `false` | Print verdicts and top-level diagnostics as JSON to stdout instead of human-readable text. |
 | `-q, --quiet` | `false` | Suppress `PASS` lines in human-readable text output (no effect with `--json`). |
 | `--workers <N>` | `1` | Number of worker processes expanding states in each check. |
+| `--simulate <BEHAVIORS>` | *(off)* | Check this many random behaviors instead of every state: see [Simulation](#simulation). |
+| `--depth <STEPS>` | `100` | With `--simulate`, the steps in each behavior. |
+| `--seed <SEED>` | *(random)* | With `--simulate`, the seed the behaviors are chosen by. The verdict names the seed used, so a run can be repeated. |
 
 Examples:
 
@@ -97,7 +100,50 @@ tanny check -q --workers 4 -m spec_model -m impl_model examples/die_hard.py
 
 # Produce JSON for downstream tooling
 tanny check --json examples/
+
+# A model too large to check whole: 10000 random behaviors of 50 steps
+tanny check --simulate 10000 --depth 50 examples/two_phase_commit.py
 ```
+
+#### Simulation
+
+A model whose states are too many to check them all may still have a
+violation a short walk reaches. `--simulate N` checks `N` random
+behaviors instead, each of `--depth` steps from an initial state, as
+TLC's and Manyan's `-simulate`:
+
+```text
+FAIL examples/die_hard.py::impl_model  invariant not_solved
+    1. init: small=0, big=0
+    2. fill_big(): small=0, big=5
+    3. pour_big_to_small(): small=3, big=2
+    4. empty_small(): small=0, big=2
+    5. fill_small(): small=3, big=2
+    6. empty_small(): small=0, big=2
+    7. pour_big_to_small(): small=2, big=0
+    8. fill_big(): small=2, big=5
+    9. pour_big_to_small(): small=3, big=4
+INCONCLUSIVE examples/mutex.py::mutex_model  no violation in 2000 behaviors of 30 steps, seed 7; request.p ∈ {Proc('p1'), Proc('p2'), Proc('p3')}, acquire.p ∈ {Proc('p1'), Proc('p2'), Proc('p3')}, release.p ∈ {Proc('p1'), Proc('p2'), Proc('p3')}; properties unchecked
+```
+
+A violation a behavior meets is a `FAIL`, as a check finds it, with
+that behavior as its trace: a random walk, not the shortest way to the
+violation; `tanny check` without `--simulate` finds that, where the
+states are few enough. Where no behavior meets one, the verdict is
+`INCONCLUSIVE`, not `PASS`: the states no behavior reached may hold one.
+It names the behaviors, their steps and the seed, then the domains,
+constraint and contracts a `PASS` names, and has no `checked` for
+`tanny diff` to compare: against a `PASS`, `tanny diff` names it as
+checked less.
+
+A simulation checks the invariants, action invariants, assumptions,
+deadlock, and what action bodies do (`conformance`, `assertion`,
+`runtime`, `precondition`). It does not check temporal properties or
+`Cover`s, which a behavior cut at its depth decides neither of, and the
+verdict says so (`properties and covers unchecked`). The contract of a
+function calls are taken by (`by_contract=[f]`) is checked whole first,
+as without `--simulate`. Nor does it name actions never taken or lines
+never run. The same seed, model and options give the same behaviors.
 
 ### `tanny translate`
 
@@ -140,7 +186,7 @@ Example MCP client configuration:
 
 The server exposes three tools whose `structuredContent` is the same report as `--json`:
 
-- `check`: `paths`, with optional `root`, `models`, and `workers`.
+- `check`: `paths`, with optional `root`, `models`, `workers`, and `simulate`, `depth` and `seed` (see [Simulation](#simulation)).
 - `translate`: `path`, with optional `root` and `model`.
 - `mutate`: `path`, with optional `root`, `model`, and `max`.
 
@@ -366,7 +412,9 @@ tanny skill references/patterns.md
 
 ## Verdicts
 
-`tanny check` emits one verdict per checked model:
+`tanny check` emits one verdict per checked model: `PASS`, `FAIL` or
+`ERROR`, or, with `--simulate`, `INCONCLUSIVE` where no behavior met a
+violation (see [Simulation](#simulation)):
 
 ```text
 PASS examples/bank_account.py::small_account_model  884 states; deposit.amount ∈ 1..3, withdraw.amount ∈ 1..3; bounded by state_constraint
@@ -600,7 +648,7 @@ With `--json`, `tanny check` prints a single JSON object to stdout (formal JSON 
 
 | Exit code | Meaning |
 | --- | --- |
-| `0` | All checked models returned `PASS` (or no models matched). |
+| `0` | All checked models returned `PASS` or, with `--simulate`, `INCONCLUSIVE` (or no models matched). |
 | `1` | At least one model returned `FAIL`, and no model returned `ERROR`. |
 | `2` | At least one model returned `ERROR`, `tanny translate` failed, or CLI arguments were invalid. |
 

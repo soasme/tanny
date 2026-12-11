@@ -75,7 +75,7 @@ pub fn report(path: &Path, only: Option<&str>, max: Option<usize>, jobs: usize) 
     };
     for model in doc.models.iter().filter(|m| only.is_none_or(|n| m.name == n)) {
         let started = Instant::now();
-        let v = crate::ir::verdict(&doc, model, 1);
+        let v = crate::ir::verdict(&doc, model, &crate::check::Search::default());
         let limit = started.elapsed() * SLOWER + GRACE;
         let mut m = ModelReport {
             file: v.file.clone(),

@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use tanny_cli::MutateArgs;
 use tanny_frontend::{Model, Program, Type, Unit};
 
-use crate::check::{SCHEMA_VERSION, Verdict, diagnostic, relative, unread, verdict};
+use crate::check::{SCHEMA_VERSION, Search, Verdict, diagnostic, relative, unread, verdict};
 
 /// A mutant's time limit is this many times the model's own check, and
 /// `GRACE` more, for the process it runs in.
@@ -171,7 +171,7 @@ pub fn mutate_report(path: &Path, roots: &[PathBuf], only: Option<&str>, max: Op
     let mut report = MutateReport { schema_version: SCHEMA_VERSION, models: Vec::new(), unread: Vec::new() };
     for (index, model) in program.models.iter().enumerate().filter(|(_, m)| only.is_none_or(|n| m.name == n)) {
         let started = Instant::now();
-        let v = verdict(&program, model, 1);
+        let v = verdict(&program, model, &Search::default());
         let limit = started.elapsed() * SLOWER + GRACE;
         let mut m = ModelReport {
             file: v.file.clone(),
@@ -389,7 +389,7 @@ fn check_one(args: &MutateArgs, one: &str) -> ExitCode {
     let Some(model) = mutated.models.iter().find(|x| x.name == model.name && x.loc.path == model.loc.path) else {
         return ExitCode::from(2);
     };
-    let v = verdict(&mutated, model, 1);
+    let v = verdict(&mutated, model, &Search::default());
     let found = Found { verdict: v.verdict.into(), kind: v.kind, name: v.name, detail: v.detail };
     println!("{}", serde_json::to_string(&found).expect("json"));
     ExitCode::SUCCESS

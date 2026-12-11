@@ -49,6 +49,17 @@ pub struct CheckArgs {
     /// Processes expanding states in each check.
     #[arg(long, default_value_t = 1)]
     pub workers: u32,
+    /// Check this many random behaviors instead of every state: a
+    /// violation fails, and none found is INCONCLUSIVE, not a PASS.
+    #[arg(long, value_name = "BEHAVIORS")]
+    pub simulate: Option<u64>,
+    /// With --simulate, the steps in each behavior.
+    #[arg(long, default_value_t = 100, requires = "simulate")]
+    pub depth: u64,
+    /// With --simulate, the seed the behaviors are chosen by: the same
+    /// seed, the same behaviors. A random one when not given.
+    #[arg(long, requires = "simulate")]
+    pub seed: Option<i64>,
 }
 
 #[derive(Debug, Args)]
