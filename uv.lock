@@ -4,17 +4,17 @@ requires-python = ">=3.10"
 
 [[package]]
 name = "manyan"
-version = "0.21.0"
+version = "0.24.0"
 source = { registry = "https://pypi.org/simple" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/66/07/d938a5ce736f53fc47e31dca02890a6d4009d649b3a238db0c46858e7749/manyan-0.21.0-py3-none-macosx_11_0_arm64.whl", hash = "sha256:61779125d7587c0bd86fd8fe0141dd2990b5b98edc5718aba58731f67bfacb34", size = 1047021, upload-time = "2026-12-04T12:21:38.568Z" },
-    { url = "https://files.pythonhosted.org/packages/ac/4c/1847e1186889b82bcf23b9f22fabebddfe69c2da98ab7a673490fefe8994/manyan-0.21.0-py3-none-macosx_11_0_x86_64.whl", hash = "sha256:e850348d173fd95f16e93df5481ee1d703b81de2350783a0cac32df32016daeb", size = 1107124, upload-time = "2026-12-04T12:21:40.166Z" },
-    { url = "https://files.pythonhosted.org/packages/9b/8c/36734695c5159f6263e61e61441f1af7f5486cfab1b4e44d1208ed001025/manyan-0.21.0-py3-none-manylinux_2_17_aarch64.whl", hash = "sha256:649de51b1feed5469e46083429a76a6c16e135a529b851d23fa4591dd2eb50bb", size = 1484809, upload-time = "2026-12-04T12:21:41.978Z" },
-    { url = "https://files.pythonhosted.org/packages/d7/04/5a6b71975f3c892c374126b3f61cdf2f0402fff9fb04a9bb8cee8bd858a9/manyan-0.21.0-py3-none-manylinux_2_17_x86_64.whl", hash = "sha256:d36ff340dde767d396d246c4a79f8ee581a225652795f0e909728dc1c0673109", size = 1507017, upload-time = "2026-12-04T12:21:43.917Z" },
-    { url = "https://files.pythonhosted.org/packages/d9/a5/2f0ab7b2c062896cdf596c93c4878ac9dda240b67b4ed553b9ba7ecbf3f9/manyan-0.21.0-py3-none-musllinux_1_2_aarch64.whl", hash = "sha256:976deb74329d6c434158f01e455e6f51a3579d0d800d1b4ceb728f609c93945e", size = 1501889, upload-time = "2026-12-04T12:21:45.259Z" },
-    { url = "https://files.pythonhosted.org/packages/2c/74/b64d4f0841c2fca6a40ac276bf389decffbbcc56c367d92fc4595b4f5a42/manyan-0.21.0-py3-none-musllinux_1_2_x86_64.whl", hash = "sha256:557dc529cf392558ceedc8c872c0417398864bbeb600f4cd8cf63ad70c007928", size = 1522954, upload-time = "2026-12-04T12:21:46.686Z" },
-    { url = "https://files.pythonhosted.org/packages/4a/f1/7f4f7c3449fa37d3ab42efebd4dc9fec71e3563684f340aee46dfa2ee49a/manyan-0.21.0-py3-none-win_amd64.whl", hash = "sha256:71aa6e1687b391d56f0220a86929e9e933d988c3fcf49394a888654bdadf07b1", size = 1712322, upload-time = "2026-12-04T12:21:48.133Z" },
-    { url = "https://files.pythonhosted.org/packages/bb/35/8a4e5e89562e427dab0c01295887362be34c6446a756182be0a09083cc6b/manyan-0.21.0-py3-none-win_arm64.whl", hash = "sha256:c19949df58ce9ad1a3f20f10c6d365f521fb17ac2ae9546fd240cd17277a6b7b", size = 1712324, upload-time = "2026-12-04T12:21:49.974Z" },
+    { url = "https://files.pythonhosted.org/packages/e8/cf/40635027dda0aa0b2629ee249660d4d5cf3a1f0de6f09c50582b43d3f404/manyan-0.24.0-py3-none-macosx_11_0_arm64.whl", hash = "sha256:e4818ee0b084cd333c248b74baf782c8392e3e4f8c060d2b54750373e5db1246", size = 1306444, upload-time = "2026-12-11T07:03:53.709Z" },
+    { url = "https://files.pythonhosted.org/packages/4e/24/ae906dca0edc1476787f47504c582b776f6b695a1bef3a1be9dc9fb001df/manyan-0.24.0-py3-none-macosx_11_0_x86_64.whl", hash = "sha256:f8204fdc344be20457e17ece9e87f09027877e6086e21f50ae3f1deee754c1bb", size = 1383972, upload-time = "2026-12-11T07:03:55.581Z" },
+    { url = "https://files.pythonhosted.org/packages/43/7f/ee05d1477a53559d6edb3ab8811153a245842bf30968aa03cdfe85b703c9/manyan-0.24.0-py3-none-manylinux_2_17_aarch64.whl", hash = "sha256:b37e3708dac7f882af5c9cd01af6a9e325be7363b89f5c9d7854f95a78bb17bb", size = 1764317, upload-time = "2026-12-11T07:03:57.315Z" },
+    { url = "https://files.pythonhosted.org/packages/31/a5/90774749e5d944469433a67db90f443880a78fee9863debf70b7f35eb1b3/manyan-0.24.0-py3-none-manylinux_2_17_x86_64.whl", hash = "sha256:223a61c959dd137ef774a21c0774fbbd34c6b40f131342ae2cc08c9fe1b6cf77", size = 1767600, upload-time = "2026-12-11T07:03:59.108Z" },
+    { url = "https://files.pythonhosted.org/packages/a0/ef/4cf6afe476e5ce73c9c060875b1cef0b59e43d4b1236d58c60bfbf01e193/manyan-0.24.0-py3-none-musllinux_1_2_aarch64.whl", hash = "sha256:ee99c146de98cbcf05ad0527a45f99fab46932c66c9b1994da39c719d2c929d8", size = 1785973, upload-time = "2026-12-11T07:04:00.94Z" },
+    { url = "https://files.pythonhosted.org/packages/e5/9b/7bf877218e16c3cef5b457d47f6d3532731bb8b17ba8993e42da76b34340/manyan-0.24.0-py3-none-musllinux_1_2_x86_64.whl", hash = "sha256:7d8e4628d886dbb1de6ffbec03246343982f13f52c951d6088bb06f28269804e", size = 1786098, upload-time = "2026-12-11T07:04:03.232Z" },
+    { url = "https://files.pythonhosted.org/packages/41/e9/2d084b95c485d4631963a6d527cb9928a2985d26903976d7e67d1f7b4f46/manyan-0.24.0-py3-none-win_amd64.whl", hash = "sha256:6343f97982a2c206c0490ddac2f53c96872942811f0eeaa449afedc776aac07a", size = 1845834, upload-time = "2026-12-11T07:04:05.298Z" },
+    { url = "https://files.pythonhosted.org/packages/06/f3/34c3ad6651fb4e7249b586352336600b3b5712d1116e2e8c9a4a2519bc30/manyan-0.24.0-py3-none-win_arm64.whl", hash = "sha256:4f7a4245fb48682626e61a6f94586dae277447663272164bd0f61e195ee33585", size = 1845836, upload-time = "2026-12-11T07:04:07.367Z" },
 ]
 
 [[package]]
@@ -36,15 +36,15 @@ requires-dist = [{ name = "temporal-typing", specifier = ">=0.10.0" }]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "manyan", specifier = "==0.21.0" },
-    { name = "temporal-typing", specifier = "==0.11.0" },
+    { name = "manyan", specifier = "==0.24.0" },
+    { name = "temporal-typing", specifier = "==0.12.0" },
 ]
 
 [[package]]
 name = "temporal-typing"
-version = "0.11.0"
+version = "0.12.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/dd/1b/97b39b1472bb12604b453ad3ab2770c8ae43c34b3b2de2afbdcb43d8a07a/temporal_typing-0.11.0.tar.gz", hash = "sha256:060c407a9664aef4911207861c0fc50a59a41e5aa2c339ab84d6bed356a75a98", size = 80798, upload-time = "2026-12-11T04:07:18.704Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e6/e4/e916d24742220389af55601bde17e933904c809f4ec82ee28de21a2a1f10/temporal_typing-0.12.0.tar.gz", hash = "sha256:7b47406dad6b73eb8a1e51b3409495aff4e97e37d5c1ab422e664a2877bb8fdc", size = 80828, upload-time = "2026-12-11T07:00:24.044Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/94/69/ad9c3f1f137213cd009f5c6157f8b354f539615b92934c4e19bfd5d60d1d/temporal_typing-0.11.0-py3-none-any.whl", hash = "sha256:ec3c79e08ace2744bd32ea0eb70eb9f1dd9c7416598e5df6ad9135eb642bbb9a", size = 92328, upload-time = "2026-12-11T04:07:17.217Z" },
+    { url = "https://files.pythonhosted.org/packages/c7/82/7985431499c5b113a5c5068e16c9a24b8b0512fd1687d143635d241e65cc/temporal_typing-0.12.0-py3-none-any.whl", hash = "sha256:cb807ae3e0d361f586485324925e5fe26b48852e75f2eaafb84e1f59c9f67a9e", size = 92344, upload-time = "2026-12-11T07:00:22.741Z" },
 ]

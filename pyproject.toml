@@ -35,4 +35,4 @@ strip = true
 include = [{ path = "LICENSE", format = "sdist" }]
 
 [dependency-groups]
-dev = ["manyan==0.21.0", "temporal-typing==0.11.0"]
+dev = ["manyan==0.24.0", "temporal-typing==0.12.0"]
