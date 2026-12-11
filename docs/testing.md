@@ -11,7 +11,7 @@ that claim against something Tanny does not share code with.
 | fuzz | `make fuzz RUNS=5000 SEED=n` | the oracle on random specifications, and mutants that must not crash |
 | guards | `make guards` | conformance, the oracle and its tests again, with each refusal switched off: each must be found |
 | TLA⁺ models | `make tla`, `make tla-oracle` | models of Tanny's logic, with bugs planted that each must catch |
-| benchmark | `make bench`, `make bench-check` | its own last report, with TLC counting the states |
+| benchmark | `make bench`, `make bench-check` | the last release, timed in turn; its own last report's verdicts and states, which TLC counts |
 | coverage | `make coverage` | which of Tanny's code the layers above run at all |
 | WebAssembly | `make test-javascript` | Tanny's own binary: `javascript/` gives the same verdicts, diagnostics and TLA⁺ for each example and regression |
 
@@ -123,6 +123,10 @@ a model, with a mutant that breaks it.
 verdict; `bench/run.py` times them and the front-end reading
 `limits.py`, built to be slow. `docs/benchmark.md` is the last report.
 TLC checks each of Tanny's translations and must count the same states.
+`make bench-check` builds the last release (`BASE`, the last tag) as it
+builds Tanny, times the two in turn, run for run, and fails where Tanny is
+slower than it by more than 25% and 0.05 s, or a verdict or state count
+differs from the report. A machine busy with other work slows both alike.
 
 ## When a layer fails
 
@@ -152,8 +156,9 @@ TLC checks each of Tanny's translations and must count the same states.
   check FILE` beside `tanny check FILE`; a stack that runs out is the
   worker's (`STACK_MB` in `javascript/index.js`), a crash in Manyan its
   longjmp, which `.cargo/config.toml` builds as WebAssembly's.
-- **The benchmark is slower.** Measure again on an idle machine; then bisect
-  (`git stash`, `make bench-check`). A slower release is the user's call.
+- **The benchmark is slower.** Slower than the last release, timed beside
+  it: bisect (`make bench-check BASE=<commit>`). A slower release is the
+  user's call.
 
 ## Known gaps
 

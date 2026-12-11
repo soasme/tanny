@@ -100,8 +100,18 @@ bench: release $(TLA_JAR)
 	python3 bench/run.py $(TANNY) --tlc "$(TLC)"
 
 # before a release, on the machine docs/benchmark.md was measured on
-bench-check: release
-	python3 bench/run.py $(TANNY) --check
+# bench-check times tanny against this release, built alike: the last tag
+BASE ?= $(shell git describe --tags --abbrev=0)
+BASE_DIR = $(OBJ)/bench-base/$(BASE)
+
+bench-check: release $(BASE_DIR)/target/release/tanny
+	python3 bench/run.py $(TANNY) --check --base $(BASE_DIR)/target/release/tanny
+
+$(BASE_DIR)/target/release/tanny:
+	rm -rf $(BASE_DIR) && mkdir -p $(BASE_DIR)/src
+	git archive $(BASE) | tar -x -C $(BASE_DIR)/src
+	cd $(BASE_DIR)/src && CARGO_TARGET_DIR=$(abspath $(BASE_DIR))/target cargo build --release
+	rm -rf $(BASE_DIR)/src
 
 $(TLA_JAR):
 	mkdir -p $(dir $@)
