@@ -318,6 +318,9 @@ pub struct Function {
     pub refused: Option<(Loc, String)>,
     /// `Opaque()`: its body is not read, and its contract is trusted.
     pub opaque: bool,
+    /// `Opaque(f)`: the qualified name of `f`, a function of a module tanny
+    /// does not read, whose calls the contract stands for.
+    pub stands_for: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

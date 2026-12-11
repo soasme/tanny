@@ -340,7 +340,7 @@ class Checker:
         """What stands for ``c``'s function: in an action's body its contract,
         elsewhere its body."""
         f = c.contract
-        real = self.p.globals(f.module)[f.name]
+        real = stood_for(f.stands_for) if f.stands_for else self.p.globals(f.module)[f.name]
 
         def stand_in(*args: Any) -> Any:
             caller = sys._getframe(1)
@@ -549,6 +549,14 @@ class Checker:
                 return r
         stand_ins = [self.by_contract(c) for c in self.m.by_contract]
         swapped = [(ns, k, v) for ns in self.namespaces for k, v in ns.items() for real, _ in stand_ins if v is real]
+        # each function in its own module too, as a body calls it there: library.parse_count, json.loads
+        owners = [
+            (vars(importlib.import_module(c.contract.stands_for.rpartition(".")[0])), c.contract.stands_for.rpartition(".")[2], real)
+            if c.contract.stands_for
+            else (self.p.globals(c.contract.module), c.contract.name, real)
+            for c, (real, _) in zip(self.m.by_contract, stand_ins, strict=True)
+        ]
+        swapped += [(ns, k, v) for ns, k, v in owners if ns.get(k) is v and not any(ns is n and k == j for n, j, _ in swapped)]
         for ns, k, v in swapped:
             ns[k] = next(s for real, s in stand_ins if real is v)
         try:
@@ -696,6 +704,12 @@ def ghosts(c: Checker, a: Any, pre: Any, post: Any, names: dict[str, Any]) -> No
         lam = ast.fix_missing_locations(lam)
         f = eval(compile(lam, "<ghost>", "eval"), scope)
         object.__setattr__(post, g, run(call, f, {state: pre, **names}, post))
+
+
+def stood_for(qualname: str) -> Any:
+    """The function of a module the front-end does not read that ``qualname`` names, as ``json.loads``."""
+    owner, _, name = qualname.rpartition(".")
+    return getattr(importlib.import_module(owner), name)
 
 
 def check_contract(p: Program, f: Contract, domains: Any) -> Result:

@@ -364,7 +364,7 @@ Every obligation in the model held across all reachable states. The detail line 
 - Quantified action parameter domains (contiguous integer ranges of length > 2 are formatted as `lo..hi`, e.g., `deposit.amount ∈ 1..3`; other domains are formatted as sets).
 - `bounded by state_constraint` if the model declares a `state_constraint`.
 - `symmetry of <constants>` if symmetry reduction was applied.
-- `by contract: <functions>` for each function `Model(..., by_contract=[f])` names, and `trusted: <functions>` for each `Opaque()` function an action calls: see [Calls by contract](#calls-by-contract).
+- `by contract: <functions>` for each function `Model(..., by_contract=[f])` names, and `trusted: <functions>` for each function an action calls whose contract is trusted (an `Opaque()` one, a contract `Opaque(f)` gives `f`, or one whose body Tanny cannot translate): see [Calls by contract](#calls-by-contract).
 - `never taken: <actions>` for each action no reachable state enables, as Kani's vacuity check finds an assertion no run reaches: the `PASS` says nothing of them, which is often a `Requires` too strong. The verdict warns `never-taken`.
 - `never run: <file>:<line>, <line>, ...` for each line of a Python action's body that no reachable state runs: the `PASS` says nothing of it either, which is often a domain too small to reach a branch. The verdict warns `never-run`, and `checked.unreached` lists the lines.
 
@@ -410,6 +410,26 @@ the domain satisfies is `FAIL contract f`. A call taken by contract in a
 loop or a comprehension, and a call to an `Opaque()` function anywhere but
 an action's body, are `unsupported`. Each call is a choice of its own, so
 two calls `f(x)` in one body may give two values.
+
+Two more calls are taken by a contract, trusted the same way:
+
+- A call from an action's body to a function of another module that has
+  `Requires` or `Ensures`, whose body Tanny cannot translate. The verdict
+  warns `unread-body`, and the model needs a domain for the result as an
+  `Opaque()` one does. Where Tanny can translate the body, it runs it; in
+  the action's own module, a body it cannot translate is `unsupported`.
+- A call to a function of a module Tanny does not read, as `json.loads`,
+  where a function marked `Opaque(json.loads)` gives it a contract, in the
+  calling module or a module it imports from. A call to one with no such
+  contract is `unsupported`.
+
+```text
+PASS imported_contracts.py::unread_trusted  3 states; parse_count.return ∈ 0..3; trusted: library.parse_count (warns unread-body)
+PASS imported_contracts.py::stub_trusted  3 states; loads.return ∈ 0..3; trusted: library.loads
+```
+
+A function of another module may be called by the name `from m import f`
+gives it, or as `m.f` after `import m`.
 
 #### Covers
 
@@ -490,6 +510,7 @@ Diagnostics are reported either as an `ERROR` verdict's `kind` or in a verdict's
 | `symmetry-dropped` | A `Symmetry` declaration was ignored because symmetry reduction is unsound for the model (for example, when checking temporal properties). |
 | `never-taken` | A `PASS` whose model has an action no reachable state enables; the detail names it. |
 | `never-run` | A `PASS` whose model has a line of an action's body that no reachable state runs; the detail and `checked.unreached` name it. |
+| `unread-body` | An action calls a function of another module by its contract, trusted, as Tanny cannot translate its body; `checked.trusted` names it. |
 
 ## JSON Output
 

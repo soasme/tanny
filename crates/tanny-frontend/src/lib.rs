@@ -34,6 +34,15 @@ pub struct Program {
     /// Each module's names for functions of other modules, as `bump` of
     /// `from helpers import bump`: (file, name, the function's qualname).
     pub imported: Vec<(PathBuf, String, String)>,
+    /// Each module's names for modules tanny reads, as `helpers` of
+    /// `import helpers`: (file, name, the module's name).
+    pub module_names: Vec<(PathBuf, String, String)>,
+    /// Each module's names for what modules tanny does not read give, as
+    /// `json` of `import json` or `loads` of `from json import loads`:
+    /// (file, name, its qualified name).
+    pub external: Vec<(PathBuf, String, String)>,
+    /// The modules tanny reads that each module imports from, by name.
+    pub imports_from: Vec<(PathBuf, String)>,
 }
 
 impl Program {
@@ -54,6 +63,28 @@ impl Program {
     pub fn imported(&self, path: &Path, name: &str) -> Option<&Function> {
         let qualname = self.imported.iter().find(|i| i.0 == path && i.1 == name).map(|i| i.2.as_str())?;
         self.function(qualname)
+    }
+
+    /// The module tanny reads that a module's name is, as `helpers` of `import helpers`.
+    pub fn module_named(&self, path: &Path, name: &str) -> Option<&str> {
+        self.module_names.iter().find(|m| m.0 == path && m.1 == name).map(|m| m.2.as_str())
+    }
+
+    /// The qualified name of what a module's name gives from a module tanny
+    /// does not read, as `json.loads` of `loads` after `from json import loads`.
+    pub fn external(&self, path: &Path, name: &str) -> Option<&str> {
+        self.external.iter().find(|m| m.0 == path && m.1 == name).map(|m| m.2.as_str())
+    }
+
+    /// The function `Opaque(f)` makes the contract of `f`, by `f`'s qualified
+    /// name, in the module of `path` or a module it imports from.
+    pub fn stub(&self, path: &Path, qualname: &str) -> Option<&Function> {
+        let module = self.modules.iter().find(|m| m.0 == path).map(|m| m.1.as_str())?;
+        let seen = |f: &Function| {
+            let of = f.qualname.rsplit_once('.').map_or("", |(m, _)| m);
+            of == module || self.imports_from.iter().any(|(p, m)| p == path && m == of)
+        };
+        self.functions.iter().find(|f| f.stands_for.as_deref() == Some(qualname) && seen(f))
     }
 
     /// The member of temporal_typing a module's name is, if it is one.

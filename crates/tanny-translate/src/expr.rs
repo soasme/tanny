@@ -1000,7 +1000,10 @@ impl<'p> T<'p> {
                 }
                 Err(self.unsupported(cx, e, format!("{name} is no operator of {}", spec.name)))
             }
-            Expr::Attribute(a) => self.method(cx, e, a, args),
+            Expr::Attribute(a) => match self.module_call(cx, e, a, args) {
+                Some(r) => r,
+                None => self.method(cx, e, a, args),
+            },
             _ => Err(self.unsupported(cx, e, "this call is not supported")),
         }
     }
@@ -1307,49 +1310,141 @@ impl<'p> T<'p> {
                     return Ok((text, ty));
                 }
                 if let Some(f) = self.function_named(cx, n) {
-                    if let Some((at, why)) = &f.refused {
-                        return Err(crate::Error::User {
-                            code: "unsupported",
-                            loc: self.program.locate(&cx.path, e.range().start().to_usize()),
-                            message: format!("{n}'s {why}, at line {}", at.line),
-                        });
-                    }
-                    if f.params.len() != args.len() {
-                        return Err(crate::Error::User {
-                            code: "bad-arity",
-                            loc: self.program.locate(&cx.path, e.range().start().to_usize()),
-                            message: format!("{n} takes {} arguments", f.params.len()),
-                        });
-                    }
-                    if f.opaque || self.model.by_contract.contains(&f.qualname) {
-                        match &cx.by_contract {
-                            Some((action, true)) => {
-                                let parts = args.iter().map(|a| self.expr(cx, a).map(|r| r.0)).collect::<Result<Vec<_>>>()?;
-                                return Ok((self.by_contract(f, e, action, parts)?, f.returns.clone()));
-                            }
-                            Some((_, false)) => {
-                                let message = format!(
-                                    "{n} is called by its contract, which a loop or comprehension does not take: call it once, outside it"
-                                );
-                                return Err(self.unsupported(cx, e, message));
-                            }
-                            None if f.opaque => {
-                                let message = format!("{n} is opaque: an opaque function is called only from an action's body");
-                                return Err(self.unsupported(cx, e, message));
-                            }
-                            None => {}
-                        }
-                    }
-                    self.callable(cx, e, n, &f.body)?;
-                    let parts = args.iter().map(|a| self.expr(cx, a).map(|r| r.0)).collect::<Result<Vec<_>>>()?;
-                    self.need_function(f);
-                    // TLA⁺ calls a definition of no parameters by its name alone
-                    let call = if parts.is_empty() { crate::fn_name(f) } else { format!("{}({})", crate::fn_name(f), parts.join(", ")) };
-                    return Ok((call, f.returns.clone()));
+                    return self.function_call(cx, e, n, f, args);
+                }
+                if let Some(q) = self.program.external(&cx.path, n) {
+                    return self.stood_for(cx, e, n, q, args);
                 }
                 Err(self.unsupported(cx, e, format!("a call to {n} is not supported")))
             }
         }
+    }
+
+    /// A call to the module-level function `f`, by the name `n`.
+    fn function_call(&self, cx: &Cx, e: &Expr, n: &str, f: &tanny_frontend::Function, args: &[Expr]) -> Result<(String, Type)> {
+        if let Some((at, why)) = &f.refused {
+            return Err(crate::Error::User {
+                code: "unsupported",
+                loc: self.program.locate(&cx.path, e.range().start().to_usize()),
+                message: format!("{n}'s {why}, at line {}", at.line),
+            });
+        }
+        if f.params.len() != args.len() {
+            return Err(crate::Error::User {
+                code: "bad-arity",
+                loc: self.program.locate(&cx.path, e.range().start().to_usize()),
+                message: format!("{n} takes {} arguments", f.params.len()),
+            });
+        }
+        // a function of another module whose body tanny cannot read:
+        // in an action's body, its contract, trusted, stands for it
+        let here = self.program.modules.iter().find(|m| m.0 == cx.path).map(|m| m.1.as_str());
+        let unread = if !f.opaque
+            && !self.model.by_contract.contains(&f.qualname)
+            && cx.by_contract.is_some()
+            && !(f.requires.is_empty() && f.ensures.is_empty())
+            && f.qualname.rsplit_once('.').map(|(m, _)| m) != here
+        {
+            self.unreadable(f)
+        } else {
+            None
+        };
+        if let Some(why) = unread {
+            let Some((action, true)) = &cx.by_contract else {
+                let message = format!(
+                    "{n} is called by its contract, as tanny cannot read its body ({why}), which a loop or comprehension does not take: call it once, outside it"
+                );
+                return Err(self.unsupported(cx, e, message));
+            };
+            let key = format!("{}.return", f.name);
+            if !self.model.domains.iter().any(|(k, _)| k == &key) {
+                return Err(crate::Error::User {
+                    code: "missing-domain",
+                    loc: self.model.loc.clone(),
+                    message: format!(
+                        "{key} has no domain: give one for the type of its result, as {n} is called by its contract where tanny cannot read its body ({why})"
+                    ),
+                });
+            }
+            let parts = args.iter().map(|a| self.expr(cx, a).map(|r| r.0)).collect::<Result<Vec<_>>>()?;
+            return Ok((self.by_contract(f, e, action, parts)?, f.returns.clone()));
+        }
+        if f.opaque || self.model.by_contract.contains(&f.qualname) {
+            match &cx.by_contract {
+                Some((action, true)) => {
+                    let parts = args.iter().map(|a| self.expr(cx, a).map(|r| r.0)).collect::<Result<Vec<_>>>()?;
+                    return Ok((self.by_contract(f, e, action, parts)?, f.returns.clone()));
+                }
+                Some((_, false)) => {
+                    let message =
+                        format!("{n} is called by its contract, which a loop or comprehension does not take: call it once, outside it");
+                    return Err(self.unsupported(cx, e, message));
+                }
+                None if f.opaque => {
+                    let message = format!("{n} is opaque: an opaque function is called only from an action's body");
+                    return Err(self.unsupported(cx, e, message));
+                }
+                None => {}
+            }
+        }
+        self.callable(cx, e, n, &f.body)?;
+        let parts = args.iter().map(|a| self.expr(cx, a).map(|r| r.0)).collect::<Result<Vec<_>>>()?;
+        self.need_function(f);
+        // TLA⁺ calls a definition of no parameters by its name alone
+        let call = if parts.is_empty() { crate::fn_name(f) } else { format!("{}({})", crate::fn_name(f), parts.join(", ")) };
+        Ok((call, f.returns.clone()))
+    }
+
+    /// A call to `q`, a function of a module tanny does not read, by the
+    /// name `n`: by the contract `Opaque(q)` gives it, in an action's body.
+    fn stood_for(&self, cx: &Cx, e: &Expr, n: &str, q: &str, args: &[Expr]) -> Result<(String, Type)> {
+        let Some(f) = self.program.stub(&cx.path, q) else { return Err(self.unsupported(cx, e, format!("{n}() is not supported"))) };
+        if f.params.len() != args.len() {
+            return Err(crate::Error::User {
+                code: "bad-arity",
+                loc: self.program.locate(&cx.path, e.range().start().to_usize()),
+                message: format!("{n} takes {} arguments", f.params.len()),
+            });
+        }
+        match &cx.by_contract {
+            Some((action, true)) => {
+                let parts = args.iter().map(|a| self.expr(cx, a).map(|r| r.0)).collect::<Result<Vec<_>>>()?;
+                Ok((self.by_contract(f, e, action, parts)?, f.returns.clone()))
+            }
+            Some((_, false)) => {
+                let message = format!(
+                    "{n} is called by {}'s contract, which a loop or comprehension does not take: call it once, outside it",
+                    f.name
+                );
+                Err(self.unsupported(cx, e, message))
+            }
+            None => Err(self.unsupported(cx, e, format!("{n} is taken by {}'s contract, which only an action's body calls it by", f.name))),
+        }
+    }
+
+    /// A call through a module's name, as `helpers.bump(n)` or
+    /// `json.loads(text)`: None where `a` is no module's name but a value's.
+    fn module_call(&self, cx: &Cx, e: &Expr, a: &ast::ExprAttribute, args: &[Expr]) -> Option<Result<(String, Type)>> {
+        let mut names = vec![a.attr.id.as_str()];
+        let mut at = &*a.value;
+        while let Expr::Attribute(inner) = at {
+            names.push(inner.attr.id.as_str());
+            at = &inner.value;
+        }
+        let Expr::Name(root) = at else { return None };
+        let root = root.id.as_str();
+        if cx.bound.iter().any(|b| b.0 == root) || cx.assigned.iter().any(|l| l == root) {
+            return None;
+        }
+        names.reverse();
+        let shown = format!("{root}.{}", names.join("."));
+        if let Some(module) = self.program.module_named(&cx.path, root) {
+            let [name] = names.as_slice() else { return Some(Err(self.unsupported(cx, e, format!("{shown}() is not supported")))) };
+            let f = self.program.function(&format!("{module}.{name}"))?;
+            return Some(self.function_call(cx, e, &shown, f, args));
+        }
+        let q = self.program.external(&cx.path, root)?;
+        Some(self.stood_for(cx, e, &shown, &format!("{q}.{}", names.join(".")), args))
     }
 
     fn model_value_call(&self, _cx: &Cx, n: &str, args: &[Expr]) -> Result<Option<(String, Type)>> {

@@ -100,7 +100,7 @@
             "symmetry": { "type": "array", "description": "The symmetry sets applied.", "items": { "type": "string" } },
             "trusted": {
               "type": "array",
-              "description": "The Opaque() functions whose contracts the check took for their calls without checking them, by qualified name; absent when none.",
+              "description": "The functions whose contracts the check took for their calls without checking them, by qualified name: Opaque() ones, contracts Opaque(f) gives a function of a module not read, and functions of other modules whose bodies Tanny cannot translate; absent when none.",
               "items": { "type": "string" }
             },
             "unreached": {

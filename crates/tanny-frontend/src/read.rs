@@ -229,6 +229,9 @@ impl Reader {
                 }
             }
         }
+        // each file's module, which a contract of a function of a module not
+        // read is found by, before a model reads one
+        self.program.modules = self.files.iter().map(|f| (f.path.clone(), f.module.clone(), f.source.clone())).collect();
         for f in 0..self.files.len() {
             let mut globals: Vec<(PathBuf, String, Result<Value, String>)> = Vec::new();
             for s in &self.files[f].body {
@@ -244,6 +247,33 @@ impl Reader {
                 }
             }
             self.program.globals.extend(globals);
+            let path = self.files[f].path.clone();
+            let mut bound: Vec<String> = Vec::new();
+            for s in &self.files[f].body {
+                match s {
+                    Stmt::Import(imp) => bound.extend(
+                        imp.names.iter().map(|a| a.asname.as_ref().unwrap_or(&a.name).id.split('.').next().unwrap_or_default().to_string()),
+                    ),
+                    Stmt::ImportFrom(imp) => bound.extend(imp.names.iter().map(|a| a.asname.as_ref().unwrap_or(&a.name).id.to_string())),
+                    _ => {}
+                }
+            }
+            bound.dedup();
+            for name in &bound {
+                match self.sym(f, name) {
+                    Sym::Module(g) => {
+                        let module = self.files[g].module.clone();
+                        self.program.module_names.push((path.clone(), name.clone(), module.clone()));
+                        self.program.imports_from.push((path.clone(), module));
+                    }
+                    Sym::Def(g, _) if g != f => self.program.imports_from.push((path.clone(), self.files[g].module.clone())),
+                    _ => {
+                        if let Some(q) = self.external_name(f, name) {
+                            self.program.external.push((path.clone(), name.clone(), q));
+                        }
+                    }
+                }
+            }
             for s in &self.files[f].body {
                 let Stmt::ImportFrom(imp) = s else { continue };
                 for alias in &imp.names {
@@ -590,6 +620,50 @@ impl Reader {
         }
     }
 
+    /// The qualified name of what `e` names from a module tanny does not
+    /// read, as `json.loads` of `json.loads` after `import json`.
+    fn external(&self, file: usize, e: &Expr) -> Option<String> {
+        match e {
+            Expr::Name(n) => self.external_name(file, &n.id),
+            Expr::Attribute(a) => self.external(file, &a.value).map(|q| format!("{q}.{}", a.attr.id)),
+            _ => None,
+        }
+    }
+
+    /// The qualified name of a module-level name an import binds to a module
+    /// tanny does not read, or to a name from one: `json` of `import json`,
+    /// `json.loads` of `from json import loads`.
+    fn external_name(&self, file: usize, name: &str) -> Option<String> {
+        if !matches!(self.sym(file, name), Sym::Unresolved(_)) && !matches!(self.sym(file, name), Sym::Builtin(b) if b.is_empty()) {
+            return None;
+        }
+        let mut found = None;
+        for s in &self.files[file].body {
+            match s {
+                Stmt::Import(imp) => {
+                    for alias in &imp.names {
+                        let first = alias.name.id.split('.').next().unwrap_or_default();
+                        match &alias.asname {
+                            Some(a) if a.id.as_str() == name => found = Some(alias.name.id.to_string()),
+                            None if first == name => found = Some(first.to_string()),
+                            _ => {}
+                        }
+                    }
+                }
+                Stmt::ImportFrom(imp) if imp.level == 0 => {
+                    let module = imp.module.as_ref().map(|m| m.id.as_str()).unwrap_or("");
+                    for alias in &imp.names {
+                        if alias.asname.as_ref().unwrap_or(&alias.name).id.as_str() == name {
+                            found = Some(format!("{module}.{}", alias.name.id));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        found
+    }
+
     fn file_of(&self, path: &Path) -> Option<usize> {
         let canon = path.canonicalize().ok()?;
         self.files.iter().position(|f| f.path.canonicalize().ok().as_ref() == Some(&canon))
@@ -682,24 +756,51 @@ impl Reader {
         calls.found
     }
 
-    /// The opaque functions the bodies of the actions named call, each once.
+    /// The opaque functions the bodies of the actions named call, each once:
+    /// those marked `Opaque()`, and by the name of the function `Opaque(f)`
+    /// makes one the contract of.
     fn opaque_called(&self, spec: &Spec, actions: &[String]) -> Vec<Function> {
+        self.called(spec, actions, &|file, c| match self.resolve(file, &c.func) {
+            Sym::Def(..) => self.called_function(file, &c.func).filter(|f| f.opaque),
+            _ => self.external(file, &c.func).and_then(|q| self.program.stub(&self.files[file].path, &q)).cloned(),
+        })
+    }
+
+    /// The functions of another module with a contract and a body read that
+    /// the bodies of the actions named call, each once: where tanny cannot
+    /// read the body, a call is by the contract, trusted.
+    fn contracts_called(&self, spec: &Spec, actions: &[String]) -> Vec<Function> {
+        self.called(spec, actions, &|file, c| {
+            self.called_function(file, &c.func).filter(|f| {
+                !f.opaque
+                    && !(f.requires.is_empty() && f.ensures.is_empty())
+                    && f.qualname.rsplit_once('.').map(|(m, _)| m) != Some(self.files[file].module.as_str())
+            })
+        })
+    }
+
+    /// The function a call's callee names, if one tanny read.
+    fn called_function(&self, file: usize, callee: &Expr) -> Option<Function> {
+        let Sym::Def(f, s) = self.resolve(file, callee) else { return None };
+        let Stmt::FunctionDef(d) = &self.files[f].body[s] else { return None };
+        self.program.function(&format!("{}.{}", self.files[f].module, d.name.id)).cloned()
+    }
+
+    /// The functions the bodies of the actions named call that `pick` gives, each once.
+    fn called(&self, spec: &Spec, actions: &[String], pick: &dyn Fn(usize, &ast::ExprCall) -> Option<Function>) -> Vec<Function> {
         use ruff_python_ast::visitor::{Visitor, walk_expr};
         struct Calls<'r> {
-            reader: &'r Reader,
             file: usize,
             found: Vec<Function>,
+            pick: &'r dyn Fn(usize, &ast::ExprCall) -> Option<Function>,
         }
         impl<'a> Visitor<'a> for Calls<'_> {
             fn visit_expr(&mut self, e: &'a Expr) {
                 if let Expr::Call(c) = e
-                    && let Sym::Def(f, s) = self.reader.resolve(self.file, &c.func)
-                    && let Stmt::FunctionDef(d) = &self.reader.files[f].body[s]
-                    && let Some(func) = self.reader.program.function(&format!("{}.{}", self.reader.files[f].module, d.name.id))
-                    && func.opaque
+                    && let Some(func) = (self.pick)(self.file, c)
                     && !self.found.iter().any(|g| g.qualname == func.qualname)
                 {
-                    self.found.push(func.clone());
+                    self.found.push(func);
                 }
                 walk_expr(self, e);
             }
@@ -707,7 +808,7 @@ impl Reader {
         let mut found = Vec::new();
         for a in spec.actions.iter().filter(|a| actions.contains(&a.name)) {
             let (Some(body), Some(file)) = (&a.body, self.files.iter().position(|f| f.path == a.loc.path)) else { continue };
-            let mut calls = Calls { reader: self, file, found };
+            let mut calls = Calls { file, found, pick };
             for s in body {
                 calls.visit_stmt(s);
             }
@@ -1608,13 +1709,37 @@ impl Reader {
                 return None;
             }
         };
-        let (mut requires, mut ensures, mut wheres, mut opaque) = (Vec::new(), Vec::new(), Vec::new(), false);
+        let (mut requires, mut ensures, mut wheres, mut opaque, mut stands_for) = (Vec::new(), Vec::new(), Vec::new(), false, None);
         let contract =
             clauses.iter().any(|c| self.lib_call(file, c).is_some_and(|(m, _)| ["Requires", "Ensures", "Opaque"].contains(&m.as_str())));
         for c in clauses {
             let Some((m, call)) = self.lib_call(file, c) else { continue };
             match m.as_str() {
-                "Opaque" => opaque = true,
+                "Opaque" => {
+                    opaque = true;
+                    let (args, at) = (&call.arguments, self.loc(file, call.range().start()));
+                    // a contract of a module only imported is read where used, as
+                    // temporal-typing's front-end has it: its faults are its file's
+                    let given = self.files[file].given;
+                    if !given {
+                        stands_for = args.args.first().filter(|_| args.args.len() == 1).and_then(|a| self.external(file, a));
+                    } else if !args.keywords.is_empty() || args.args.len() > 1 {
+                        let why = "Opaque takes the function it stands for, or nothing: Opaque(json.loads), Opaque()";
+                        self.diag("bad-clause", at, why.into(), unit.clone());
+                    } else if let Some(a) = args.args.first() {
+                        match self.external(file, a) {
+                            Some(q) => stands_for = Some(q),
+                            None => {
+                                let written = &self.files[file].source[a.range()];
+                                let why = format!(
+                                    "Opaque({written}) stands for a function of a module a checker does not read, as the standard \
+                                     library's or a package's; this one it reads, or is not a function"
+                                );
+                                self.diag("bad-clause", at, why, unit.clone());
+                            }
+                        }
+                    }
+                }
                 "Requires" => requires.extend(self.predicate(file, call, &unit)),
                 "Ensures" => ensures.extend(self.predicate(file, call, &unit)),
                 "Where" => wheres.extend(self.predicate(file, call, &unit)),
@@ -1662,6 +1787,7 @@ impl Reader {
             loc,
             refused,
             opaque,
+            stands_for,
         })
     }
 
@@ -2091,6 +2217,14 @@ impl Reader {
                 for f in self.opaque_called(&spec, &all) {
                     if !by_contract.iter().any(|(g, _)| g.qualname == f.qualname) {
                         by_contract.push((f, false));
+                    }
+                }
+                // the result of each function of another module whose body
+                // tanny may not read, where the call is by its contract
+                for f in self.contracts_called(&spec, &model.actions) {
+                    if !by_contract.iter().any(|(g, _)| g.qualname == f.qualname) {
+                        let key = format!("{}.return", f.name);
+                        let _ = self.domain(&mut model, &by_type, &key, &f.returns, &unit, &mut used);
                     }
                 }
                 for (f, checked) in &by_contract {

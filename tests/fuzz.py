@@ -260,7 +260,9 @@ def disagree(exe: str, path: Path) -> list[str]:
             out.append(f"{name}: refused by {sorted(refused)}, tanny {'translates it' if r is None else r}")
         elif not refused and r is not None and r[2] != "unsupported":
             out.append(f"{name}: tanny refuses it, {r}; temporal-typing does not")
-    warn = lambda ds: {d for d in ds if d[3] == "warning"} - moot  # noqa: E731
+    # unread-body is tanny's to find where it translates a call, as never-taken
+    # where it checks: no diagnostic of the file's says it
+    warn = lambda ds: {d for d in ds if d[3] == "warning" and d[2] != "unread-body"} - moot  # noqa: E731
     if warn(got) != warn(want):
         out.append(f"warnings: tanny {sorted(warn(got))}, temporal-typing {sorted(warn(want))}")
     return out
@@ -279,7 +281,7 @@ def diagnostics_tanny(exe: str, path: Path) -> set[tuple[str, int, str, str]] | 
         loc, rest = d.split(": ", 1)
         file, line = loc.split(":")[:2]
         code = rest.split(" ", 1)[0]
-        severity = "warning" if code in ("unannotated-mutator", "symmetry-dropped", "unused-domain") else "error"
+        severity = "warning" if code in ("unannotated-mutator", "symmetry-dropped", "unused-domain", "unread-body") else "error"
         out.add((Path(file).name, int(line), code, severity))
     return out
 

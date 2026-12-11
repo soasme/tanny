@@ -71,6 +71,10 @@ pub struct Translation {
     /// The opaque functions an action calls, by qualified name, sorted:
     /// their contracts are trusted.
     pub trusted: Vec<String>,
+    /// The functions of other modules an action calls by their contracts,
+    /// trusted, as tanny cannot read their bodies: each qualified name, and
+    /// why.
+    pub unread: Vec<(String, String)>,
 }
 
 pub(crate) struct T<'p> {
@@ -88,6 +92,11 @@ pub(crate) struct T<'p> {
     choices: RefCell<Vec<(String, String)>>,
     /// The opaque functions an action calls, by qualified name.
     trusted: RefCell<BTreeSet<String>>,
+    /// The functions whose bodies tanny cannot read, by qualified name, and
+    /// why: None where it can.
+    unread: RefCell<Vec<(String, Option<String>)>>,
+    /// Those whose bodies tanny cannot read, as the caller is told of them.
+    noted: &'p RefCell<Vec<(String, String)>>,
 }
 
 /// A model value or Python value as TLA⁺.
@@ -158,16 +167,29 @@ fn model_values_in(v: &Value, out: &mut BTreeSet<(String, String)>) {
 
 /// Translate a model that has no errors.
 pub fn translate(program: &Program, model: &Model) -> Result<Translation> {
+    translate_with(program, model, false).0
+}
+
+/// The translation, and the functions of other modules whose calls it
+/// takes by their contracts as tanny cannot read their bodies, each with
+/// why: found as far as it got, should it fail.
+pub fn translate_noting_unread(program: &Program, model: &Model) -> (Result<Translation>, Vec<(String, String)>) {
     translate_with(program, model, false)
 }
 
 /// The translation with each statement of the model's action bodies
 /// marked: the checker prints it the first time it runs (`Translation::marks`).
 pub fn translate_marked(program: &Program, model: &Model) -> Result<Translation> {
-    translate_with(program, model, true)
+    translate_with(program, model, true).0
 }
 
-fn translate_with(program: &Program, model: &Model, marked: bool) -> Result<Translation> {
+fn translate_with(program: &Program, model: &Model, marked: bool) -> (Result<Translation>, Vec<(String, String)>) {
+    let unread = RefCell::new(Vec::new());
+    let result = translate_into(program, model, marked, &unread);
+    (result, unread.into_inner())
+}
+
+fn translate_into(program: &Program, model: &Model, marked: bool, noted: &RefCell<Vec<(String, String)>>) -> Result<Translation> {
     let t = T {
         program,
         model,
@@ -179,6 +201,8 @@ fn translate_with(program: &Program, model: &Model, marked: bool) -> Result<Tran
         marks: marked.then(|| RefCell::new(Vec::new())),
         choices: RefCell::new(Vec::new()),
         trusted: RefCell::new(BTreeSet::new()),
+        unread: RefCell::new(Vec::new()),
+        noted,
     };
     let mut mv = BTreeSet::new();
     for (_, v) in &model.constants {
@@ -200,6 +224,8 @@ fn translate_with(program: &Program, model: &Model, marked: bool) -> Result<Tran
     };
     translation.marks = t.marks.as_ref().map(RefCell::take).unwrap_or_default();
     translation.trusted = t.trusted.take().into_iter().collect();
+    translation.unread =
+        t.unread.take().into_iter().filter_map(|(q, why)| translation.trusted.contains(&q).then_some((q.clone(), why?))).collect();
     // a function called that has no operator: its body's error is the model's
     match t.function_errors.into_inner().into_iter().next() {
         Some(e) => Err(e),
@@ -234,6 +260,32 @@ impl<'p> T<'p> {
 
     pub(crate) fn function_named(&self, cx: &Cx, name: &str) -> Option<&'p Function> {
         self.program.function_named(&cx.path, name)
+    }
+
+    /// Why tanny cannot read the function `f`'s body, its first error, or
+    /// None if it can: found by translating it, which is undone if it fails.
+    pub(crate) fn unreadable(&self, f: &Function) -> Option<String> {
+        if let Some((_, why)) = self.unread.borrow().iter().find(|(q, _)| q == &f.qualname) {
+            return why.clone();
+        }
+        let (helpers, functions, errors) =
+            (self.helpers.borrow().len(), self.functions.borrow().len(), self.function_errors.borrow().len());
+        self.need_function(f);
+        let why = self
+            .function_errors
+            .borrow()
+            .get(errors)
+            .map(|Error::User { loc, message, .. }| format!("{}:{}: {message}", loc.path.display(), loc.line));
+        if why.is_some() {
+            self.helpers.borrow_mut().truncate(helpers);
+            self.functions.borrow_mut().truncate(functions);
+            self.function_errors.borrow_mut().truncate(errors);
+        }
+        self.unread.borrow_mut().push((f.qualname.clone(), why.clone()));
+        if let Some(w) = &why {
+            self.noted.borrow_mut().push((f.qualname.clone(), w.clone()));
+        }
+        why
     }
 
     /// Define a module-level function as an operator, once.
@@ -298,7 +350,7 @@ impl<'p> T<'p> {
             let all: Vec<String> = params.iter().cloned().chain(["c".into(), "at".into()]).collect();
             self.helper(format!("{} == {}\n{name}({}) == {body}", post("x"), conj(&post_parts), all.join(", ")));
         }
-        if f.opaque {
+        if f.opaque || self.unread.borrow().iter().any(|(q, why)| q == &f.qualname && why.is_some()) {
             self.trusted.borrow_mut().insert(f.qualname.clone());
         }
         // one choice a call, however often its expression is translated
@@ -820,6 +872,7 @@ impl<'p> T<'p> {
             marks: Vec::new(),
             covers,
             trusted: Vec::new(),
+            unread: Vec::new(),
         })
     }
 
@@ -920,6 +973,7 @@ impl<'p> T<'p> {
             marks: Vec::new(),
             covers: Vec::new(),
             trusted: Vec::new(),
+            unread: Vec::new(),
         })
     }
 }

@@ -283,7 +283,12 @@ pub(crate) fn verdict(program: &Program, model: &Model, workers: u32) -> Verdict
         v.detail = format!("{}:{}: {}", relative(&d.loc.path), d.loc.line, d.message);
         return v;
     }
-    let t = match tanny_translate::translate(program, model) {
+    let (t, unread) = tanny_translate::translate_noting_unread(program, model);
+    // a function of another module whose body tanny cannot read: trusted
+    if !unread.is_empty() && !v.warnings.iter().any(|w| w == "unread-body") {
+        v.warnings.push("unread-body".into());
+    }
+    let t = match t {
         Ok(t) => t,
         Err(tanny_translate::Error::User { code, loc, message }) => {
             v.kind = Some(code.into());
