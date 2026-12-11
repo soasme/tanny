@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.0
+
+- Take a call from an action's body to a function of another module that has `Requires` or `Ensures`, whose body Tanny cannot translate, by its contract, trusted: the verdict warns `unread-body` and `checked.trusted` names it. A call to a function of a module Tanny does not read, as `json.loads`, is taken by the contract a function marked `Opaque(json.loads)` gives it. Another module's function may be called as `m.f` after `import m`.
+- Name in `tanny diff` an action whose body is edited (`changes action withdraw`), and a helper, module constant or `Pure` operator edited once, as `changes helper specs.limits.room`, rather than on each clause that reads it. A clause renamed and edited is named changed, with its new name, not dropped. Each report's `checked.digests` gives the version of its digests: against a report of Tanny 0.8.0 or older, `tanny diff` compares no clause and says so on stderr.
+- Mutate in `tanny mutate` the bodies of the functions actions call, transitively, and of the functions `by_contract` takes calls by; not a trusted function, whose body is never read. Mutate a Temporal IR document, or a TypeScript file read as one, in its IR, each mutant checked as `tanny check` checks the document.
+- Time `make bench-check` against the last release, built alike and run in turn, so a machine busy with other work does not flag a slowdown.
+- Check against Temporal Typing 0.11.0, whose `Opaque(f)` gives a function of a module no checker reads a contract.
+
 ## 0.8.0
 
 - Add `tanny mutate PATH`: plant small bugs in each Python action's body (a literal moved by one, an operator swapped, a condition negated, a statement deleted, a return value changed), check each mutant in its own process, and list each one the specification still passes. A survivor whose PASS stops another action says so, as `survives, but never taken: pop`. `--json` writes `docs/schemas/mutate.v1.json`; the MCP server has a `mutate` tool. It exits 1 where a mutant survives.
