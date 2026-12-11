@@ -3,7 +3,7 @@ members = ["crates/*"]
 resolver = "3"
 
 [workspace.package]
-version = "0.10.0"
+version = "0.11.0"
 edition = "2024"
 rust-version = "1.98"
 license = "MIT"
@@ -14,10 +14,10 @@ keywords = ["tla", "formal-methods", "model-checking", "verification", "python"]
 categories = ["command-line-utilities", "development-tools::testing"]
 
 [workspace.dependencies]
-tanny-cli = { version = "0.10.0", path = "crates/tanny-cli" }
-tanny-frontend = { version = "0.10.0", path = "crates/tanny-frontend" }
-tanny-ir = { version = "0.10.0", path = "crates/tanny-ir" }
-tanny-translate = { version = "0.10.0", path = "crates/tanny-translate" }
+tanny-cli = { version = "0.11.0", path = "crates/tanny-cli" }
+tanny-frontend = { version = "0.11.0", path = "crates/tanny-frontend" }
+tanny-ir = { version = "0.11.0", path = "crates/tanny-ir" }
+tanny-translate = { version = "0.11.0", path = "crates/tanny-translate" }
 
 manyan = "0.24.0"
 clap = { version = "4.5", features = ["derive"] }

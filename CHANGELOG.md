@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.0
+
+- Add `tanny check --itf DIR`: write each `FAIL`'s trace to `DIR/<file>.<model>.itf.json` in ITF, the trace format of Apalache and Quint, which the `itf` crate and the ITF trace viewer read. Each state also holds Quint's `mbt::actionTaken` and `mbt::nondetPicks`, for a model-based test to drive the implementation by; a lasso's `back to state N` is its `loop`.
+- Declare in the module a model value only an action's body names, as `Proc('p1')` assigned in a body: such a model was `ERROR internal`, Manyan refusing the translation, in Tanny 0.10.0 and older.
+- Check against Temporal Typing 0.12.1, whose front-end loads on Node 22.0 to 22.14 again.
+
 ## 0.10.0
 
 - Add `tanny check --simulate N`: check N random behaviors of `--depth` steps (100) instead of every state, for a model too large to check whole. A violation is a `FAIL` with the behavior that met it as its trace; none found is `INCONCLUSIVE`, not a `PASS`, and names the behaviors, steps and seed. `--seed` repeats a run. Temporal properties and covers are not checked, and the verdict says so; a contract calls are taken by is checked whole first. The MCP `check` tool takes `simulate`, `depth` and `seed`.
