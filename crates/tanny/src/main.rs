@@ -9,6 +9,7 @@ mod diff;
 mod ir;
 mod mcp;
 mod mutate;
+mod mutate_ir;
 mod skill;
 
 fn main() -> ExitCode {

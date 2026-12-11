@@ -51,12 +51,16 @@ fn is_typescript(path: &Path) -> bool {
 
 /// The document at `path`, or what keeps it from being read: a code and a detail.
 fn read(path: &Path) -> Result<Document, String> {
-    let text = if is_typescript(path) {
-        typescript(path)?
+    tanny_ir::parse(&text(path)?).map_err(|e| format!("syntax-error {e}"))
+}
+
+/// The document's text: of a TypeScript file, what its front-end writes.
+pub(crate) fn text(path: &Path) -> Result<String, String> {
+    if is_typescript(path) {
+        typescript(path)
     } else {
-        std::fs::read_to_string(path).map_err(|e| format!("syntax-error {}: {e}", path.display()))?
-    };
-    tanny_ir::parse(&text).map_err(|e| format!("syntax-error {e}"))
+        std::fs::read_to_string(path).map_err(|e| format!("syntax-error {}: {e}", path.display()))
+    }
 }
 
 /// temporal-typing's TypeScript front-end: TANNY_TYPESCRIPT, the package's
@@ -196,7 +200,7 @@ pub(crate) fn check(path: &Path, models: &[String], workers: u32, report: &mut C
     }
 }
 
-fn verdict(doc: &Document, model: &Model, workers: u32) -> Verdict {
+pub(crate) fn verdict(doc: &Document, model: &Model, workers: u32) -> Verdict {
     let mut v = Verdict {
         file: doc.files.get(model.at.0).cloned().unwrap_or_default(),
         model: model.name.clone(),

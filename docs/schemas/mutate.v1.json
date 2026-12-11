@@ -28,7 +28,7 @@
       "required": ["file", "model", "verdict", "check", "killed", "survived", "invalid", "timeout", "never_run", "unsampled", "mutants"],
       "additionalProperties": false,
       "properties": {
-        "file": { "type": "string", "description": "Path to the Python file declaring the model." },
+        "file": { "type": "string", "description": "Path to the file declaring the model: Python, or the source file a Temporal IR document names." },
         "model": { "type": "string", "description": "Variable name of the Model declaration." },
         "verdict": {
           "type": "string",
@@ -54,9 +54,9 @@
       "required": ["file", "line", "action", "operator", "before", "after", "outcome", "kind", "name", "detail"],
       "additionalProperties": false,
       "properties": {
-        "file": { "type": "string", "description": "Path to the Python file the mutated body is in." },
-        "line": { "type": "integer", "minimum": 1, "description": "The line of what the mutant changes." },
-        "action": { "type": "string", "description": "The action, or the contract's function, whose body is mutated." },
+        "file": { "type": "string", "description": "Path to the file the mutated body is in, as `file` is." },
+        "line": { "type": "integer", "minimum": 1, "description": "The line of what the mutant changes; of a Temporal IR document, the nearest line it gives, most often the action's." },
+        "action": { "type": "string", "description": "The action, or the function, whose body is mutated: the contract's, one an action calls, or one taken by contract." },
         "operator": {
           "type": "string",
           "enum": ["integer", "arithmetic", "comparison", "boolean", "condition", "delete", "return"],

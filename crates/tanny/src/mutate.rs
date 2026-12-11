@@ -22,8 +22,8 @@ use crate::check::{SCHEMA_VERSION, Verdict, diagnostic, relative, unread, verdic
 
 /// A mutant's time limit is this many times the model's own check, and
 /// `GRACE` more, for the process it runs in.
-const SLOWER: u32 = 10;
-const GRACE: Duration = Duration::from_secs(2);
+pub(crate) const SLOWER: u32 = 10;
+pub(crate) const GRACE: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Serialize)]
 pub struct MutateReport {
@@ -92,7 +92,7 @@ struct Mutant {
 
 /// What a mutant's process prints: its verdict, without the trace.
 #[derive(Serialize, Deserialize)]
-struct Found {
+pub(crate) struct Found {
     verdict: String,
     kind: Option<String>,
     name: Option<String>,
@@ -103,12 +103,12 @@ pub fn mutate(args: &MutateArgs) -> ExitCode {
     if let Some(one) = &args.one {
         return check_one(args, one);
     }
-    if crate::ir::is_document(&args.path) {
-        eprintln!("{}: tanny mutate reads Python only", args.path.display());
-        return ExitCode::from(2);
-    }
     let jobs = args.jobs.unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get())).max(1);
-    let report = mutate_report(&args.path, &args.root, args.model.as_deref(), args.max, jobs);
+    let report = if crate::ir::is_document(&args.path) {
+        crate::mutate_ir::report(&args.path, args.model.as_deref(), args.max, jobs)
+    } else {
+        mutate_report(&args.path, &args.root, args.model.as_deref(), args.max, jobs)
+    };
     if args.json {
         println!("{}", serde_json::to_string_pretty(&report).expect("json"));
     } else if !report.models.is_empty() || !report.unread.is_empty() {
@@ -191,7 +191,14 @@ pub fn mutate_report(path: &Path, roots: &[PathBuf], only: Option<&str>, max: Op
             let (idle, run): (Vec<usize>, Vec<usize>) = (0..mutants.len()).partition(|&i| never_runs(&v, &mutants[i]));
             let sampled = sample(&run, max);
             m.unsampled = run.len() - sampled.len();
-            let found = run_all(path, roots, index, &sampled, jobs, limit);
+            let found = run_all(&sampled, jobs, limit, |i| {
+                let mut cmd = Command::new(std::env::current_exe().expect("tanny's own path"));
+                cmd.arg("mutate").arg(path).arg("--one").arg(format!("{index}:{i}"));
+                for r in roots {
+                    cmd.arg("--root").arg(r);
+                }
+                Some(cmd)
+            });
             let mut outcomes: Vec<(usize, Option<Found>)> =
                 idle.iter().map(|&i| (i, None)).chain(found.into_iter().map(|(i, f)| (i, Some(f)))).collect();
             outcomes.sort_by_key(|(i, _)| *i);
@@ -216,13 +223,28 @@ pub fn mutate_report(path: &Path, roots: &[PathBuf], only: Option<&str>, max: Op
 /// The mutant's outcome from its verdict: none for one never run, and a
 /// verdict of `timeout` for one stopped.
 fn outcome(m: &Mutant, found: Option<Found>, passed: &str) -> Outcome {
+    planted(relative(&m.path), m.line, &m.action, m.operator, &m.before, &m.after, found, passed)
+}
+
+/// The outcome of a mutant planted at `file:line` in `action`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn planted(
+    file: String,
+    line: usize,
+    action: &str,
+    operator: &'static str,
+    before: &str,
+    after: &str,
+    found: Option<Found>,
+    passed: &str,
+) -> Outcome {
     let mut o = Outcome {
-        file: relative(&m.path),
-        line: m.line,
-        action: m.action.clone(),
-        operator: m.operator,
-        before: m.before.clone(),
-        after: m.after.clone(),
+        file,
+        line,
+        action: action.into(),
+        operator,
+        before: before.into(),
+        after: after.into(),
         outcome: "never-run",
         kind: None,
         name: None,
@@ -255,17 +277,17 @@ fn never_runs(v: &Verdict, m: &Mutant) -> bool {
 }
 
 /// At most `max` of `all`, spread evenly over them.
-fn sample(all: &[usize], max: Option<usize>) -> Vec<usize> {
+pub(crate) fn sample(all: &[usize], max: Option<usize>) -> Vec<usize> {
     match max {
         Some(n) if n < all.len() => (0..n).map(|i| all[i * all.len() / n]).collect(),
         _ => all.to_vec(),
     }
 }
 
-/// Check each mutant numbered in `todo` of the model at `index`, `jobs` at
-/// once, each in a process of its own, stopped past `limit`.
-fn run_all(path: &Path, roots: &[PathBuf], index: usize, todo: &[usize], jobs: usize, limit: Duration) -> Vec<(usize, Found)> {
-    let exe = std::env::current_exe().expect("tanny's own path");
+/// Check each mutant numbered in `todo`, `jobs` at once, each in a process
+/// of its own that `command` gives, stopped past `limit`. The process prints
+/// a `Found`, or a `tanny check --json` report of one verdict.
+pub(crate) fn run_all(todo: &[usize], jobs: usize, limit: Duration, command: impl Fn(usize) -> Option<Command>) -> Vec<(usize, Found)> {
     // what a process stopped leaves in its temporary directory goes with this one
     let tmp = tempfile::tempdir().ok();
     let mut todo = todo.iter().rev().copied().collect::<Vec<_>>();
@@ -275,11 +297,10 @@ fn run_all(path: &Path, roots: &[PathBuf], index: usize, todo: &[usize], jobs: u
         while running.len() < jobs
             && let Some(i) = todo.pop()
         {
-            let mut cmd = Command::new(&exe);
-            cmd.arg("mutate").arg(path).arg("--one").arg(format!("{index}:{i}"));
-            for r in roots {
-                cmd.arg("--root").arg(r);
-            }
+            let Some(mut cmd) = command(i) else {
+                done.push((i, crashed("its document could not be written".into())));
+                continue;
+            };
             if let Some(t) = &tmp {
                 cmd.env("TMPDIR", t.path());
             }
@@ -302,7 +323,7 @@ fn run_all(path: &Path, roots: &[PathBuf], index: usize, todo: &[usize], jobs: u
                 Ok(Some(_)) => {
                     let out = child.wait_with_output();
                     out.map_err(|e| e.to_string())
-                        .and_then(|o| serde_json::from_slice(&o.stdout).map_err(|_| String::from_utf8_lossy(&o.stderr).trim().to_string()))
+                        .and_then(|o| found(&o.stdout).ok_or_else(|| String::from_utf8_lossy(&o.stderr).trim().to_string()))
                 }
                 Ok(None) => {
                     let _ = child.kill();
@@ -323,6 +344,26 @@ fn run_all(path: &Path, roots: &[PathBuf], index: usize, todo: &[usize], jobs: u
         }
     }
     done
+}
+
+/// What a mutant's process printed: a `Found`, or a check report's one verdict.
+fn found(stdout: &[u8]) -> Option<Found> {
+    if let Ok(f) = serde_json::from_slice::<Found>(stdout) {
+        return Some(f);
+    }
+    let report: serde_json::Value = serde_json::from_slice(stdout).ok()?;
+    if let Some(v) = report["verdicts"].get(0) {
+        let text = |k: &str| v[k].as_str().map(String::from);
+        return Some(Found {
+            verdict: text("verdict")?,
+            kind: text("kind"),
+            name: text("name"),
+            detail: text("detail").unwrap_or_default(),
+        });
+    }
+    // a document not read, or no model of it: its errors
+    let unread: Vec<&str> = report["unread"].as_array()?.iter().filter_map(|u| u.as_str()).collect();
+    Some(Found { verdict: "ERROR".into(), kind: Some("unread".into()), name: None, detail: unread.join("; ") })
 }
 
 fn crashed(detail: String) -> Found {
@@ -355,8 +396,10 @@ fn check_one(args: &MutateArgs, one: &str) -> ExitCode {
 }
 
 /// The mutants of the bodies a model checks: of its specification's
-/// actions it takes, or of its contract's function. In the order of the
-/// source; each once.
+/// actions it takes, or of its contract's function; of each function they
+/// call, transitively, and each its calls are taken by the contract of,
+/// whose contract the model checks first. Not of a function trusted, whose
+/// body is not read. In the order of the source; each once.
 fn mutants(program: &Program, model: &Model) -> Vec<Mutant> {
     let mut bodies: Vec<(&str, &[Stmt], &Type, &Path)> = Vec::new();
     match &model.unit {
@@ -376,6 +419,26 @@ fn mutants(program: &Program, model: &Model) -> Vec<Mutant> {
         }
         None => {}
     }
+    let unread = tanny_translate::translate_noting_unread(program, model).1;
+    let readable = |f: &&tanny_frontend::Function| !f.opaque && !unread.iter().any(|(q, _)| q == &f.qualname);
+    let mut functions: Vec<&tanny_frontend::Function> =
+        model.by_contract.iter().filter_map(|q| program.function(q)).filter(readable).collect();
+    let mut todo: Vec<(&[Stmt], &Path)> = bodies.iter().map(|b| (b.1, b.3)).collect();
+    todo.extend(functions.iter().map(|f| (f.body.as_slice(), f.loc.path.as_path())));
+    while let Some((body, path)) = todo.pop() {
+        let mut calls = Calls { program, path, out: Vec::new() };
+        for s in body {
+            calls.visit_stmt(s);
+        }
+        for f in calls.out.into_iter().filter(readable) {
+            let own = matches!(&model.unit, Some(Unit::Contract(q)) if q == &f.qualname);
+            if !own && !functions.iter().any(|g| g.qualname == f.qualname) {
+                functions.push(f);
+                todo.push((&f.body, &f.loc.path));
+            }
+        }
+    }
+    bodies.extend(functions.iter().map(|f| (f.name.as_str(), f.body.as_slice(), &f.returns, f.loc.path.as_path())));
     let mut out = Vec::new();
     for (action, body, returns, path) in bodies {
         let Some(source) = program.modules.iter().find(|m| m.0 == path).map(|m| m.2.as_str()) else { continue };
@@ -387,6 +450,34 @@ fn mutants(program: &Program, model: &Model) -> Vec<Mutant> {
     out.sort();
     out.dedup_by(|a, b| (&a.path, a.start, a.end, &a.text) == (&b.path, b.start, b.end, &b.text));
     out
+}
+
+/// The module-level functions a body calls: by a name the module binds
+/// them to, or as `module.f`.
+struct Calls<'p> {
+    program: &'p Program,
+    path: &'p Path,
+    out: Vec<&'p tanny_frontend::Function>,
+}
+
+impl<'a> Visitor<'a> for Calls<'_> {
+    fn visit_expr(&mut self, expr: &'a Expr) {
+        if let Expr::Call(c) = expr {
+            let f = match &*c.func {
+                Expr::Name(n) if self.program.lib(self.path, &n.id).is_none() => self.program.function_named(self.path, &n.id),
+                Expr::Attribute(a) => match &*a.value {
+                    Expr::Name(m) => self
+                        .program
+                        .module_named(self.path, &m.id)
+                        .and_then(|module| self.program.function(&format!("{module}.{}", a.attr.id))),
+                    _ => None,
+                },
+                _ => None,
+            };
+            self.out.extend(f);
+        }
+        walk_expr(self, expr);
+    }
 }
 
 /// Plants each mutant of a body.

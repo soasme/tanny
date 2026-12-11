@@ -260,8 +260,14 @@ bounded_queue.py:100  pop  return item → pass  survives
 ```
 
 Each mutant changes one place in the body of an action the model takes,
-or of the function a contract's model checks. Clauses, the `Model`,
-`Requires` and `Ensures` are never mutated. The mutations:
+or of the function a contract's model checks; in the body of each
+function those call, transitively; and in the body of each function
+`Model(by_contract=[f])` takes calls by, whose contract the model checks
+first. A trusted function, whose body is never read (an `Opaque()` one,
+or one of another module Tanny cannot translate), is not mutated. A
+mutant in a function is listed with its name in place of the action's.
+Clauses, the `Model`, `Requires` and `Ensures` are never mutated. The
+mutations:
 
 | Operator | Mutation |
 | --- | --- |
@@ -270,7 +276,7 @@ or of the function a contract's model checks. Clauses, the `Model`,
 | `comparison` | `<` and `<=`, `>` and `>=`, `==` and `!=` swapped. |
 | `boolean` | `and` and `or` swapped. |
 | `condition` | An `if` or `elif` condition negated, as `not (...)`. |
-| `delete` | A statement replaced by `pass`. |
+| `delete` | A statement replaced by `pass` (of a Temporal IR document, deleted). |
 | `return` | A returned value replaced by another of its type: a `bool` by its negation, an `int` by `0` (`1` where it is `0`). |
 
 Each mutant ends one of five ways:
@@ -320,13 +326,18 @@ A survivor is a change of behaviour that no clause notices. For each:
 
 #### Limits
 
-- Python only: a Temporal IR document or a TypeScript file is not mutated.
+- A Temporal IR document, or a TypeScript file read as one, is mutated in
+  its IR: the same bugs, planted in the document's action and function
+  bodies, each mutated document checked as `tanny check` checks it. IR
+  statements have no line of their own, so a mutant is placed at the
+  nearest line the document gives, most often the action's, and shown
+  as its language would write it, about. No IR line is marked never-run:
+  only a mutant of an action no reachable state takes is.
 - A mutant is judged within the model's bounds: the domains, constants
   and `state_constraint`. A survivor may be killed by a larger model, and
   a mutant the model cannot tell apart from the original is not always
   equivalent.
-- Only action bodies are mutated; a `Pure` operator, a helper function
-  an action calls, or a function taken by contract is not.
+- A `Pure` operator is not mutated: it is part of the specification.
 - The mutations are few, small and one at a time. All killed is not
   proof that the specification says everything the code does.
 - A model whose own check is slow makes every mutant slow: use `--max`,

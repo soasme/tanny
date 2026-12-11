@@ -148,3 +148,92 @@ model = Model(Counter, check_deadlock=False)
     let warns: Vec<&serde_json::Value> = report["models"][0]["mutants"].as_array().unwrap().iter().filter_map(|m| m.get("warns")).collect();
     assert_eq!(warns, [&serde_json::json!(["never taken: down"]); 2], "{json}");
 }
+
+#[test]
+fn a_function_an_action_calls_is_mutated_and_a_trusted_one_is_not() {
+    let spec = r#"
+from dataclasses import dataclass
+from typing import Annotated
+
+from temporal_typing import Action, Ensures, Invariant, Model, Opaque, Requires, State, spec
+
+
+def bump(n: int) -> int:
+    return n + 1
+
+
+def size() -> Annotated[int, Opaque(), Ensures(lambda result: 0 <= result <= 1)]:
+    return 0
+
+
+@spec(exact=Invariant(lambda s: s.n == s.steps))
+@dataclass
+class Counter:
+    n: State[int] = 0
+    steps: State[int] = 0
+
+    def up(self) -> Annotated[None, Requires(lambda s: s.n < 3), Action()]:
+        self.n = bump(self.n) + size() * 0
+        self.steps += 1
+
+
+model = Model(Counter, domains={int: range(0, 2)}, check_deadlock=False)
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let (_, json) = mutate(dir.path(), spec, &["--json"]);
+    let report: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let mutants = report["models"][0]["mutants"].as_array().unwrap();
+    let of = |f: &str| mutants.iter().filter(|m| m["action"] == f).count();
+    // bump's return deleted, an ERROR, and 0, `-` and its 1 up and down, each killed
+    assert_eq!(of("bump"), 5, "{json}");
+    let outcomes: Vec<&serde_json::Value> = mutants.iter().filter(|m| m["action"] == "bump").map(|m| &m["outcome"]).collect();
+    assert_eq!(outcomes, ["invalid", "killed", "killed", "killed", "killed"], "{json}");
+    assert_eq!(of("size"), 0, "{json}");
+}
+
+#[test]
+fn an_ir_document_is_mutated() {
+    let dir = tempfile::tempdir().unwrap();
+    let doc = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/ir/door.json");
+    let out = Command::new(env!("CARGO_BIN_EXE_tanny")).arg("mutate").arg(&doc).current_dir(dir.path()).output().unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(1), "{text}");
+    assert!(text.starts_with("door.rs::door_model  killed 0 of 2; 1 on never-run lines\n"), "{text}");
+    assert!(text.contains("door.rs:16  close  self.open = false → (deleted)  survives\n"), "{text}");
+    let out = Command::new(env!("CARGO_BIN_EXE_tanny")).arg("mutate").arg(&doc).arg("--json").current_dir(dir.path()).output().unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["models"][0]["mutants"][0]["operator"], "delete");
+}
+
+#[test]
+fn ir_functions_are_mutated_and_an_unread_document_is_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let ir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/ir");
+    let out = Command::new(env!("CARGO_BIN_EXE_tanny"))
+        .arg("mutate")
+        .arg(ir.join("by_contract.json"))
+        .arg("--json")
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let mutants = report["models"][0]["mutants"].as_array().unwrap();
+    // bump, which step calls, is mutated too, and an `int` return replaced
+    assert!(mutants.iter().any(|m| m["action"] == "bump"), "{report}");
+    assert!(mutants.iter().any(|m| m["operator"] == "return"), "{report}");
+    // --model, and --max
+    let out = Command::new(env!("CARGO_BIN_EXE_tanny"))
+        .args(["mutate", "--max", "2"])
+        .arg(ir.join("facts.json"))
+        .arg("factsModel")
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.starts_with("facts.ts::factsModel  killed ") && text.contains("unsampled"), "{text}");
+    // a document that cannot be read
+    std::fs::write(dir.path().join("bad.json"), "{").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_tanny")).args(["mutate", "bad.json"]).current_dir(dir.path()).output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("bad.json: syntax-error"), "{out:?}");
+}
