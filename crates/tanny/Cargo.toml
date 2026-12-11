@@ -28,5 +28,8 @@ tanny-translate = { workspace = true }
 tempfile = { workspace = true }
 
 [dev-dependencies]
+dashu-int = { version = "0.4.1", features = ["serde"] }
+itf = "0.4"
 ruff_python_parser = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
 tempfile = { workspace = true }

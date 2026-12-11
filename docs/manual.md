@@ -82,6 +82,7 @@ tanny check [OPTIONS] <PATHS>...
 | `--json` | `false` | Print verdicts and top-level diagnostics as JSON to stdout instead of human-readable text. |
 | `-q, --quiet` | `false` | Suppress `PASS` lines in human-readable text output (no effect with `--json`). |
 | `--workers <N>` | `1` | Number of worker processes expanding states in each check. |
+| `--itf <DIR>` | *(none)* | Also write each `FAIL`'s trace to `DIR` in ITF: see [ITF traces](#itf-traces). |
 | `--simulate <BEHAVIORS>` | *(off)* | Check this many random behaviors instead of every state: see [Simulation](#simulation). |
 | `--depth <STEPS>` | `100` | With `--simulate`, the steps in each behavior. |
 | `--seed <SEED>` | *(random)* | With `--simulate`, the seed the behaviors are chosen by. The verdict names the seed used, so a run can be repeated. |
@@ -104,6 +105,30 @@ tanny check --json examples/
 # A model too large to check whole: 10000 random behaviors of 50 steps
 tanny check --simulate 10000 --depth 50 examples/two_phase_commit.py
 ```
+
+#### ITF traces
+
+`--itf DIR` writes the trace of each `FAIL` whose values are Temporal IR
+values (`steps` in the JSON) to `DIR/<file>.<model>.itf.json`, in the
+Informal Trace Format of Apalache and Quint ([ADR-015](https://apalache-mc.org/docs/adr/015adr-trace.html)),
+which the ITF trace viewer and the Rust `itf` crate read. Each state holds
+the model's variables, and, as Quint's `--mbt` writes them,
+`mbt::actionTaken`, the action taken into it (`init` for the first), and
+`mbt::nondetPicks`, each parameter of the model's actions, `Some` its
+argument where this step took one, else `None`: a model-based test, as
+Quint Connect's, drives the implementation by them. A lasso's `back to
+state N` is the trace's `loop`, `N - 1`.
+
+| Value | ITF |
+| --- | --- |
+| `int` | `{"#bigint": "3"}` |
+| `bool`, `str` | itself |
+| `list`, `tuple[T, ...]` | a JSON list |
+| `set`, `frozenset` | `{"#set": [...]}` |
+| `dict` | `{"#map": [[key, value], ...]}` |
+| a model value, `Proc('p1')` | its name, `"p1"` |
+| `None` | `{"tag": "None", "value": {}}`, as Quint's |
+| a value of a union type, `int \| None` | the value as its own type gives it |
 
 #### Simulation
 

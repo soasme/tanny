@@ -56,6 +56,10 @@ pub struct CheckArgs {
     /// With --simulate, the steps in each behavior.
     #[arg(long, default_value_t = 100, requires = "simulate")]
     pub depth: u64,
+    /// Write each FAIL's trace to this directory in ITF, the trace format
+    /// of Apalache and Quint, as `<file>.<model>.itf.json`.
+    #[arg(long, value_name = "DIR")]
+    pub itf: Option<PathBuf>,
     /// With --simulate, the seed the behaviors are chosen by: the same
     /// seed, the same behaviors. A random one when not given.
     #[arg(long, requires = "simulate")]

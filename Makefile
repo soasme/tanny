@@ -66,7 +66,9 @@ fuzz: release
 # 0 for never; fails when fewer than FLOOR% of its regions run
 coverage:
 	rm -rf $(COV)/prof
-	LLVM_PROFILE_FILE=$(abspath $(COV))/build/%p-%m.profraw RUSTFLAGS="-C instrument-coverage" CARGO_TARGET_DIR=$(COV) cargo build --release -p tanny
+	# built as the tests build it, their dependencies' features and all, so
+	# that the tests run last do not rebuild it unlike the profile's
+	LLVM_PROFILE_FILE=$(abspath $(COV))/build/%p-%m.profraw RUSTFLAGS="-C instrument-coverage" CARGO_TARGET_DIR=$(COV) cargo test --release -p tanny --no-run
 	export LLVM_PROFILE_FILE=$(abspath $(COV))/prof/%p-%m.profraw; \
 	python3 scripts/conformance.py $(COV)/release/tanny $(SUITE)/tests/checker $(SUITE)/examples tests/regress; \
 	$(PY) tests/fuzz.py replay $(COV)/release/tanny tests/regress/*.py; \

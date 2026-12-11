@@ -66,6 +66,14 @@ pub struct Verdict {
     /// None where a value is not one.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<Step>,
+    /// The step, from 1, a lasso's last state steps back to, as the trace's
+    /// `back to state N` says: for an ITF trace's `loop`.
+    #[serde(skip)]
+    pub loop_to: Option<usize>,
+    /// Each parameter of the model's actions, by name, sorted: an ITF
+    /// trace's `mbt::nondetPicks` names each in every state.
+    #[serde(skip)]
+    pub params: Vec<String>,
     /// What a PASS checked, for `tanny diff` to compare.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub checked: Option<Checked>,
@@ -203,6 +211,12 @@ pub fn check(args: &CheckArgs) -> ExitCode {
             println!("{}", v.line());
         }
     });
+    if let Some(dir) = &args.itf
+        && let Err(e) = crate::itf::write_all(dir, &report.verdicts)
+    {
+        eprintln!("{}: {e}", dir.display());
+        return ExitCode::from(2);
+    }
     if args.json {
         println!("{}", serde_json::to_string_pretty(&report).expect("json"));
     } else {
@@ -314,6 +328,8 @@ pub(crate) fn verdict(program: &Program, model: &Model, search: &Search) -> Verd
         warnings: Vec::new(),
         trace: Vec::new(),
         steps: Vec::new(),
+        loop_to: None,
+        params: Vec::new(),
         checked: None,
     };
     let diagnostics = program.diagnostics_of(model);
@@ -754,6 +770,14 @@ fn tanny_message(output: &str) -> Option<Vec<String>> {
 fn judge(v: &mut Verdict, t: &Job, o: &manyan::Outcome) {
     v.trace = trace(t, o);
     v.steps = steps(t, o);
+    v.loop_to = o.loop_to;
+    v.params = t
+        .domains
+        .iter()
+        .filter_map(|(k, _)| k.split_once('.').filter(|(a, _)| t.actions.iter().any(|(_, p)| p == a)).map(|(_, p)| p.to_string()))
+        .collect();
+    v.params.sort();
+    v.params.dedup();
     // a failure tanny's translation tags is the user's, however Manyan met it:
     // in a step, an invariant or an action property
     if o.status != Status::Ok

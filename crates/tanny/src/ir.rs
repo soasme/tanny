@@ -211,6 +211,8 @@ pub(crate) fn verdict(doc: &Document, model: &Model, search: &Search) -> Verdict
         warnings: Vec::new(),
         trace: Vec::new(),
         steps: Vec::new(),
+        loop_to: None,
+        params: Vec::new(),
         checked: None,
     };
     let diagnostics: Vec<_> = model.diagnostics.iter().filter_map(|&i| doc.diagnostics.get(i)).collect();

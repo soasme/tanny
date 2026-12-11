@@ -7,6 +7,7 @@ mod check;
 mod clauses;
 mod diff;
 mod ir;
+mod itf;
 mod mcp;
 mod mutate;
 mod mutate_ir;
