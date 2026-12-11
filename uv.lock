@@ -37,14 +37,14 @@ requires-dist = [{ name = "temporal-typing", specifier = ">=0.10.0" }]
 [package.metadata.requires-dev]
 dev = [
     { name = "manyan", specifier = "==0.24.0" },
-    { name = "temporal-typing", specifier = "==0.12.0" },
+    { name = "temporal-typing", specifier = "==0.12.1" },
 ]
 
 [[package]]
 name = "temporal-typing"
-version = "0.12.0"
+version = "0.12.1"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/e6/e4/e916d24742220389af55601bde17e933904c809f4ec82ee28de21a2a1f10/temporal_typing-0.12.0.tar.gz", hash = "sha256:7b47406dad6b73eb8a1e51b3409495aff4e97e37d5c1ab422e664a2877bb8fdc", size = 80828, upload-time = "2026-12-11T07:00:24.044Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/38/d7/e24d0610b3e127ba9bdc17957d9726a5e3973f328c67313ccfd889bb779b/temporal_typing-0.12.1.tar.gz", hash = "sha256:1ffe8a2b481a63e68c3a46a4b0d36daf071056f42ab3b10a1e8e22e9f4e20851", size = 80820, upload-time = "2026-12-11T08:28:25.339Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/c7/82/7985431499c5b113a5c5068e16c9a24b8b0512fd1687d143635d241e65cc/temporal_typing-0.12.0-py3-none-any.whl", hash = "sha256:cb807ae3e0d361f586485324925e5fe26b48852e75f2eaafb84e1f59c9f67a9e", size = 92344, upload-time = "2026-12-11T07:00:22.741Z" },
+    { url = "https://files.pythonhosted.org/packages/6f/df/dc41aad57cdec8a5b6919726075f553ade05de39000005d3f96e7e09b5a8/temporal_typing-0.12.1-py3-none-any.whl", hash = "sha256:b11d4ebb5108c8eadb73a42a1ce4dc19ae467084557d4767ce76460fc21bf727", size = 92345, upload-time = "2026-12-11T08:28:23.883Z" },
 ]
