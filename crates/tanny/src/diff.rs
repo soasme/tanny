@@ -38,7 +38,13 @@ pub fn diff(args: &DiffArgs) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let found = weakened(&base, &head);
+    let (found, unlike) = weakened(&base, &head);
+    if unlike {
+        eprintln!(
+            "tanny diff: the reports' clauses are digested by different versions of Tanny, so no clause is compared: \
+             check the base again with this one"
+        );
+    }
     for line in &found {
         println!("{line}");
     }
@@ -50,9 +56,11 @@ fn read(path: &Path) -> Result<Report, String> {
     serde_json::from_str(&text).map_err(|e| format!("{}: not a tanny check --json report: {e}", path.display()))
 }
 
-/// Each way a model that passed in `base` is checked less in `head`.
-fn weakened(base: &Report, head: &Report) -> Vec<String> {
+/// Each way a model that passed in `base` is checked less in `head`, and
+/// whether clauses went uncompared, digested by different versions.
+fn weakened(base: &Report, head: &Report) -> (Vec<String>, bool) {
     let mut out = Vec::new();
+    let mut unlike = false;
     for b in base.verdicts.iter().filter(|b| b.verdict == "PASS") {
         let id = format!("{}::{}", b.file, b.model);
         let Some(h) = head.verdicts.iter().find(|h| h.file == b.file && h.model == b.model) else {
@@ -110,10 +118,14 @@ fn weakened(base: &Report, head: &Report) -> Vec<String> {
         }
         // a report of Tanny 0.7.0 or older has no clauses: none is named
         if let (Some(before), Some(now)) = (&bc.clauses, &hc.clauses) {
-            out.extend(changed(before, now, &hc.trusted).into_iter().map(|c| format!("{id}  {c}")));
+            if bc.digests == hc.digests {
+                out.extend(changed(before, now, &hc.trusted).into_iter().map(|c| format!("{id}  {c}")));
+            } else {
+                unlike = true;
+            }
         }
     }
-    out
+    (out, unlike)
 }
 
 /// Each clause dropped or edited, and each added that narrows what is
@@ -147,10 +159,34 @@ fn changed(before: &[Clause], now: &[Clause], trusted: &[String]) -> Vec<String>
             groups.get_mut(&to).expect("grouped").1.retain(|x| *x != d);
         }
     }
-    let gone = gone(before, now);
+    // a clause both renamed and edited: of a kind and owner, the one name
+    // gone and the one new, each with one digest, are the same clause
     let mut out = Vec::new();
+    let lone = |want_before: bool| -> Vec<Key> {
+        groups
+            .iter()
+            .filter(|(k, (b, h, _))| k.2.is_some() && if want_before { b.len() == 1 && h.is_empty() } else { b.is_empty() && h.len() == 1 })
+            .map(|(k, _)| *k)
+            .collect()
+    };
+    let (olds, news) = (lone(true), lone(false));
+    for old in &olds {
+        let same = |k: &&Key| k.0 == old.0 && k.1 == old.1;
+        let (mut o, mut n) = (olds.iter().filter(same), news.iter().filter(same));
+        if let (Some(_), None, Some(new), None) = (o.next(), o.next(), n.next(), n.next()) {
+            let c = groups[old].2;
+            out.push(format!("changes {} (now {})", c.shown("of"), new.2.unwrap_or_default()));
+            groups.remove(old);
+            groups.remove(new);
+        }
+    }
+    let gone = gone(before, now);
     for (b, h, c) in groups.values() {
         if c.of.as_ref().is_some_and(|of| gone.contains(of)) {
+            continue;
+        }
+        // what a clause read, gone: the clause that read it is named
+        if more(b, h) && !more(h, b) && ["helper", "global", "pure"].contains(&c.kind.as_str()) {
             continue;
         }
         match (more(b, h), more(h, b)) {

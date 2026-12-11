@@ -333,17 +333,15 @@ fn named_of(edited: &str) -> Vec<String> {
 
 #[test]
 fn a_module_constant_a_clause_reads_changed_is_named() {
-    // read by add's Requires, and by roomy through the function room
-    assert_eq!(named_of(&READS.replace("LIMIT = 9", "LIMIT = 8")), ["changes invariant roomy", "changes requires of add"]);
+    // read by add's Requires, and by roomy through the function room: named once
+    assert_eq!(named_of(&READS.replace("LIMIT = 9", "LIMIT = 8")), ["changes global counter.LIMIT"]);
 }
 
 #[test]
 fn a_function_or_pure_operator_a_clause_calls_edited_is_named() {
-    assert_eq!(named_of(&READS.replace("return LIMIT - n", "return LIMIT - n + 1")), ["changes invariant roomy"]);
-    assert_eq!(
-        named_of(&READS.replace("return self.n <= self.cap", "return self.n <= self.cap + 1")),
-        ["changes invariant small", "changes pure fits"]
-    );
+    // named once, not on each clause that reads it
+    assert_eq!(named_of(&READS.replace("return LIMIT - n", "return LIMIT - n + 1")), ["changes helper counter.room"]);
+    assert_eq!(named_of(&READS.replace("return self.n <= self.cap", "return self.n <= self.cap + 1")), ["changes pure fits"]);
     // laid out again: nothing
     assert!(named_of(&READS.replace("return LIMIT - n", "return (LIMIT  -  n)  # what is left")).is_empty());
 }
@@ -384,7 +382,7 @@ fn a_clause_renamed_and_edited_is_named() {
     let (code, text) = named(&base, &head);
     assert_eq!(code, Some(1), "{text}");
     assert!(text.ends_with("::model  changes ensures of reset\n") && text.lines().count() == 1, "{text}");
-    // renamed and its predicate edited: the old one dropped
+    // renamed and its predicate edited: changed, not dropped
     let head = report(
         dir.path(),
         "edited.json",
@@ -392,7 +390,7 @@ fn a_clause_renamed_and_edited_is_named() {
     );
     let (code, text) = named(&base, &head);
     assert_eq!(code, Some(1), "{text}");
-    assert!(text.ends_with("::model  drops invariant small\n") && text.lines().count() == 1, "{text}");
+    assert!(text.ends_with("::model  changes invariant small (now bounded)\n") && text.lines().count() == 1, "{text}");
 }
 
 const CALLED: &str = r#"
@@ -426,13 +424,38 @@ model = Model(Climb, domains={int: range(0, 7)}, check_deadlock=False, by_contra
 fn a_function_no_longer_called_by_contract_names_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let base = report(dir.path(), "base.json", CALLED);
-    // step's calls taken by its body, size no longer called
+    // step's calls taken by its body, size no longer called: the body's
+    // edit is named, neither contract
     let edited = CALLED.replace(", by_contract=[step]", "").replace(" + size()", "");
-    let head = report(dir.path(), "head.json", &edited);
-    assert_eq!(named(&base, &head), (Some(0), String::new()));
+    let only_up = |head: &Path| {
+        let (code, text) = named(&base, head);
+        assert_eq!(code, Some(1), "{text}");
+        assert!(text.ends_with("::model  changes action up\n") && text.lines().count() == 1, "{text}");
+    };
+    only_up(&report(dir.path(), "head.json", &edited));
     // no longer called at all
-    let head = report(dir.path(), "uncalled.json", &edited.replace("step(self.n)", "self.n + 1"));
-    assert_eq!(named(&base, &head), (Some(0), String::new()));
+    only_up(&report(dir.path(), "uncalled.json", &edited.replace("step(self.n)", "self.n + 1")));
+}
+
+#[test]
+fn an_action_body_edited_is_named() {
+    assert_eq!(named_of(&READS.replace("self.n += k", "self.n += k - 1")), ["changes action add"]);
+    // laid out again: nothing
+    assert!(named_of(&READS.replace("self.n += k", "self.n  +=  k  # more")).is_empty());
+}
+
+#[test]
+fn reports_of_other_digests_compare_no_clause() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = report(dir.path(), "base.json", READS);
+    let head = report(dir.path(), "head.json", &READS.replace("LIMIT = 9", "LIMIT = 8"));
+    // the base as Tanny 0.8.0 wrote it: no digests
+    let mut old: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&base).unwrap()).unwrap();
+    old["verdicts"][0]["checked"].as_object_mut().unwrap().remove("digests");
+    std::fs::write(&base, old.to_string()).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_tanny")).arg("diff").arg(&base).arg(&head).output().unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("different versions of Tanny"));
 }
 
 /// door.json with its invariant `shut` an operator's, and a constant `cap`
@@ -462,7 +485,7 @@ fn an_ir_operator_or_constant_a_clause_reads_changed_is_named() {
         let body = &mut doc["specs"][0]["operators"][0]["body"][0]["value"];
         *body = serde_json::json!({"k": "op", "op": "not", "args": [{"k": "op", "op": "not", "args": [body.take()]}]});
     });
-    assert_eq!(lines(&head), ["changes invariant shut", "changes pure is_shut"]);
+    assert_eq!(lines(&head), ["changes pure is_shut"]);
     let head = ir_report(dir.path(), "cap.json", |doc| {
         door_reads(doc);
         doc["models"][0]["constants"] = serde_json::json!([["cap", 4]]);

@@ -1,7 +1,14 @@
 //! What a model checks, clause by clause: each with a digest of its source,
 //! normalized, so that `tanny diff` sees a clause dropped, edited or added,
-//! and not one only reformatted.
+//! and not one only reformatted. What clauses read, a helper function, a
+//! module's constant or a `Pure` operator, is a clause of its own, which
+//! each clause reading it names: an edit of one is named once.
 
+/// The version of the digests: a report's clauses are compared only with
+/// those of a report of the same version.
+pub const DIGESTS: u32 = 2;
+
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -64,27 +71,30 @@ impl Clause {
 /// with the contracts its calls are taken by.
 pub(crate) fn python(program: &Program, model: &Model, trusted: &[String]) -> Vec<Clause> {
     let mut out = Vec::new();
+    let found = RefCell::new(BTreeMap::new());
     let spec = match &model.unit {
         Some(Unit::Spec(q)) => program.spec(q),
         _ => None,
     };
+    let py = Py { program, spec, found: &found };
     match &model.unit {
         Some(Unit::Spec(_)) => {
             if let Some(spec) = spec {
-                Py { program, spec: Some(spec) }.spec(spec, Some(model), &mut out);
+                py.spec(spec, Some(model), &mut out);
             }
         }
-        Some(Unit::Contract(q)) => Py { program, spec: None }.function(q, &mut out),
+        Some(Unit::Contract(q)) => Py { spec: None, ..py }.function(q, &mut out),
         None => {}
     }
     for (kind, l) in [("state_constraint", &model.state_constraint), ("action_constraint", &model.action_constraint)] {
         if let Some(l) = l {
-            out.push(Clause::new(kind, None, None, &Py { program, spec }.pred(l)));
+            out.push(Clause::new(kind, None, None, &py.pred(l)));
         }
     }
     for f in model.by_contract.iter().chain(trusted) {
-        Py { program, spec: None }.function(f, &mut out);
+        Py { spec: None, ..py }.function(f, &mut out);
     }
+    out.extend(read_clauses(found.into_inner()));
     out.sort();
     out.dedup();
     out
@@ -103,7 +113,8 @@ pub(crate) fn python_constants(program: &Program, model: &Model) -> BTreeMap<Str
                 (Some(v), _) => v.to_string(),
                 // a default the reader computes no value of: its syntax tree, with what it reads
                 (None, Some(d)) => {
-                    let py = Py { program, spec: Some(spec) };
+                    let found = RefCell::new(BTreeMap::new());
+                    let py = Py { program, spec: Some(spec), found: &found };
                     let digest = Clause::new(
                         "constant",
                         None,
@@ -136,6 +147,8 @@ enum Read<'p> {
 struct Py<'p> {
     program: &'p Program,
     spec: Option<&'p Spec>,
+    /// What the clauses read, transitively, by key: each a clause of its own.
+    found: &'p RefCell<BTreeMap<String, String>>,
 }
 
 impl<'p> Py<'p> {
@@ -161,7 +174,17 @@ impl<'p> Py<'p> {
         }
         for a in spec.actions.iter().filter(|a| checks(&a.name, |m| &m.actions)) {
             let of = Some(a.name.as_str());
-            out.push(Clause::new("action", None, Some(&a.name), &a.pred.as_ref().map(|l| self.pred(l)).unwrap_or_default()));
+            // an action is its predicate and its body, which a refinement, a
+            // Cover or an invariant checks
+            let pred = a.pred.as_ref().map(|l| self.pred(l)).unwrap_or_default();
+            let action = match &a.body {
+                Some(body) => {
+                    let params: Vec<&str> = a.params.iter().map(|p| p.name.as_str()).chain(["self"]).collect();
+                    self.folded(format!("{pred} {:?}", stmts(body)), self.body_reads(&a.loc.path, &params, body))
+                }
+                None => pred,
+            };
+            out.push(Clause::new("action", None, Some(&a.name), &action));
             out.extend(a.requires.iter().map(|l| Clause::new("requires", of, None, &self.pred(l))));
             out.extend(a.ensures.iter().map(|l| Clause::new("ensures", of, None, &self.pred(l))));
             if let Some(m) = &a.modifies {
@@ -174,9 +197,9 @@ impl<'p> Py<'p> {
             }
             self.wheres(&a.returns, of, "return", out);
         }
+        // each operator a clause of its own, read or not
         for op in &spec.operators {
-            let (own, reads) = self.own(&Read::Operator(spec, op));
-            out.push(Clause::new("pure", None, Some(&op.name), &self.folded(own, reads)));
+            self.folded(String::new(), vec![Read::Operator(spec, op)]);
         }
         // a refinement is its mapping and what the specification refined checks
         for r in &spec.refinements {
@@ -220,21 +243,23 @@ impl<'p> Py<'p> {
         self.folded(lambda(l), reads)
     }
 
-    /// `own`, with the text of everything it reads, transitively, by name:
-    /// what a clause that reads nothing does not change. A cycle of calls
-    /// is read once around.
+    /// `own`, with the name of everything it reads, transitively: what a
+    /// clause that reads nothing does not change. The text of each is found,
+    /// a clause of its own. A cycle of calls is read once around.
     fn folded(self, own: String, reads: Vec<Read<'p>>) -> String {
-        let mut seen = BTreeMap::new();
+        let mut seen = Vec::new();
         let mut todo = reads;
         while let Some(r) = todo.pop() {
             let key = self.key(&r);
-            if seen.contains_key(&key) {
+            if seen.contains(&key) {
                 continue;
             }
             let (text, more) = self.own(&r);
-            seen.insert(key, text);
+            self.found.borrow_mut().entry(key.clone()).or_insert(text);
             todo.extend(more);
+            seen.push(key);
         }
+        seen.sort();
         if seen.is_empty() { own } else { format!("{own} reads {seen:?}") }
     }
 
@@ -416,21 +441,24 @@ impl Transformer for Numbered<'_> {
 /// What a model of a Temporal IR document checks, as of a Python one.
 pub(crate) fn ir(doc: &tanny_ir::ir::Document, model: &tanny_ir::ir::Model, trusted: &[String]) -> Vec<Clause> {
     let mut out = Vec::new();
+    let found = RefCell::new(BTreeMap::new());
     let spec = model.spec.as_ref().and_then(|q| doc.spec(q));
+    let at = Ir { doc, spec, found: &found };
     if let Some(spec) = spec {
-        Ir { doc, spec: Some(spec) }.spec(spec, Some(model), &mut out);
+        at.spec(spec, Some(model), &mut out);
     }
     if let Some(q) = &model.contract {
-        Ir { doc, spec: None }.function(q, &mut out);
+        Ir { spec: None, ..at }.function(q, &mut out);
     }
     for (kind, p) in [("state_constraint", &model.state_constraint), ("action_constraint", &model.action_constraint)] {
         if let Some(p) = p {
-            out.push(Clause::new(kind, None, None, &Ir { doc, spec }.expr(&p.expr)));
+            out.push(Clause::new(kind, None, None, &at.expr(&p.expr)));
         }
     }
     for f in model.by_contract.iter().map(|c| &c.function).chain(trusted) {
-        Ir { doc, spec: None }.function(f, &mut out);
+        Ir { spec: None, ..at }.function(f, &mut out);
     }
+    out.extend(read_clauses(found.into_inner()));
     out.sort();
     out.dedup();
     out
@@ -443,6 +471,7 @@ pub(crate) fn ir(doc: &tanny_ir::ir::Document, model: &tanny_ir::ir::Model, trus
 struct Ir<'d> {
     doc: &'d tanny_ir::ir::Document,
     spec: Option<&'d tanny_ir::ir::Spec>,
+    found: &'d RefCell<BTreeMap<String, String>>,
 }
 
 impl<'d> Ir<'d> {
@@ -468,7 +497,12 @@ impl<'d> Ir<'d> {
         }
         for a in spec.actions.iter().filter(|a| checks(&a.name, |m| &m.actions)) {
             let of = Some(a.name.as_str());
-            out.push(Clause::new("action", None, Some(&a.name), &a.pred.as_ref().map(|p| self.expr(&p.expr)).unwrap_or_default()));
+            let pred = a.pred.as_ref().map(|p| self.expr(&p.expr)).unwrap_or_default();
+            let action = match &a.body {
+                Some(body) => self.folded(format!("{pred} {}", json(body)), self.reads(body)),
+                None => pred,
+            };
+            out.push(Clause::new("action", None, Some(&a.name), &action));
             out.extend(a.requires.iter().map(|p| Clause::new("requires", of, None, &self.expr(&p.expr))));
             out.extend(a.ensures.iter().map(|p| Clause::new("ensures", of, None, &self.expr(&p.expr))));
             let mut frame = a.frame.clone();
@@ -480,8 +514,7 @@ impl<'d> Ir<'d> {
             self.wheres(&a.return_wheres, of, "return", out);
         }
         for op in &spec.operators {
-            let (own, reads) = self.own(&IrRead::Operator(spec, op));
-            out.push(Clause::new("pure", None, Some(&op.name), &self.folded(own, reads)));
+            self.folded(String::new(), vec![IrRead::Operator(spec, op)]);
         }
         for r in &spec.refinements {
             let mut mapping: Vec<String> = r.mapping.iter().map(|(n, e)| format!("{n} = {}", json(e))).collect();
@@ -519,23 +552,26 @@ impl<'d> Ir<'d> {
         self.folded(json(e), self.reads(e))
     }
 
-    /// `own`, with the text of each operator and function it applies,
-    /// transitively, by name. A cycle is read once around.
+    /// `own`, with the name of each operator and function it applies,
+    /// transitively; the text of each is found, a clause of its own. A
+    /// cycle is read once around.
     fn folded(self, own: String, reads: Vec<IrRead<'d>>) -> String {
-        let mut seen = BTreeMap::new();
+        let mut seen = Vec::new();
         let mut todo = reads;
         while let Some(r) = todo.pop() {
             let key = match &r {
                 IrRead::Function(f) => format!("function {}", f.qualname),
                 IrRead::Operator(spec, op) => format!("pure {}.{}", spec.qualname, op.name),
             };
-            if seen.contains_key(&key) {
+            if seen.contains(&key) {
                 continue;
             }
             let (text, more) = self.own(&r);
-            seen.insert(key, text);
+            self.found.borrow_mut().entry(key.clone()).or_insert(text);
             todo.extend(more);
+            seen.push(key);
         }
+        seen.sort();
         if seen.is_empty() { own } else { format!("{own} reads {seen:?}") }
     }
 
@@ -597,6 +633,25 @@ impl<'d> Ir<'d> {
         }
         out
     }
+}
+
+/// What the clauses read, each a clause of its own: `helper` (a function
+/// a clause or a body calls), `global` (a module's constant), `pure` (an
+/// operator), each named.
+fn read_clauses(found: BTreeMap<String, String>) -> Vec<Clause> {
+    found
+        .into_iter()
+        .filter_map(|(key, text)| {
+            let (kind, name) = key.split_once(' ')?;
+            let (kind, name) = match kind {
+                "function" => ("helper", name),
+                "constant" => ("global", name),
+                // an operator by its own name, as the specification calls it
+                _ => ("pure", name.rsplit_once('.').map_or(name, |(_, n)| n)),
+            };
+            Some(Clause::new(kind, None, Some(name), &text))
+        })
+        .collect()
 }
 
 /// What an IR clause applies: an operator of its specification, or a function.

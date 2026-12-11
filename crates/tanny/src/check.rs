@@ -71,6 +71,10 @@ pub struct Verdict {
     pub checked: Option<Checked>,
 }
 
+fn first_digests() -> u32 {
+    1
+}
+
 /// What a PASS covered: a narrower one passes more easily.
 #[derive(Debug, Serialize, Deserialize, PartialEq)]
 pub struct Checked {
@@ -93,6 +97,10 @@ pub struct Checked {
     /// Each clause checked, and each action taken, sorted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clauses: Option<Vec<Clause>>,
+    /// The version of the clauses' digests (`clauses::DIGESTS`): 1 in a
+    /// report of Tanny 0.8.0 or older, which has none.
+    #[serde(default = "first_digests")]
+    pub digests: u32,
     /// Each constant's value, by name, as the source language prints it.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub constants: BTreeMap<String, String>,
@@ -708,6 +716,7 @@ fn judge(v: &mut Verdict, t: &Job, o: &manyan::Outcome) {
                 trusted: t.trusted.clone(),
                 check_deadlock: Some(t.check_deadlock),
                 clauses: Some(t.clauses.clone()),
+                digests: crate::clauses::DIGESTS,
                 constants: t.constants.clone(),
             });
             let mut parts = vec![format!("{states} states")];

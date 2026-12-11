@@ -119,18 +119,19 @@
                 "properties": {
                   "kind": {
                     "type": "string",
-                    "description": "`init`, `assume`, `invariant`, `action-invariant`, `property`, `fairness`, `cover`, `action` (an action taken, with its `Action` predicate), `requires`, `ensures`, `modifies`, `where` (of a parameter, a result, a variable or a constant), `pure` (a `Pure` operator), `refinement` (its mapping, with what the specification refined checks), `state_constraint` or `action_constraint`."
+                    "description": "`init`, `assume`, `invariant`, `action-invariant`, `property`, `fairness`, `cover`, `action` (an action taken: its `Action` predicate and its body), `requires`, `ensures`, `modifies`, `where` (of a parameter, a result, a variable or a constant), `pure` (a `Pure` operator), `helper` (a function a clause or an action's body calls), `global` (a module's constant a clause or an action's body reads), `refinement` (its mapping, with what the specification refined checks), `state_constraint` or `action_constraint`."
                   },
                   "of": { "type": "string", "description": "The action, or the function by qualified name, it belongs to; absent for a clause of the specification or the model." },
                   "name": { "type": "string", "description": "The clause's name, the action's, the operator's, the specification refined, or the parameter's, variable's or constant's a `where` is of (`return` for a result's); absent for an unnamed one." },
                   "digest": {
                     "type": "string",
                     "pattern": "^[0-9a-f]{64}$",
-                    "description": "SHA-256, in hex, of the clause normalized: of a Python one, its syntax tree without places, its lambda's parameters numbered; of a Temporal IR one, its expression as canonical JSON without places; with, so normalized, each module constant, function and `Pure` operator it reads, transitively. Layout and comments do not change it."
+                    "description": "SHA-256, in hex, of the clause normalized: of a Python one, its syntax tree without places, its lambda's parameters numbered; of a Temporal IR one, its expression as canonical JSON without places; with the name of each module constant, function and `Pure` operator it reads, transitively, each of which is a clause of its own (`global`, `helper`, `pure`). Layout and comments do not change it."
                   }
                 }
               }
             },
+            "digests": { "type": "integer", "description": "The version of the clauses' digests: `tanny diff` compares the clauses of two reports only when it is the same. 2; absent in reports of Tanny 0.8.0 and older, version 1." },
             "constants": {
               "type": "object",
               "description": "Each constant of the specification checked, by name, with the value the model gives it, its default's where it gives none, as the source language prints it; absent if none, and in reports of Tanny 0.7.0 and older.",

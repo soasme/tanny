@@ -179,7 +179,12 @@ clause in `checked.clauses` (see [JSON Output](#json-output)):
   left out of `Model(actions=[...])`, and not each clause or domain of
   it.
 - `changes <kind> of <action>`: a clause edited, as `changes ensures of
-  bump`, `changes invariant small` or `changes state_constraint`.
+  bump`, `changes invariant small` or `changes state_constraint`;
+  `changes action withdraw` for an action's predicate or body edited.
+- `changes <kind> <name> (now <new name>)`: a clause renamed and edited.
+- `changes helper <function>`, `changes global <constant>`, `changes pure
+  <operator>`: what clauses or action bodies read, edited, named once
+  however many read it.
 - `changes constant <name>`: a constant's value changed, as the model's
   `constants` gives it or, where it gives none, its default.
 - `adds <kind> to <action>`: a precondition new, which narrows what is
@@ -196,24 +201,32 @@ lambda's parameters numbered; of a Temporal IR clause, its expression as
 canonical JSON, with no place. So layout, comments, a lambda's parameter
 renamed or a lambda moved into a function of its own change nothing. The
 digest holds, too, what the clause reads, transitively and each once
-however the calls cycle: of Python, each module constant, function and
-`Pure` operator, resolved as the translation resolves the name; of Temporal
-IR, each operator and function it applies. So `N = 3` made `N = 30`, or a
-helper edited, names each clause that reads it, as `changes invariant
-small`; a `Pure` operator is a clause of its own too (`changes pure
-total`), and a refinement's digest holds what the specification refined
+however the calls cycle, by name: of Python, each module constant,
+function and `Pure` operator, resolved as the translation resolves the
+name; of Temporal IR, each operator and function it applies. Each of those
+is a clause of its own, `global`, `helper` or `pure`, with a digest of its
+own source: so `N = 3` made `N = 30` names `changes global specs.limits.N`,
+and a helper edited names `changes helper specs.limits.room`, once, not
+each clause that reads it. An action's digest is of its `Action`
+predicate and its body, which an invariant, a `Cover` or a refinement
+checks. A refinement's digest holds what the specification refined
 checks.
 
 A clause renamed, its digest now another name's of the same kind and the
-same action or function, checks no less, and is not named; renamed and
-edited, it is the old one dropped. A function none of whose clauses is
+same action or function, checks no less, and is not named. Renamed and
+edited, where it is the one name of its kind and owner gone and the one
+new, it is named changed, with its new name. A function none of whose clauses is
 left, as one no longer called or one whose calls its body now runs, not
 its contract, is not named either, nor are its domains: the calls checked
 by its contract are gone. A clause that only checks more is not named: an
 `Invariant`, `ActionInvariant`, `Property`, `Ensures` or `Cover` added, or
-a `Requires` dropped. An action's body is in no digest: an edit of it is
-checked against its clauses, not named. A report of Tanny 0.7.0 or older
-records no clauses and no constants: against one, none of these is named.
+a `Requires` dropped; neither is a helper, global or operator no longer
+read, as the clause that read it is named. A report of Tanny 0.7.0 or
+older records no clauses and no constants: against one, none of these is
+named. Digests are compared only between reports whose `checked.digests`
+is the same: those of Tanny 0.8.0 and older are version 1, and this one's
+2. Against a report of another, no clause is compared, and `tanny diff`
+says so on stderr: check the base again with the same Tanny.
 
 It exits `0` when there is nothing to name, `1` when there
 is, and `2` when a report cannot be read. In CI, check the base branch and
@@ -559,7 +572,7 @@ With `--json`, `tanny check` prints a single JSON object to stdout (formal JSON 
 | `verdicts[].warnings` | `string[]` | Deduplicated warning codes associated with the model. |
 | `verdicts[].trace` | `string[]` | Counterexample steps in Python syntax (`FAIL` only; empty otherwise). |
 | `verdicts[].steps` | `object[]`, absent if empty | The counterexample as Temporal IR values (temporal-typing docs/ir.md §2), of a Python model as of an IR one: each step's `action` (`null` for the initial state), its `args` and the `state` after it. A Python `tuple[T, ...]` and `list[T]` are each a `seq`, a `set` and `frozenset` a `set`, a `dict` a `map`, a `ModelValue` a `model`, and `None` `null`: the replay reads which one from the class's annotations. A front-end reads it back to replay the trace as a test. Absent when a value of the trace is not an IR value. |
-| `verdicts[].checked` | `object`, `PASS` only | What the `PASS` checked: `states`, the `domains` by `action.parameter` (and `function.parameter`, `function.return` for a call by contract) with each value as the source language prints it, whether a state constraint `bounded` the search, the `symmetry` sets applied, the `trusted` functions, `Opaque()` ones, whose contracts it took unchecked (absent if none), and, absent if none, the lines of action bodies no reachable state runs, `unreached`, sorted, as `file:line`; whether it checks deadlock, `check_deadlock`; its `clauses`, each clause it checks, action it takes and contract its calls are taken by: a `kind`, the action or function it is `of`, its `name`, and a `digest` that its layout and comments do not change, of it and what it reads (see [`tanny diff`](#tanny-diff)); and its `constants`, each constant's value by name, absent if none. `tanny diff` compares it. |
+| `verdicts[].checked` | `object`, `PASS` only | What the `PASS` checked: `states`, the `domains` by `action.parameter` (and `function.parameter`, `function.return` for a call by contract) with each value as the source language prints it, whether a state constraint `bounded` the search, the `symmetry` sets applied, the `trusted` functions, `Opaque()` ones, whose contracts it took unchecked (absent if none), and, absent if none, the lines of action bodies no reachable state runs, `unreached`, sorted, as `file:line`; whether it checks deadlock, `check_deadlock`; its `clauses`, each clause it checks, action it takes and contract its calls are taken by: a `kind`, the action or function it is `of`, its `name`, and a `digest` that its layout and comments do not change, of it and the names of what it reads (see [`tanny diff`](#tanny-diff)); `digests`, the version of the digests; and its `constants`, each constant's value by name, absent if none. `tanny diff` compares it. |
 
 ### Translate Schema (`v1`)
 
