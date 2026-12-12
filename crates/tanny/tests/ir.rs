@@ -470,3 +470,22 @@ fn a_call_by_contract_in_a_loop_of_a_document_is_refused() {
     assert_eq!(code, Some(2), "{text}");
     assert!(text.contains("ERROR by_contract.ts::byContract  unsupported: "), "{text}");
 }
+
+#[test]
+fn a_primed_bool_tested_for_its_truth_is_assigned() {
+    // door.json's open_it as `open'`, close as `not open'` (#9)
+    let doc = std::fs::read_to_string(fixture("door.json")).unwrap();
+    let mut json: serde_json::Value = serde_json::from_str(&doc).unwrap();
+    let primed = serde_json::json!({"k": "var", "name": "open", "primed": true});
+    for (i, expr) in [(0, primed.clone()), (1, serde_json::json!({"k": "op", "op": "not", "args": [primed]}))] {
+        let action = &mut json["specs"][0]["actions"][i];
+        action["body"] = serde_json::Value::Null;
+        action["pred"] = serde_json::json!({"expr": expr, "at": [0, 11, 16]});
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("door.json");
+    std::fs::write(&path, json.to_string()).unwrap();
+    let (code, text) = check(&path, &[]);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(text.contains("PASS door.rs::door_model  2 states"), "{text}");
+}

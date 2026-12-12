@@ -219,8 +219,33 @@ impl<'p> T<'p> {
 
     /// An expression's truth, as Python tests it.
     pub(crate) fn truth(&self, cx: &Cx, e: &Expr) -> Result<String> {
+        if let Some(t) = self.chosen(cx, e, true)? {
+            return Ok(t);
+        }
         let (t, ty) = self.expr(cx, e)?;
         self.test(cx, e, &t, &ty)
+    }
+
+    /// Where a step is chosen, a primed bool field tested for its truth, as
+    /// `prime(s.on)` or `not prime(s.on)`, is `v_on' = TRUE` or `= FALSE`:
+    /// TLC assigns a primed variable only by an `=` or a `\in`.
+    fn chosen(&self, cx: &Cx, e: &Expr, holds: bool) -> Result<Option<String>> {
+        if !cx.chooses || !self.primed_field(cx, e) {
+            return Ok(None);
+        }
+        let (t, ty) = self.expr(cx, e)?;
+        Ok(is_bool(&ty).then(|| format!("({t} = {})", if holds { "TRUE" } else { "FALSE" })))
+    }
+
+    /// `prime(s.x)`: a state's field in the next state.
+    fn primed_field(&self, cx: &Cx, e: &Expr) -> bool {
+        matches!(
+            e,
+            Expr::Call(c)
+                if matches!(&*c.func, Expr::Name(n) if self.program.lib(&cx.path, n.id.as_str()) == Some("prime"))
+                    && c.arguments.args.len() == 1
+                    && is_field(&c.arguments.args[0])
+        )
     }
 
     /// Python's truth of `t`, a value of `ty`, as a boolean.
@@ -307,7 +332,10 @@ impl<'p> T<'p> {
             Expr::Name(n) => self.name(cx, e, n.id.as_str()),
             Expr::Attribute(a) => self.attribute(cx, e, a),
             Expr::UnaryOp(u) => match u.op {
-                UnaryOp::Not => Ok((format!("~({})", self.truth(cx, &u.operand)?), Type::Bool)),
+                UnaryOp::Not => match self.chosen(cx, &u.operand, false)? {
+                    Some(t) => Ok((t, Type::Bool)),
+                    None => Ok((format!("~({})", self.truth(cx, &u.operand)?), Type::Bool)),
+                },
                 UnaryOp::USub => Ok((format!("(-{})", self.int(cx, &u.operand)?), Type::Int)),
                 UnaryOp::UAdd => Ok((self.int(cx, &u.operand)?, Type::Int)),
                 UnaryOp::Invert => Err(self.unsupported(cx, e, "~ is not supported: write -x - 1")),
@@ -698,7 +726,11 @@ impl<'p> T<'p> {
     }
 
     fn boolop(&self, cx: &Cx, b: &ast::ExprBoolOp) -> Result<(String, Type)> {
-        let parts: Vec<(String, Type)> = b.values.iter().map(|v| self.expr(cx, v)).collect::<Result<_>>()?;
+        let part = |v: &Expr| match self.chosen(cx, v, true)? {
+            Some(t) => Ok((t, Type::Bool)),
+            None => self.expr(cx, v),
+        };
+        let parts: Vec<(String, Type)> = b.values.iter().map(part).collect::<Result<_>>()?;
         if parts.iter().all(|(_, t)| is_bool(t) || any(t)) && (b.op == BoolOp::And || cx.temporal || cx.chooses) {
             let op = if b.op == BoolOp::And { " /\\ " } else { " \\/ " };
             return Ok((format!("({})", parts.iter().map(|p| p.0.as_str()).collect::<Vec<_>>().join(op)), Type::Bool));
@@ -787,15 +819,7 @@ impl<'p> T<'p> {
             CmpOp::In | CmpOp::NotIn => {
                 // a state's field (or primed field) reads with no failure: then a set,
                 // which TLC enumerates, as Init's s.hr in range(1, 13) and Action's prime(s.x) in (...) must be
-                let is_field = |x: &Expr| matches!(x, Expr::Attribute(attr) if matches!(&*attr.value, Expr::Name(_)));
-                let primed_field = matches!(
-                    l,
-                    Expr::Call(c)
-                        if matches!(&*c.func, Expr::Name(n) if self.program.lib(&cx.path, n.id.as_str()) == Some("prime"))
-                            && c.arguments.args.len() == 1
-                            && is_field(&c.arguments.args[0])
-                );
-                let field = is_field(l) || primed_field;
+                let field = is_field(l) || self.primed_field(cx, l);
                 let t = match bt.bare() {
                     Type::Seq { .. } if field => format!("({a} \\in PyElems({b}))"),
                     Type::Seq { .. } => format!("PyIn({a}, {b})"),
@@ -1534,6 +1558,11 @@ fn a_value(ty: &Type) -> String {
         Type::Model(n) => format!("a {n}"),
         _ => "a value of another type".into(),
     }
+}
+
+/// `s.x`: a state's field.
+fn is_field(e: &Expr) -> bool {
+    matches!(e, Expr::Attribute(attr) if matches!(&*attr.value, Expr::Name(_)))
 }
 
 /// Python's truth of a value of a type, if TLA⁺ can test it.

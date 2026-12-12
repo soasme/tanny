@@ -458,10 +458,13 @@ impl<'d> T<'d> {
         Ok(match op {
             "not" => {
                 n(1)?;
-                format!("~({})", a(0)?)
+                self.truth(cx, &args[0], false)?
             }
-            "and" => bin("/\\")?,
-            "or" => bin("\\/")?,
+            "and" | "or" => {
+                n(2)?;
+                let f = if op == "and" { "/\\" } else { "\\/" };
+                format!("({} {f} {})", self.truth(cx, &args[0], true)?, self.truth(cx, &args[1], true)?)
+            }
             "implies" => bin("=>")?,
             "eq" | "ne" => {
                 n(2)?;
@@ -860,7 +863,20 @@ impl<'d> T<'d> {
     // -----------------------------------------------------------------
 
     fn pred(&self, cx: &Cx, p: &Pred) -> Result<String> {
-        self.expr(cx, &p.expr)
+        self.truth(cx, &p.expr, true)
+    }
+
+    /// A predicate, or an operand of its `and`, `or` or `not`: a primed
+    /// variable tested is `v' = TRUE` or `= FALSE`, as TLC assigns one only by
+    /// an `=` or a `\in`.
+    fn truth(&self, cx: &Cx, e: &Expr, holds: bool) -> Result<String> {
+        let t = self.expr(cx, e)?;
+        Ok(match (e, holds) {
+            (Expr::Var { primed: true, .. }, true) => format!("({t} = TRUE)"),
+            (Expr::Var { primed: true, .. }, false) => format!("({t} = FALSE)"),
+            (_, true) => t,
+            (_, false) => format!("~({t})"),
+        })
     }
 
     fn where_on(&self, spec: Option<&'d Spec>, w: &Where, tla: &str) -> Result<String> {

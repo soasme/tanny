@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Read a module's statements under `if TYPE_CHECKING:`, and in a `try` whose `except ImportError:` stands in for its imports, as a type checker does: a library that keeps temporal_typing optional imports it so, and its models were not found, with nothing printed and exit 0 (#8).
+- Translate a primed bool tested for its truth in an action, `prime(s.on)` or `not prime(s.on)`, as `v_on' = TRUE` or `= FALSE`: it was `ERROR internal`, TLC not assigning the variable (#9). A Temporal IR document's too.
+
 ## 0.11.0
 
 - Add `tanny check --itf DIR`: write each `FAIL`'s trace to `DIR/<file>.<model>.itf.json` in ITF, the trace format of Apalache and Quint, which the `itf` crate and the ITF trace viewer read. Each state also holds Quint's `mbt::actionTaken` and `mbt::nondetPicks`, for a model-based test to drive the implementation by; a lasso's `back to state N` is its `loop`.

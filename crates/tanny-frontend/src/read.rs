@@ -83,6 +83,34 @@ fn size(v: &Value) -> usize {
 }
 
 /// A function's body after its docstring.
+/// A module's statements as a type checker reads them: those under `if
+/// TYPE_CHECKING:` (not its `else`), and those a `try` runs when its imports
+/// succeed (not the `except ImportError:` that stands in for them), are the
+/// module's own.
+fn guarded(body: impl IntoIterator<Item = Stmt>) -> Vec<Stmt> {
+    let checking = |e: &Expr| match e {
+        Expr::Name(n) => n.id.as_str() == "TYPE_CHECKING",
+        Expr::Attribute(a) => a.attr.id.as_str() == "TYPE_CHECKING",
+        _ => false,
+    };
+    let named = |e: &Expr| matches!(e, Expr::Name(n) if matches!(n.id.as_str(), "ImportError" | "ModuleNotFoundError"));
+    let import_error = |h: &ast::ExceptHandler| {
+        let ast::ExceptHandler::ExceptHandler(h) = h;
+        match h.type_.as_deref() {
+            Some(Expr::Tuple(t)) => t.elts.iter().all(named),
+            Some(e) => named(e),
+            None => false,
+        }
+    };
+    body.into_iter()
+        .flat_map(|s| match s {
+            Stmt::If(i) if checking(&i.test) => guarded(i.body),
+            Stmt::Try(t) if !t.handlers.is_empty() && t.handlers.iter().all(import_error) => guarded(t.body.into_iter().chain(t.orelse)),
+            s => vec![s],
+        })
+        .collect()
+}
+
 fn docstring_dropped(body: &[Stmt]) -> &[Stmt] {
     match body {
         [Stmt::Expr(e), rest @ ..] if matches!(&*e.value, Expr::StringLiteral(_)) => rest,
@@ -357,7 +385,7 @@ impl Reader {
             Ok(mut body) => {
                 let undefined = crate::undefined::undefined(&body);
                 unquote(&source, &mut body);
-                (body, undefined)
+                (guarded(body), undefined)
             }
             Err((at, message)) => {
                 let lc = index.line_column(at, &source);
