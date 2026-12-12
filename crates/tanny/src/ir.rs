@@ -310,6 +310,33 @@ impl Show for IrShow {
         let ty = self.params.iter().find(|(a, _)| a == action).and_then(|(_, ps)| ps.iter().find(|(p, _)| p == param)).map(|(_, t)| t);
         serde_json::to_value(self.decode(v, ty)).ok()
     }
+    fn tla_of(&self, v: &Value) -> Option<Tla> {
+        Some(self.to_tla(v))
+    }
+    fn fits(&self, index: usize, v: &Value) -> bool {
+        self.types.get(index).is_none_or(|t| fits(t, v))
+    }
+}
+
+/// Whether an IR value is one of type `ty` (docs/ir.md §2).
+fn fits(ty: &Type, v: &Value) -> bool {
+    let all = |xs: &[Value], t: &Type| xs.iter().all(|x| fits(t, x));
+    match (ty, v) {
+        (Type::Union { of, .. }, v) => of.iter().any(|t| fits(t, v)),
+        (Type::Var { .. }, _) => true,
+        (Type::Literal { of, .. }, v) => of.contains(v),
+        (Type::Int { .. }, Value::Int(_)) | (Type::Bool { .. }, Value::Bool(_)) | (Type::Str { .. }, Value::Str(_)) => true,
+        (Type::None { .. }, Value::None(())) => true,
+        (Type::Seq { of, .. }, Value::Tagged(Tagged::Seq(xs))) => all(xs, of),
+        (Type::Tuple { of, .. }, Value::Tagged(Tagged::Tuple(xs))) => of.len() == xs.len() && of.iter().zip(xs).all(|(t, x)| fits(t, x)),
+        (Type::Set { of, .. }, Value::Tagged(Tagged::Set(xs))) => all(xs, of),
+        (Type::Map { key, value, .. }, Value::Tagged(Tagged::Map(kvs))) => kvs.iter().all(|(k, x)| fits(key, k) && fits(value, x)),
+        (Type::Sort { name }, Value::Tagged(Tagged::Model(s, _))) => s == name,
+        (Type::Variants { cases, .. }, Value::Tagged(Tagged::Variant(tag, xs))) => {
+            cases.iter().any(|c| &c.tag == tag && c.of.len() == xs.len() && c.of.iter().zip(xs).all(|(t, x)| fits(t, x)))
+        }
+        _ => false,
+    }
 }
 
 impl IrShow {
@@ -369,28 +396,28 @@ impl IrShow {
 
     /// A domain as the verdict shows it: a run of integers as `lo..hi`.
     fn value(&self, v: &Value, ty: Option<&Type>) -> String {
-        let to_tla = |v: &Value| -> Tla {
-            fn go(v: &Value, mvs: &[(String, Value)]) -> Tla {
-                match v {
-                    Value::None(()) => Tla::Model("None".into()),
-                    Value::Bool(b) => Tla::Bool(*b),
-                    Value::Int(i) => Tla::Int(*i),
-                    Value::Str(s) => Tla::Str(s.clone()),
-                    Value::Tagged(Tagged::Tuple(xs) | Tagged::Seq(xs)) => Tla::Tuple(xs.iter().map(|x| go(x, mvs)).collect()),
-                    Value::Tagged(Tagged::Set(xs)) => Tla::Set(xs.iter().map(|x| go(x, mvs)).collect()),
-                    Value::Tagged(Tagged::Map(kvs)) => Tla::Function(kvs.iter().map(|(k, v)| (go(k, mvs), go(v, mvs))).collect()),
-                    Value::Tagged(Tagged::Model(..)) => {
-                        Tla::Model(mvs.iter().find(|(_, m)| m == v).map(|(n, _)| n.clone()).unwrap_or_default())
-                    }
-                    Value::Tagged(Tagged::Variant(tag, xs)) => Tla::Function(vec![
-                        (Tla::Str("of".into()), Tla::Tuple(xs.iter().map(|x| go(x, mvs)).collect())),
-                        (Tla::Str("tag".into()), Tla::Str(tag.clone())),
-                    ]),
-                }
+        self.tla(&self.to_tla(v), ty)
+    }
+
+    /// An IR value as TLA⁺ holds it (docs/ir.md §2). A model value the
+    /// model has none of is the one it would be.
+    fn to_tla(&self, v: &Value) -> Tla {
+        let all = |xs: &[Value]| xs.iter().map(|x| self.to_tla(x)).collect();
+        match v {
+            Value::None(()) => Tla::Model("None".into()),
+            Value::Bool(b) => Tla::Bool(*b),
+            Value::Int(i) => Tla::Int(*i),
+            Value::Str(s) => Tla::Str(s.clone()),
+            Value::Tagged(Tagged::Tuple(xs) | Tagged::Seq(xs)) => Tla::Tuple(all(xs)),
+            Value::Tagged(Tagged::Set(xs)) => Tla::Set(all(xs)),
+            Value::Tagged(Tagged::Map(kvs)) => Tla::Function(kvs.iter().map(|(k, x)| (self.to_tla(k), self.to_tla(x))).collect()),
+            Value::Tagged(Tagged::Model(sort, name)) => {
+                Tla::Model(self.model_values.iter().find(|(_, m)| m == v).map_or_else(|| format!("{sort}_{name}"), |(n, _)| n.clone()))
             }
-            go(v, &self.model_values)
-        };
-        self.tla(&to_tla(v), ty)
+            Value::Tagged(Tagged::Variant(tag, xs)) => {
+                Tla::Function(vec![(Tla::Str("of".into()), Tla::Tuple(all(xs))), (Tla::Str("tag".into()), Tla::Str(tag.clone()))])
+            }
+        }
     }
 
     /// A TLA⁺ value as the source language prints the value it stands for.

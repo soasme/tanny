@@ -150,11 +150,13 @@ pub(crate) fn diagnostic(d: &Diagnostic) -> String {
 
 /// Check each selected model, telling `each` its verdict as soon as it is found.
 /// How a check searches a model's states: every one, with `workers`
-/// processes, or random behaviors, as `simulate` says.
+/// processes; random behaviors, as `simulate` says; or the behaviors with
+/// the states of a trace of the implementation, `trace`.
 #[derive(Debug, Clone, Default)]
 pub struct Search {
     pub workers: u32,
     pub simulate: Option<manyan::Simulate>,
+    pub trace: Option<PathBuf>,
 }
 
 impl Search {
@@ -166,12 +168,18 @@ impl Search {
             (now.as_nanos() % i64::MAX as u128) as i64
         };
         let simulate = behaviors.map(|behaviors| manyan::Simulate { behaviors, depth, seed: Some(seed.unwrap_or_else(clock)) });
-        Search { workers, simulate }
+        Search { workers, simulate, trace: None }
     }
 
-    /// Every state: a function's contract is checked so, simulating or not.
+    /// The behaviors with the states of the trace at `path`.
+    pub fn validating(self, path: Option<PathBuf>) -> Search {
+        Search { trace: path, ..self }
+    }
+
+    /// Every state: a function's contract is checked so, simulating,
+    /// validating a trace or not.
     pub(crate) fn every(&self) -> Search {
-        Search { workers: self.workers, simulate: None }
+        Search { workers: self.workers, simulate: None, trace: None }
     }
 }
 
@@ -205,7 +213,7 @@ pub fn check_report(
 }
 
 pub fn check(args: &CheckArgs) -> ExitCode {
-    let search = Search::simulating(args.workers, args.simulate, args.depth, args.seed);
+    let search = Search::simulating(args.workers, args.simulate, args.depth, args.seed).validating(args.trace.clone());
     let report = check_report(&args.paths, &args.root, &args.model, &search, |v| {
         if !args.json && !(args.quiet && v.verdict == "PASS") {
             println!("{}", v.line());
@@ -429,6 +437,11 @@ pub(crate) trait Show {
     fn ir_var(&self, index: usize, v: &Tla) -> Option<serde_json::Value>;
     /// The argument `param` of the action `action` as an IR value.
     fn ir_arg(&self, action: &str, param: &str, v: &Tla) -> Option<serde_json::Value>;
+    /// An IR value as TLA⁺ holds it, none where the language has no such
+    /// value. A model value the model has none of is the one it would be.
+    fn tla_of(&self, v: &tanny_ir::ir::Value) -> Option<Tla>;
+    /// Whether an IR value is one of the type of the variable at `index`.
+    fn fits(&self, index: usize, v: &tanny_ir::ir::Value) -> bool;
 }
 
 struct PythonShow {
@@ -450,6 +463,56 @@ impl Show for PythonShow {
     fn ir_arg(&self, action: &str, param: &str, v: &Tla) -> Option<serde_json::Value> {
         let ty = self.params.iter().find(|(a, _)| a == action).and_then(|(_, ps)| ps.iter().find(|(p, _)| p == param)).map(|(_, t)| t);
         serde_json::to_value(ir(&self.t, v, ty.unwrap_or(&Type::Union(Vec::new())))?).ok()
+    }
+    fn tla_of(&self, v: &tanny_ir::ir::Value) -> Option<Tla> {
+        use tanny_ir::ir::{Tagged, Value as Ir};
+        let all = |xs: &[Ir]| xs.iter().map(|x| self.tla_of(x)).collect::<Option<Vec<_>>>();
+        Some(match v {
+            Ir::None(()) => Tla::Model("None".into()),
+            Ir::Bool(b) => Tla::Bool(*b),
+            Ir::Int(i) => Tla::Int(*i),
+            Ir::Str(s) => Tla::Str(s.clone()),
+            Ir::Tagged(Tagged::Tuple(xs) | Tagged::Seq(xs)) => Tla::Tuple(all(xs)?),
+            Ir::Tagged(Tagged::Set(xs)) => Tla::Set(all(xs)?),
+            Ir::Tagged(Tagged::Map(kvs)) => {
+                Tla::Function(kvs.iter().map(|(k, x)| Some((self.tla_of(k)?, self.tla_of(x)?))).collect::<Option<_>>()?)
+            }
+            Ir::Tagged(Tagged::Model(sort, name)) => Tla::Model(
+                self.t
+                    .model_values
+                    .iter()
+                    .find(|(_, m)| matches!(m, Value::Model { sort: s, name: n } if s == sort && n == name))
+                    .map_or_else(|| format!("{sort}_{name}"), |(tla, _)| tla.clone()),
+            ),
+            Ir::Tagged(Tagged::Variant(..)) => return None,
+        })
+    }
+    fn fits(&self, index: usize, v: &tanny_ir::ir::Value) -> bool {
+        fits(&self.t.variables[index].2, v)
+    }
+}
+
+/// Whether an IR value is a Python value of type `ty`.
+fn fits(ty: &Type, v: &tanny_ir::ir::Value) -> bool {
+    use tanny_ir::ir::{Tagged, Value as Ir};
+    let all = |xs: &[Ir], t: &Type| xs.iter().all(|x| fits(t, x));
+    match (ty.bare(), v) {
+        (Type::Union(ts), _) if ts.is_empty() => true,
+        (Type::Union(ts), v) => ts.iter().any(|t| fits(t, v)),
+        (Type::Var(_), _) => true,
+        (Type::Literal(ls), v) => ls.iter().any(|l| match (l, v) {
+            (Value::Bool(a), Ir::Bool(b)) => a == b,
+            (Value::Int(a), Ir::Int(b)) => a == b,
+            (Value::Str(a), Ir::Str(b)) => a == b,
+            (Value::None, Ir::None(())) => true,
+            _ => false,
+        }),
+        (Type::Int, Ir::Int(_)) | (Type::Bool, Ir::Bool(_)) | (Type::Str, Ir::Str(_)) | (Type::None, Ir::None(())) => true,
+        (Type::Seq { elem, .. } | Type::Values(elem), Ir::Tagged(Tagged::Seq(xs) | Tagged::Tuple(xs))) => all(xs, elem),
+        (Type::Set { elem, .. }, Ir::Tagged(Tagged::Set(xs))) => all(xs, elem),
+        (Type::Dict(k, t), Ir::Tagged(Tagged::Map(kvs))) => kvs.iter().all(|(a, b)| fits(k, a) && fits(t, b)),
+        (Type::Model(sort), Ir::Tagged(Tagged::Model(s, _))) => s == sort,
+        _ => false,
     }
 }
 
@@ -490,6 +553,9 @@ impl Job {
 pub(crate) fn judged(v: &mut Verdict, t: &Job, search: &Search) {
     if let Some(sim) = &search.simulate {
         return simulated(v, t, sim);
+    }
+    if let Some(path) = &search.trace {
+        return crate::validate::validated(v, t, path);
     }
     let workers = search.workers;
     // the run that marks what it reaches: a Cover is checked only there
@@ -590,7 +656,7 @@ fn run(t: &Job, workers: u32) -> Result<manyan::Outcome, String> {
     run_with(t, &Options { check_deadlock: t.check_deadlock, workers, ..Options::default() })
 }
 
-fn run_with(t: &Job, options: &Options) -> Result<manyan::Outcome, String> {
+pub(crate) fn run_with(t: &Job, options: &Options) -> Result<manyan::Outcome, String> {
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
     let write = |name: &str, text: &str| std::fs::write(dir.path().join(name), text).map_err(|e| e.to_string());
     write(&format!("{}.tla", t.prelude.0), t.prelude.1)?;
@@ -767,7 +833,7 @@ fn tanny_message(output: &str) -> Option<Vec<String>> {
     Some(rest[..end].split('|').skip(1).map(str::to_string).collect())
 }
 
-fn judge(v: &mut Verdict, t: &Job, o: &manyan::Outcome) {
+pub(crate) fn judge(v: &mut Verdict, t: &Job, o: &manyan::Outcome) {
     v.trace = trace(t, o);
     v.steps = steps(t, o);
     v.loop_to = o.loop_to;
@@ -924,7 +990,7 @@ fn first_error(output: &str) -> String {
 }
 
 /// A domain as a verdict shows it: consecutive integers as a range.
-fn domain(vs: &[String]) -> String {
+pub(crate) fn domain(vs: &[String]) -> String {
     let ints: Option<Vec<i64>> = vs.iter().map(|v| v.parse().ok()).collect();
     if let Some(is) = ints
         && is.len() > 2
@@ -936,7 +1002,7 @@ fn domain(vs: &[String]) -> String {
 }
 
 /// The counterexample, in the source language's terms.
-fn trace(t: &Job, o: &manyan::Outcome) -> Vec<String> {
+pub(crate) fn trace(t: &Job, o: &manyan::Outcome) -> Vec<String> {
     let mut out = Vec::new();
     for (i, state) in o.states.iter().enumerate() {
         let step = o.actions.get(i).map(|a| action(t, a)).unwrap_or_default();
@@ -956,7 +1022,7 @@ fn trace(t: &Job, o: &manyan::Outcome) -> Vec<String> {
 }
 
 /// The trace as IR values: none unless every value is one.
-fn steps(t: &Job, o: &manyan::Outcome) -> Vec<Step> {
+pub(crate) fn steps(t: &Job, o: &manyan::Outcome) -> Vec<Step> {
     let mut out = Vec::new();
     for (i, state) in o.states.iter().enumerate() {
         let (action, mut args) = (None, serde_json::Map::new());

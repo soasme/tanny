@@ -86,6 +86,7 @@ tanny check [OPTIONS] <PATHS>...
 | `--simulate <BEHAVIORS>` | *(off)* | Check this many random behaviors instead of every state: see [Simulation](#simulation). |
 | `--depth <STEPS>` | `100` | With `--simulate`, the steps in each behavior. |
 | `--seed <SEED>` | *(random)* | With `--simulate`, the seed the behaviors are chosen by. The verdict names the seed used, so a run can be repeated. |
+| `--trace <FILE>` | *(none)* | Check that a trace of the implementation, its states in `FILE`, is a behavior of each model, instead of checking the model: see [Trace validation](#trace-validation). Not with `--simulate`. |
 
 Examples:
 
@@ -104,6 +105,9 @@ tanny check --json examples/
 
 # A model too large to check whole: 10000 random behaviors of 50 steps
 tanny check --simulate 10000 --depth 50 examples/two_phase_commit.py
+
+# Whether the states the implementation logged are a behavior of the model
+tanny check -m impl_model --trace run.ndjson examples/die_hard.py
 ```
 
 #### ITF traces
@@ -169,6 +173,54 @@ verdict says so (`properties and covers unchecked`). The contract of a
 function calls are taken by (`by_contract=[f]`) is checked whole first,
 as without `--simulate`. Nor does it name actions never taken or lines
 never run. The same seed, model and options give the same behaviors.
+
+#### Trace validation
+
+A model checked says what the implementation may do; whether it does
+what the model says is another question, which a trace of it answers,
+as MongoDB, Azure CCF and etcd check their systems' logs against their
+specs. `--trace FILE` takes the states the implementation logged as it
+ran, and checks that the model has a behavior with those states, by
+Manyan's `-validateTrace`:
+
+```text
+$ cat run.ndjson
+{"small": 0, "big": 0}
+{"big": 5}
+{"small": 3, "big": 2}
+{"big": 4}
+$ tanny check -m impl_model --trace run.ndjson examples/die_hard.py
+FAIL examples/die_hard.py::impl_model  trace: no step of the model from the trace's first 3 states reaches its state 4, big=4
+    1. init: small=0, big=0
+    2. fill_big(): small=0, big=5
+    3. pour_big_to_small(): small=3, big=2
+```
+
+`FILE` is ndJSON, a state a line, or one JSON array of them. Each state
+is an object of some of the model's variables, by their names in the
+source, or none: `{}` is any state a step reaches. A value is in
+Temporal IR, as a `FAIL`'s `steps` give it in the JSON (`{"set": [1, 2]}`,
+`{"map": [[1, {"model": ["Proc", "p1"]}]]}`, `null` for `None`), and must
+be one of its variable's type. A field from `#` on, or of a name with
+`::`, as ITF's `#meta` and Quint's `mbt::actionTaken`, is no variable.
+
+The first state must be an initial state of the model, and each state
+after it a step of an action from the one before: a state logged twice
+in a row is a step only where an action leaves the state as it was. The
+actions take their arguments from the model's domains, so a step with
+an argument outside them is no step of the model; the `FAIL` names the
+domains. The model's invariants, properties, constraints and symmetry
+are not applied: a trace is checked against the behaviors, past any
+bound the model sets for checking.
+
+The verdict is `PASS` where the model has such a behavior, else `FAIL`
+of kind `trace`: where its first state is no initial state, `no initial
+state is the trace's state 1, ...`; else the behavior of the model with
+the trace's longest prefix of states, as its trace, and the trace's next
+state, which no step from it reaches. A model whose own steps fail on
+the way, as a `runtime` error in an action from a state of the trace,
+has that `FAIL`. A trace Tanny cannot read, or with a value of the wrong
+type for its variable, is an `ERROR` of kind `bad-trace`.
 
 ### `tanny translate`
 
@@ -561,6 +613,7 @@ A specification obligation was violated. The output shows `FAIL <file>::<model> 
 | `conformance` | A method body disagreed with its `Action` predicate (`predicate`), `Ensures` postcondition (`ensures`), `Modifies` frame (`frame <var>`), or return-type `Where` (`result`). |
 | `assertion` | A Python `assert` statement inside a method body evaluated to false (`assert at line <N>`). |
 | `runtime` | A Python runtime error occurred while evaluating a method body or expression (e.g., division/modulo by zero, index out of range, `KeyError`, popping an empty list). |
+| `trace` | With `--trace`, the trace is no behavior of the model: see [Trace validation](#trace-validation). |
 
 ### `ERROR`
 

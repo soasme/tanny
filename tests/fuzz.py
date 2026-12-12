@@ -98,8 +98,32 @@ def compare(ref: reference.Result, got: dict) -> str | None:
     return f"reference FAIL {sorted(ref.first)}, tanny FAIL {kind} {name} at trace length {length}: {got.get('detail')}"
 
 
+# a FAIL whose trace is a behavior of the model, every state of it
+BEHAVIORS = {"invariant", "deadlock", "property", "action-invariant", "refinement"}
+
+
+def validated(exe: str, path: Path, model: str, got: dict) -> str | None:
+    """None where ``tanny check --trace`` finds the states of tanny's own
+    FAIL a behavior of the model, else what it found."""
+    with tempfile.TemporaryDirectory() as tmp:
+        trace = Path(tmp) / "trace.ndjson"
+        trace.write_text("".join(json.dumps(s["state"]) + "\n" for s in got["steps"]))
+        run = subprocess.run([exe, "check", "--json", "-m", model, "--trace", str(trace), str(path)],
+                             capture_output=True, text=True, timeout=TIMEOUT, cwd=path.parent)
+    vs = json.loads(run.stdout)["verdicts"] if run.returncode in (0, 1, 2) and run.stdout.strip() else []
+    if vs and vs[0]["verdict"] == "PASS":
+        return None
+    # Manyan takes every step from each state of the trace it matches: one
+    # off the trace may fail, which the check, stopping at its FAIL, did not take
+    if vs and vs[0]["verdict"] == "FAIL" and vs[0].get("kind") in ("runtime", "assertion"):
+        return None
+    found = f"{vs[0]['verdict']} {vs[0].get('kind')}: {vs[0]['detail']}" if vs else f"exit {run.returncode}: {run.stderr[-600:]}"
+    return f"tanny's FAIL {got.get('kind')} trace is no behavior of the model by --trace: {found[:600]}"
+
+
 def judge(exe: str, path: Path, tally: Counter[str], model: str = "model") -> str | None:
-    """What differs between tanny and the reference on ``path``, if anything."""
+    """What differs between tanny and the reference on ``path``, if anything;
+    and, of a FAIL, whether its trace is a behavior of the model."""
     try:
         ref = reference.check(path, model)
     except reference.Skip as s:
@@ -107,6 +131,10 @@ def judge(exe: str, path: Path, tally: Counter[str], model: str = "model") -> st
         return None
     got = tanny(exe, path, model)
     why = compare(ref, got)
+    if why is None and got["verdict"] == "FAIL" and got.get("kind") in BEHAVIORS and got.get("steps"):
+        why = validated(exe, path, model, got)
+        if why is None:
+            tally["trace validated"] += 1
     if why is None:
         if ref.verdict != "ERROR" and got["verdict"] == "ERROR":
             tally[f"refused: {got['kind']}"] += 1

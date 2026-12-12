@@ -12,6 +12,7 @@ mod mcp;
 mod mutate;
 mod mutate_ir;
 mod skill;
+mod validate;
 
 fn main() -> ExitCode {
     let cli = Cli::parse();

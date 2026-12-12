@@ -76,7 +76,7 @@ fn tools() -> Value {
     json!([
         {
             "name": "check",
-            "description": "Model-check the Temporal Typing models in Python files or directories: a PASS, FAIL or ERROR verdict per model, with a Python counterexample on FAIL. With simulate, check random behaviors instead of every state: a violation is a FAIL, none found INCONCLUSIVE.",
+            "description": "Model-check the Temporal Typing models in Python files or directories: a PASS, FAIL or ERROR verdict per model, with a Python counterexample on FAIL. With simulate, check random behaviors instead of every state: a violation is a FAIL, none found INCONCLUSIVE. With trace, check that a trace of the implementation is a behavior of each model instead: PASS, or a FAIL that names the trace's first state no step reaches.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -86,7 +86,8 @@ fn tools() -> Value {
                     "workers": { "type": "integer", "minimum": 1, "default": 1, "description": "Worker processes expanding states per check." },
                     "simulate": { "type": "integer", "minimum": 1, "description": "Check this many random behaviors instead of every state, for a model too large to check whole." },
                     "depth": { "type": "integer", "minimum": 1, "default": 100, "description": "With simulate, the steps in each behavior." },
-                    "seed": { "type": "integer", "description": "With simulate, the seed the behaviors are chosen by; the verdict names the one used." }
+                    "seed": { "type": "integer", "description": "With simulate, the seed the behaviors are chosen by; the verdict names the one used." },
+                    "trace": { "type": "string", "description": "A trace of the implementation: ndJSON, a state a line, each an object of some of the variables' values in Temporal IR, as a FAIL's steps give them. Not with simulate." }
                 },
                 "required": ["paths"],
                 "additionalProperties": false
@@ -138,6 +139,7 @@ struct CheckInput {
     #[serde(default = "hundred")]
     depth: u64,
     seed: Option<i64>,
+    trace: Option<PathBuf>,
 }
 
 #[derive(Deserialize)]
@@ -172,8 +174,10 @@ fn call(id: Value, params: Value) -> Value {
     let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
     let result = match name {
         "check" => run(args, |i: CheckInput| {
-            let report =
-                check_report(&i.paths, &i.root, &i.models, &Search::simulating(i.workers.max(1), i.simulate, i.depth, i.seed), |_| {});
+            // a trace is the behaviors to search: none simulated
+            let simulate = i.simulate.filter(|_| i.trace.is_none());
+            let search = Search::simulating(i.workers.max(1), simulate, i.depth, i.seed).validating(i.trace);
+            let report = check_report(&i.paths, &i.root, &i.models, &search, |_| {});
             let mut lines: Vec<String> = report.verdicts.iter().map(|v| v.line()).collect();
             lines.extend(report.unread.iter().cloned());
             (lines.join("\n"), serde_json::to_value(&report))

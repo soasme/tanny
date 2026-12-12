@@ -64,6 +64,11 @@ pub struct CheckArgs {
     /// seed, the same behaviors. A random one when not given.
     #[arg(long, requires = "simulate")]
     pub seed: Option<i64>,
+    /// Check that a trace of the implementation, its states in this file,
+    /// is a behavior of each model: ndJSON, a state a line, each an object
+    /// of some of the variables' values in Temporal IR.
+    #[arg(long, value_name = "FILE", conflicts_with = "simulate")]
+    pub trace: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]

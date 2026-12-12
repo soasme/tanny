@@ -50,7 +50,7 @@
         },
         "kind": {
           "type": ["string", "null"],
-          "description": "Failure kind on FAIL (`invariant`, `action-invariant`, `property`, `assumption`, `refinement`, `contract`, `precondition`, `cover`, `deadlock`, `conformance`, `assertion`, `runtime`), diagnostic code on ERROR, or null on PASS."
+          "description": "Failure kind on FAIL (`invariant`, `action-invariant`, `property`, `assumption`, `refinement`, `contract`, `precondition`, `cover`, `deadlock`, `conformance`, `assertion`, `runtime`, and, with `--trace`, `trace`), diagnostic code on ERROR (with `--trace`, `bad-trace` for a trace Tanny cannot read), or null on PASS."
         },
         "name": {
           "type": ["string", "null"],

@@ -170,6 +170,24 @@ fn mcp_check_simulates() {
 }
 
 #[test]
+fn mcp_check_validates_a_trace() {
+    let dir = tempfile::tempdir().unwrap();
+    let passing = dir.path().join("passing.py");
+    std::fs::write(&passing, PASSING_SPEC).unwrap();
+    let trace = dir.path().join("trace.ndjson");
+    std::fs::write(&trace, "{}\n{}\n").unwrap();
+    let responses = run_mcp(&[json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": { "name": "check", "arguments": { "paths": [passing], "trace": trace } }
+    })]);
+    let v = &responses[0]["result"]["structuredContent"]["verdicts"][0];
+    assert_eq!(v["verdict"], "PASS", "{v}");
+    assert_eq!(v["detail"], "the trace's 2 states are a behavior of the model");
+}
+
+#[test]
 fn mcp_reports_invalid_requests_and_tool_arguments() {
     let responses = run_mcp(&[
         json!({ "jsonrpc": "2.0", "id": 1, "method": "unknown/method" }),
