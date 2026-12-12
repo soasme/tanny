@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.12.0
 
+- Add `tanny check --trace FILE`: check that a trace of the implementation, the states it logged as it ran, is a behavior of each model, as MongoDB, Azure CCF and etcd check their systems' logs against their specs. The trace is ndJSON or a JSON array of states, each some of the variables' values in Temporal IR, as a `FAIL`'s `steps` give them. `PASS` where the model has such a behavior; else `FAIL` of kind `trace`, with the model's behavior of the trace's longest prefix and the state no step reaches; `ERROR bad-trace` for a trace Tanny cannot read, or a value of the wrong type. The MCP `check` tool takes `trace` too. Needs Manyan 0.26.0, which reads a trace's model values inside a dict or set.
 - Read a module's statements under `if TYPE_CHECKING:`, and in a `try` whose `except ImportError:` stands in for its imports, as a type checker does: a library that keeps temporal_typing optional imports it so, and its models were not found, with nothing printed and exit 0 (#8).
 - Translate a primed bool tested for its truth in an action, `prime(s.on)` or `not prime(s.on)`, as `v_on' = TRUE` or `= FALSE`: it was `ERROR internal`, TLC not assigning the variable (#9). A Temporal IR document's too.
 
