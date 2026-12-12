@@ -1,0 +1,145 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tanny.julin.ai/schemas/check.v1.json",
+  "title": "Tanny Check Report (v1)",
+  "description": "Structured JSON output of `tanny check --json` and the `check` MCP tool.",
+  "type": "object",
+  "required": ["schema_version", "verdicts", "diagnostics", "unread"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "description": "Schema version. Additive fields may be introduced within v1; breaking changes increment this integer."
+    },
+    "verdicts": {
+      "type": "array",
+      "description": "One verdict per checked Temporal Typing Model.",
+      "items": {
+        "$ref": "#/$defs/verdict"
+      }
+    },
+    "diagnostics": {
+      "type": "array",
+      "description": "All frontend diagnostics across loaded files, formatted as `<path>:<line>:<col>: <code> <message>`.",
+      "items": { "type": "string" }
+    },
+    "unread": {
+      "type": "array",
+      "description": "Errors outside every model (for example, a file that failed to parse), formatted as `<path>:<line>:<col>: <code> <message>`.",
+      "items": { "type": "string" }
+    }
+  },
+  "$defs": {
+    "verdict": {
+      "type": "object",
+      "required": ["file", "model", "verdict", "kind", "name", "detail", "warnings", "trace"],
+      "additionalProperties": false,
+      "properties": {
+        "file": {
+          "type": "string",
+          "description": "Path to the Python file declaring the model."
+        },
+        "model": {
+          "type": "string",
+          "description": "Variable name of the Model declaration."
+        },
+        "verdict": {
+          "type": "string",
+          "enum": ["PASS", "FAIL", "ERROR", "INCONCLUSIVE"],
+          "description": "Verification outcome for the model. INCONCLUSIVE: `tanny check --simulate` found no violation in the behaviors it checked."
+        },
+        "kind": {
+          "type": ["string", "null"],
+          "description": "Failure kind on FAIL (`invariant`, `action-invariant`, `property`, `assumption`, `refinement`, `contract`, `precondition`, `cover`, `deadlock`, `conformance`, `assertion`, `runtime`, and, with `--trace`, `trace`), diagnostic code on ERROR (with `--trace`, `bad-trace` for a trace Tanny cannot read), or null on PASS."
+        },
+        "name": {
+          "type": ["string", "null"],
+          "description": "Violated clause, action, refinement part, or function name on FAIL; null otherwise."
+        },
+        "detail": {
+          "type": "string",
+          "description": "State-space summary on PASS, failure detail on FAIL, or `<path>:<line>: <message>` on ERROR."
+        },
+        "warnings": {
+          "type": "array",
+          "description": "Deduplicated warning codes attached to this model.",
+          "items": { "type": "string" }
+        },
+        "trace": {
+          "type": "array",
+          "description": "Counterexample trace steps in Python syntax (FAIL only; empty otherwise).",
+          "items": { "type": "string" }
+        },
+        "steps": {
+          "type": "array",
+          "description": "The trace as Temporal IR values (temporal-typing docs/ir.md §2): each step's action and arguments, and the state after it. A front-end reads it back to replay the trace as a test. Absent when a value of the trace is not an IR value.",
+          "items": {
+            "type": "object",
+            "required": ["action", "args", "state"],
+            "additionalProperties": false,
+            "properties": {
+              "action": { "type": ["string", "null"], "description": "The action taken; null for the initial state." },
+              "args": { "type": "object", "description": "Each argument of the action, by its parameter's name." },
+              "state": { "type": "object", "description": "Each variable after the step, by its name." }
+            }
+          }
+        },
+        "checked": {
+          "type": "object",
+          "description": "What a PASS checked (PASS only; absent otherwise). `tanny diff` compares it between two reports.",
+          "required": ["states", "domains", "bounded", "symmetry"],
+          "additionalProperties": false,
+          "properties": {
+            "states": { "type": "integer", "minimum": 0, "description": "Distinct states reached." },
+            "domains": {
+              "type": "object",
+              "description": "Each action parameter's domain, by `action.parameter`, and each domain of a call by contract, by `function.parameter` and `function.return`: every value as the source language prints it.",
+              "additionalProperties": { "type": "array", "items": { "type": "string" } }
+            },
+            "bounded": { "type": "boolean", "description": "Whether a state_constraint bounded the search." },
+            "symmetry": { "type": "array", "description": "The symmetry sets applied.", "items": { "type": "string" } },
+            "trusted": {
+              "type": "array",
+              "description": "The functions whose contracts the check took for their calls without checking them, by qualified name: Opaque() ones, contracts Opaque(f) gives a function of a module not read, and functions of other modules whose bodies Tanny cannot translate; absent when none.",
+              "items": { "type": "string" }
+            },
+            "unreached": {
+              "type": "array",
+              "description": "The lines of a Python model's action bodies that no reachable state runs, sorted, as `<path>:<line>`; absent when none.",
+              "items": { "type": "string" }
+            },
+            "check_deadlock": { "type": "boolean", "description": "Whether a reachable state that no action leaves fails the check. Absent in reports of Tanny 0.7.0 and older." },
+            "clauses": {
+              "type": "array",
+              "description": "Each clause the model checks, each action it takes, and each contract its calls are taken by, sorted by kind, `of` and `name`; absent in reports of Tanny 0.7.0 and older.",
+              "items": {
+                "type": "object",
+                "required": ["kind", "digest"],
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "description": "`init`, `assume`, `invariant`, `action-invariant`, `property`, `fairness`, `cover`, `action` (an action taken: its `Action` predicate and its body), `requires`, `ensures`, `modifies`, `where` (of a parameter, a result, a variable or a constant), `pure` (a `Pure` operator), `helper` (a function a clause or an action's body calls), `global` (a module's constant a clause or an action's body reads), `refinement` (its mapping, with what the specification refined checks), `state_constraint` or `action_constraint`."
+                  },
+                  "of": { "type": "string", "description": "The action, or the function by qualified name, it belongs to; absent for a clause of the specification or the model." },
+                  "name": { "type": "string", "description": "The clause's name, the action's, the operator's, the specification refined, or the parameter's, variable's or constant's a `where` is of (`return` for a result's); absent for an unnamed one." },
+                  "digest": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$",
+                    "description": "SHA-256, in hex, of the clause normalized: of a Python one, its syntax tree without places, its lambda's parameters numbered; of a Temporal IR one, its expression as canonical JSON without places; with the name of each module constant, function and `Pure` operator it reads, transitively, each of which is a clause of its own (`global`, `helper`, `pure`). Layout and comments do not change it."
+                  }
+                }
+              }
+            },
+            "digests": { "type": "integer", "description": "The version of the clauses' digests: `tanny diff` compares the clauses of two reports only when it is the same. 2; absent in reports of Tanny 0.8.0 and older, version 1." },
+            "constants": {
+              "type": "object",
+              "description": "Each constant of the specification checked, by name, with the value the model gives it, its default's where it gives none, as the source language prints it; absent if none, and in reports of Tanny 0.7.0 and older.",
+              "additionalProperties": { "type": "string" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

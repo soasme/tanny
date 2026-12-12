@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tanny — Model Checking for Python Specifications</title>
+<meta name="description" content="A static model checker for Python specifications written with Temporal Typing: no code executed, no JVM, Python-level counterexamples.">
+<link rel="canonical" href="https://tanny.julin.ai/">
+<link rel="icon" type="image/svg+xml" href="assets/logo.svg">
+<link rel="apple-touch-icon" sizes="180x180" href="assets/apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141413" media="(prefers-color-scheme: dark)">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Tanny">
+<meta property="og:title" content="Tanny — Model Checking for Python Specifications">
+<meta property="og:description" content="A static model checker for Python specifications written with Temporal Typing: no code executed, no JVM, Python-level counterexamples.">
+<meta property="og:url" content="https://tanny.julin.ai/">
+<meta property="og:image" content="https://tanny.julin.ai/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Tanny: A static model checker for Python specifications written with Temporal Typing.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Tanny — Model Checking for Python Specifications">
+<meta name="twitter:description" content="A static model checker for Python specifications written with Temporal Typing: no code executed, no JVM, Python-level counterexamples.">
+<meta name="twitter:image" content="https://tanny.julin.ai/assets/og.png">
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "WebSite", "name": "Tanny", "url": "https://tanny.julin.ai/", "description": "A static model checker for Python specifications written with Temporal Typing: no code executed, no JVM, Python-level counterexamples."}, {"@type": "SoftwareSourceCode", "name": "Tanny", "description": "A static model checker for Python specifications written with Temporal Typing: no code executed, no JVM, Python-level counterexamples.", "url": "https://tanny.julin.ai/", "codeRepository": "https://github.com/soasme/tanny", "programmingLanguage": "Rust", "license": "https://opensource.org/licenses/MIT", "version": "0.12.0", "author": {"@type": "Person", "name": "Ju Lin"}}]}</script>
+<script>(function(){try{var t=localStorage.getItem("docs-theme");if(t)document.documentElement.setAttribute("data-theme",t);}catch(_){}})();</script>
+<link rel="stylesheet" href="assets/docs.css">
+</head>
+<body data-root="">
+<header class="site-header">
+  <div class="header-inner">
+    <div class="header-left">
+      <button class="menu-toggle" id="menu-toggle" type="button" aria-label="Menu">&#9776;</button>
+      <a class="brand" href="index.html"><svg class="brand-mark" viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true">
+  <rect x="3" y="3" width="18" height="18" rx="2" stroke="currentColor" stroke-width="2"/>
+  <path d="M8.5 6.5v11M8.5 10h7M8.5 14h7" stroke="var(--accent)" stroke-width="1.9"/>
+</svg><span>Tanny</span><span class="version-tag">0.12.0</span></a>
+      <nav class="top-nav" aria-label="Primary navigation">
+        <a href="index.html" class="active">Get Started</a><a href="manual/commands/index.html">Manual</a><a href="internals/architecture/index.html">Internals</a><a href="https://temporal-typing.julin.ai/tour/welcome/1.html">Tour</a><span class="nav-sep" aria-hidden="true"></span><a class="eco-link" href="https://temporal-typing.julin.ai/">Temporal Typing &nearr;</a><a class="eco-link" href="https://manyan.julin.ai/">Manyan &nearr;</a>
+      </nav>
+    </div>
+    <div class="header-right">
+      <button class="search-trigger" id="search-trigger" type="button"><span>Search</span><kbd>&#8984;K</kbd></button>
+      <button class="icon-btn" id="theme-toggle" type="button" title="Toggle theme" aria-label="Toggle theme">&#9790;</button>
+      <a class="icon-btn" href="https://github.com/soasme/tanny" target="_blank" rel="noopener" title="GitHub" aria-label="GitHub"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+  <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55v-1.94c-3.2.7-3.87-1.54-3.87-1.54-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.23-1.28-5.23-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.62 1.58.23 2.75.11 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.38-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.66.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/>
+</svg></a>
+    </div>
+  </div>
+</header>
+
+<div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+<div class="layout">
+  <nav class="sidebar" id="sidebar" aria-label="Documentation sidebar">
+    <div class="nav-group"><div class="nav-group-title">Get Started</div><ul class="nav-list"><li><a href="index.html" class="active">Tanny</a></li><li><a href="get-started/why/index.html">Why Tanny?</a></li><li><a href="get-started/install/index.html">Installation</a></li><li><a href="get-started/quickstart/index.html">Quick Start</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Manual</div><ul class="nav-list"><li><a href="manual/commands/index.html">Commands</a></li><li><a href="manual/discovery/index.html">Files &amp; Imports</a></li><li><a href="manual/verdicts/index.html">Verdicts</a></li><li><a href="manual/diagnostics/index.html">Diagnostics</a></li><li><a href="manual/json/index.html">JSON Output</a></li><li><a href="manual/exit-codes/index.html">Exit Codes</a></li><li><a href="manual/ci/index.html">CI Integration</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Internals</div><ul class="nav-list"><li><a href="internals/architecture/index.html">Architecture</a></li><li><a href="internals/testing/index.html">Testing</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Reference</div><ul class="nav-list"><li><a href="benchmarks/index.html">Benchmarks</a></li><li><a href="changelog/index.html">Changelog</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Interactive</div><ul class="nav-list"><li><a href="https://temporal-typing.julin.ai/tour/welcome/1.html">A Tour of Temporal Typing &nearr;</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Ecosystem</div><ul class="nav-list"><li><a href="https://temporal-typing.julin.ai/">Temporal Typing &nearr;</a></li><li><a href="index.html" class="active">Tanny</a></li><li><a href="https://manyan.julin.ai/">Manyan &nearr;</a></li></ul></div>
+  </nav>
+
+  <main class="content-col">
+    <article class="content-inner">
+      <div class="breadcrumbs">Get Started</div>
+      <h1>Tanny</h1>
+      
+<p class="lead"><strong>A static model checker for Python specifications.</strong>
+Tanny reads the <a href="https://temporal-typing.julin.ai/" target="_blank" rel="noopener">Temporal Typing</a> declarations on your Python classes,
+translates each <code>Model</code> into TLA⁺ with Python's semantics, and checks it in process with
+<a href="https://manyan.julin.ai/" target="_blank" rel="noopener">Manyan</a>.</p>
+
+<ul class="plain-points">
+  <li><strong>Nothing executed.</strong> Tanny parses source with Ruff's parser: your modules are never imported or run.</li>
+  <li><strong>Python-level counterexamples.</strong> A failing trace names Python actions, arguments and state variables.</li>
+  <li><strong>No JVM.</strong> One Rust binary with Manyan linked in, on PyPI for Linux and macOS.</li>
+</ul>
+
+<p class="quick-links">
+  <a href="get-started/quickstart/">Quick Start &rarr;</a> &middot;
+  <a href="https://temporal-typing.julin.ai/tour/welcome/1.html">Interactive Tour (WASM) &nearr;</a> &middot;
+  <a href="manual/commands/">Manual</a> &middot;
+  <a href="internals/architecture/">Architecture</a>
+</p>
+
+<h2 id="install">Installation<a class="anchor" href="#install" aria-label="Link to Installation">#</a></h2>
+<div class="code-wrap"><div class="code-head"><span class="code-label">bash</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>uv tool install tanny   <span class="tok-cmt"># or: pip install tanny</span></code></pre></div>
+
+<h2 id="at-a-glance">At a Glance<a class="anchor" href="#at-a-glance" aria-label="Link to At a Glance">#</a></h2>
+<p>The hour clock of Lamport's <em>Specifying Systems</em>, written with Temporal Typing:</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">hour_clock.py</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code><span class="tok-kw">from</span> dataclasses <span class="tok-kw">import</span> <span class="tok-bi">dataclass</span>
+<span class="tok-kw">from</span> typing <span class="tok-kw">import</span> <span class="tok-bi">Annotated</span>
+
+<span class="tok-kw">from</span> temporal_typing <span class="tok-kw">import</span> <span class="tok-tt">Action</span>, <span class="tok-tt">Init</span>, <span class="tok-tt">Invariant</span>, <span class="tok-tt">Model</span>, <span class="tok-tt">State</span>, <span class="tok-tt">prime</span>, <span class="tok-tt">spec</span>
+
+
+<span class="tok-dec">@spec</span>(
+    init=<span class="tok-tt">Init</span>(<span class="tok-kw">lambda</span> s: s.hr <span class="tok-kw">in</span> <span class="tok-bi">range</span>(<span class="tok-num">1</span>, <span class="tok-num">13</span>)),
+    type_ok=<span class="tok-tt">Invariant</span>(<span class="tok-kw">lambda</span> s: s.hr <span class="tok-kw">in</span> <span class="tok-bi">range</span>(<span class="tok-num">1</span>, <span class="tok-num">13</span>)),
+)
+<span class="tok-dec">@dataclass</span>
+<span class="tok-kw">class</span> HourClock:
+    hr: <span class="tok-tt">State</span>[<span class="tok-bi">int</span>]
+
+    <span class="tok-kw">def</span> tick(self) -&gt; <span class="tok-bi">Annotated</span>[<span class="tok-kw">None</span>, <span class="tok-tt">Action</span>(<span class="tok-kw">lambda</span> s: <span class="tok-tt">prime</span>(s.hr) == (s.hr + <span class="tok-num">1</span> <span class="tok-kw">if</span> s.hr != <span class="tok-num">12</span> <span class="tok-kw">else</span> <span class="tok-num">1</span>))]:
+        self.hr = self.hr + <span class="tok-num">1</span> <span class="tok-kw">if</span> self.hr != <span class="tok-num">12</span> <span class="tok-kw">else</span> <span class="tok-num">1</span>
+
+
+hour_clock_model = <span class="tok-tt">Model</span>(HourClock)</code></pre></div>
+<p>Tanny gives each model one verdict. A <code>FAIL</code> comes with the shortest trace that breaks the specification, in Python terms:</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">bash</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code><span class="tok-prompt">$ </span>tanny check examples/
+PASS examples/hour_clock.py::hour_clock_model  12 states
+FAIL examples/die_hard.py::impl_model  invariant not_solved
+    1. init: small=0, big=0
+    2. fill_big(): small=0, big=5
+    3. pour_big_to_small(): small=3, big=2
+    4. empty_small(): small=0, big=2
+    5. pour_big_to_small(): small=2, big=0
+    6. fill_big(): small=2, big=5
+    7. pour_big_to_small(): small=3, big=4</code></pre></div>
+
+<h2 id="what-it-checks">What Tanny Checks<a class="anchor" href="#what-it-checks" aria-label="Link to What Tanny Checks">#</a></h2>
+<table>
+  <thead><tr><th>Failure kind</th><th>What failed</th></tr></thead>
+  <tbody>
+    <tr><td><code>invariant</code>, <code>action-invariant</code></td><td>An <code>Invariant</code> or <code>ActionInvariant</code> in a reachable state or step</td></tr>
+    <tr><td><code>property</code></td><td>A temporal <code>Property</code>, under weak and strong fairness</td></tr>
+    <tr><td><code>assumption</code></td><td>An <code>Assume</code> clause on the constants</td></tr>
+    <tr><td><code>conformance</code></td><td>A method body that does not do what its <code>Action</code>, <code>Ensures</code>, frame or return <code>Where</code> says</td></tr>
+    <tr><td><code>contract</code></td><td>A function contract, for some argument in its domain</td></tr>
+    <tr><td><code>refinement</code></td><td>A <code>Refines[A]</code> mapping that does not implement <code>A</code></td></tr>
+    <tr><td><code>deadlock</code>, <code>assertion</code>, <code>runtime</code></td><td>A state with no action enabled, a failing <code>assert</code>, or a Python runtime error</td></tr>
+  </tbody>
+</table>
+
+<h2 id="next-steps">Where to Start<a class="anchor" href="#next-steps" aria-label="Link to Where to Start">#</a></h2>
+<ul>
+  <li><strong>New to Temporal Typing?</strong> Take <a href="https://temporal-typing.julin.ai/tour/welcome/1.html">A Tour of Temporal Typing</a>: its lessons run Tanny in your browser.</li>
+  <li><strong>Ready to install?</strong> Follow <a href="get-started/install/">Installation</a> and the <a href="get-started/quickstart/">Quick Start</a>.</li>
+  <li><strong>Wiring it into CI?</strong> Read <a href="manual/exit-codes/">Exit Codes</a>, <a href="manual/json/">JSON Output</a> and <a href="manual/ci/">CI Integration</a>.</li>
+</ul>
+
+      <nav class="page-pager" aria-label="Page pagination">
+        <span></span>
+        <a class="pager-link" href="get-started/why/index.html">Why Tanny? &rarr;</a>
+      </nav>
+    </article>
+  </main>
+
+  <aside class="toc-col" aria-label="On this page"><div class="toc-title">On this page</div><ul class="toc-list"><li><a href="#install">Installation</a></li><li><a href="#at-a-glance">At a Glance</a></li><li><a href="#what-it-checks">What Tanny Checks</a></li><li><a href="#next-steps">Where to Start</a></li></ul></aside>
+</div>
+
+<div class="search-backdrop" id="search-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
+  <div class="search-modal">
+    <div class="search-input-wrap">
+      <input class="search-input" id="search-input" type="search" placeholder="Search commands, verdicts, diagnostics..." autocomplete="off">
+    </div>
+    <div class="search-results" id="search-results"></div>
+  </div>
+</div>
+
+<script src="assets/docs.js"></script>
+</body>
+</html>
