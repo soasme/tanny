@@ -682,7 +682,7 @@ impl Reader {
                     Sym::Builtin(b) => b == "dataclass",
                     _ => matches!(named, Expr::Attribute(a) if a.attr.id.as_str() == "dataclass"),
                 };
-                if self.lib(file, named).is_some() || self.imported_from_lib(file, named) || (dataclass && !frozen) {
+                if self.lib(file, named).is_some() || (dataclass && !frozen) {
                     continue;
                 }
                 let why =
@@ -734,17 +734,6 @@ impl Reader {
             let loc = self.loc(file, at);
             self.diag("unsupported", loc, why, None);
         }
-    }
-
-    /// Whether a name is one an import from temporal_typing binds, though
-    /// bound again below: a decorator runs before what follows it does.
-    fn imported_from_lib(&self, file: usize, e: &Expr) -> bool {
-        let Expr::Name(n) = e else { return false };
-        self.files[file].body.iter().any(|s| {
-            matches!(s, Stmt::ImportFrom(imp) if imp.level == 0
-                && imp.module.as_ref().is_some_and(|m| m.id.as_str() == "temporal_typing")
-                && imp.names.iter().any(|a| a.asname.as_ref().unwrap_or(&a.name).id == n.id))
-        })
     }
 
     fn check_imports(&mut self, file: usize) {

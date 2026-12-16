@@ -3,11 +3,12 @@ temporal-typing's front-end reads a module's name as its last binding, so
 @spec here is no specification's, and a subclass that declares nothing of
 its own was read only when a model named it, after the specifications were
 gathered: tanny panicked (fuzz seed 20261207). Now it is read as the
-front-end reads it, its base's invariant checked and its own no clause.
+front-end reads it; and as the front-end of Temporal Typing 0.13.0 does,
+a decorator that is no library name, as @spec is not here, is refused.
 
 Expected:
-    holds: PASS
-    spec: PASS
+    holds: ERROR unsupported
+    spec: ERROR unsupported
 """
 
 from dataclasses import dataclass
