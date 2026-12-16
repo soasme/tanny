@@ -17,7 +17,7 @@ fn a_document_is_checked_and_its_trace_is_in_the_source_language() {
     let (code, text) = check(&fixture("hour_clock.json"), &[]);
     assert_eq!(code, Some(1), "{text}");
     assert!(text.contains("PASS hour_clock.ts::ok  12 states"), "{text}");
-    assert!(text.contains("FAIL hour_clock.ts::bad  invariant small\n    1. init: hr=12"), "{text}");
+    assert!(text.contains("FAIL hour_clock.ts::bad  invariant small at hour_clock.ts:4\n    1. init: hr=12"), "{text}");
 }
 
 #[test]
@@ -30,7 +30,24 @@ fn a_bounded_integer_past_its_range_is_a_runtime_failure_of_its_action() {
     std::fs::write(&path, json.to_string()).unwrap();
     let (code, text) = check(&path, &["-m", "ok"]);
     assert_eq!(code, Some(1), "{text}");
-    assert!(text.contains("FAIL hour_clock.ts::ok  runtime tick: integer overflow"), "{text}");
+    assert!(text.contains("FAIL hour_clock.ts::ok  runtime tick at hour_clock.ts:9: integer overflow"), "{text}");
+}
+
+#[test]
+fn a_conformance_fail_of_a_document_gives_the_place_of_the_ensures_that_failed() {
+    let doc = std::fs::read_to_string(fixture("hour_clock.json")).unwrap();
+    let mut json: serde_json::Value = serde_json::from_str(&doc).unwrap();
+    let primed = serde_json::json!({"k": "var", "name": "hr", "primed": true});
+    json["specs"][0]["actions"][0]["ensures"] = serde_json::json!([
+        {"expr": {"k": "op", "op": "int.ge", "args": [primed, {"k": "lit", "v": 1}]}, "at": [0, 6, 3]},
+        {"expr": {"k": "op", "op": "int.le", "args": [primed, {"k": "lit", "v": 11}]}, "at": [0, 7, 3]}
+    ]);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("ensured.json");
+    std::fs::write(&path, json.to_string()).unwrap();
+    let (code, text) = check(&path, &["-m", "ok"]);
+    assert_eq!(code, Some(1), "{text}");
+    assert!(text.contains("FAIL hour_clock.ts::ok  conformance tick at hour_clock.ts:7: ensures\n"), "{text}");
 }
 
 #[test]
@@ -111,7 +128,7 @@ fn a_runtime_failure_after_a_list_is_emptied_is_named_for_its_action() {
     // writes `()`; the probe for the failing action must read it as <<>>
     let (code, text) = check(&fixture("emptied.json"), &[]);
     assert_eq!(code, Some(1), "{text}");
-    assert!(text.contains("FAIL emptied.rs::model  runtime tick: integer overflow"), "{text}");
+    assert!(text.contains("FAIL emptied.rs::model  runtime tick at emptied.rs:14: integer overflow"), "{text}");
 }
 
 #[test]
@@ -129,6 +146,9 @@ fn a_counterexample_s_steps_are_ir_values_of_their_types() {
             "seen": {"map": []}, "pair": {"tuple": [0, false]}
         })
     );
+    assert_eq!(report["verdicts"][0]["at"], "steps.rs:29");
+    assert!(steps[0].get("at").is_none(), "{steps}");
+    assert_eq!(steps[1]["at"], "steps.rs:33");
     assert_eq!(steps[1]["action"], "take");
     assert_eq!(steps[1]["args"], serde_json::json!({"n": 1, "p": {"model": ["Proc", "p1"]}}));
     assert_eq!(
@@ -338,8 +358,8 @@ fn a_python_document_s_counterexample_is_printed_in_python() {
     // where, a constant's default and both constraints
     let (code, text) = check(&fixture("shown.json"), &[]);
     assert_eq!(code, Some(1), "{text}");
-    assert!(text.contains("FAIL shown.py::shown_model  invariant unmoved"), "{text}");
-    let step = "2. go(p=Proc('p2')): n=1, flag=True, name='a', pair=(1, 'b'), single=(1,), items=[1, 2], empty=[], \
+    assert!(text.contains("FAIL shown.py::shown_model  invariant unmoved at shown.py:1"), "{text}");
+    let step = "2. go(p=Proc('p2')) at shown.py:1: n=1, flag=True, name='a', pair=(1, 'b'), single=(1,), items=[1, 2], empty=[], \
                 frozen=(3,), s=frozenset({1, 2}), none_set=frozenset(), m={1: 'c'}, who=Proc('p2'), opt=None";
     assert!(text.contains(step), "{text}");
 }
@@ -404,9 +424,9 @@ fn lines(path: &Path) -> Vec<String> {
 fn a_cover_of_a_document_is_checked() {
     let text = lines(&fixture("cover.json")).join("\n");
     assert!(text.contains("PASS cover.ts::reached  4 states"), "{text}");
-    assert!(text.contains("FAIL cover.ts::guardedAway  cover canFill: no reachable state satisfies it"), "{text}");
+    assert!(text.contains("FAIL cover.ts::guardedAway  cover canFill at cover.ts:15: no reachable state satisfies it"), "{text}");
     assert!(text.contains("FAIL cover.ts::constrainedAway  cover canFill"), "{text}");
-    assert!(text.contains("FAIL cover.ts::failureFirst  invariant small"), "{text}");
+    assert!(text.contains("FAIL cover.ts::failureFirst  invariant small at cover.ts:34"), "{text}");
 }
 
 #[test]
@@ -416,9 +436,9 @@ fn a_document_s_calls_are_taken_by_their_contract() {
         text.contains("PASS by_contract.ts::byContract  6 states; bump.x ∈ 0..6, bump.return ∈ 0..6; by contract: by_contract.bump"),
         "{text}"
     );
-    assert!(text.contains("FAIL by_contract.ts::contractFirst  contract wrong"), "{text}");
-    assert!(text.contains("FAIL by_contract.ts::precondition  precondition bump: called from step"), "{text}");
-    assert!(text.contains("FAIL by_contract.ts::domainLacks  contract bump: no value"), "{text}");
+    assert!(text.contains("FAIL by_contract.ts::contractFirst  contract wrong at by_contract.ts:25"), "{text}");
+    assert!(text.contains("FAIL by_contract.ts::precondition  precondition bump at by_contract.ts:17: called from step"), "{text}");
+    assert!(text.contains("FAIL by_contract.ts::domainLacks  contract bump at by_contract.ts:17: no value"), "{text}");
 }
 
 /// by_contract.json, changed by `f`, as a document of its own.

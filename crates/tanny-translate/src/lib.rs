@@ -672,11 +672,13 @@ impl<'p> T<'p> {
         if let Some(p) = &a.pred {
             step.push(format!("Assert({}, {})", self.pred(Some(spec), p, &names, Pred::Step, true)?, tag("conformance", "predicate")));
         }
-        for e in &a.ensures {
-            step.push(format!("Assert({}, {})", self.pred(Some(spec), e, &with_result, Pred::Step, true)?, tag("conformance", "ensures")));
+        // each `Ensures` and `Where` by its index, for the verdict's place of it
+        for (i, e) in a.ensures.iter().enumerate() {
+            let ensures = self.pred(Some(spec), e, &with_result, Pred::Step, true)?;
+            step.push(format!("Assert({ensures}, {})", tag("conformance", &format!("ensures|{i}"))));
         }
-        for w in a.returns.wheres() {
-            step.push(format!("Assert({}, {})", self.where_on(w, "r.ret", &a.returns)?, tag("conformance", "result")));
+        for (i, w) in a.returns.wheres().into_iter().enumerate() {
+            step.push(format!("Assert({}, {})", self.where_on(w, "r.ret", &a.returns)?, tag("conformance", &format!("result|{i}"))));
         }
         // one choice at least: a call whose domain allows nothing still fails (tests/tla/ByContract.tla)
         let choose: String = choices.iter().map(|(c, set)| format!("\\E {c} \\in (IF {set} = {{}} THEN {{None}} ELSE {set}) : ")).collect();

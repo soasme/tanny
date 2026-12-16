@@ -129,7 +129,9 @@ fn mcp_initialize_list_and_call_tools() {
     assert_eq!(check_fail["structuredContent"]["verdicts"][0]["verdict"], "FAIL");
     assert_eq!(check_fail["structuredContent"]["verdicts"][0]["kind"], "invariant");
     assert_eq!(check_fail["structuredContent"]["verdicts"][0]["name"], "small");
-    assert!(check_fail["content"][0]["text"].as_str().unwrap().contains("4. inc(): n=3"));
+    let text = check_fail["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("4. inc() at ") && text.contains("failing.py:") && text.contains(": n=3"), "{text}");
+    assert!(check_fail["structuredContent"]["verdicts"][0]["at"].as_str().unwrap().contains("failing.py:"));
 
     // A passing model -> PASS
     let check_pass = &responses[4]["result"];

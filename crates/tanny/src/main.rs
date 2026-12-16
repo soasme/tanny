@@ -10,6 +10,7 @@ mod itf;
 mod mcp;
 mod mutate;
 mod mutate_ir;
+mod places;
 mod skill;
 mod validate;
 

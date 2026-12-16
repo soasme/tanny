@@ -1064,11 +1064,12 @@ impl<'d> T<'d> {
         if let Some(p) = &a.pred {
             step.push(format!("Assert({}, {})", self.pred(&pcx, p)?, tag("conformance", "predicate")));
         }
-        for e in &a.ensures {
-            step.push(format!("Assert({}, {})", self.pred(&with_result, e)?, tag("conformance", "ensures")));
+        // each `ensures` and `where` by its index, for the verdict's place of it
+        for (i, e) in a.ensures.iter().enumerate() {
+            step.push(format!("Assert({}, {})", self.pred(&with_result, e)?, tag("conformance", &format!("ensures|{i}"))));
         }
-        for w in &a.return_wheres {
-            step.push(format!("Assert({}, {})", self.where_on(Some(spec), w, "r.ret")?, tag("conformance", "result")));
+        for (i, w) in a.return_wheres.iter().enumerate() {
+            step.push(format!("Assert({}, {})", self.where_on(Some(spec), w, "r.ret")?, tag("conformance", &format!("result|{i}"))));
         }
         // one choice at least: a call whose domain allows nothing still fails
         let choose: String =

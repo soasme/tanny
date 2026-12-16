@@ -79,7 +79,8 @@ pub(crate) fn validated(v: &mut Verdict, t: &Job, path: &Path) {
             let shown: Vec<String> = t.domains.iter().map(|(k, vs)| format!("{k} ∈ {}", domain(vs))).collect();
             v.detail.push_str(&format!("; its steps take {}", shown.join(", ")));
         }
-        v.trace = trace(t, &o);
+        v.trace = trace(t, &o, false);
+        v.shown = trace(t, &o, true);
         v.steps = steps(t, &o);
     } else {
         // an error in the model's own steps, as a check finds it

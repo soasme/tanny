@@ -12,6 +12,7 @@ use tanny_frontend::{Diagnostic, Model, Program, Severity, Type, Value};
 use tanny_translate::{Obligation, PRELUDE, Translation};
 
 use crate::clauses::Clause;
+use crate::places::Places;
 
 /// Version of the `tanny check --json` and `tanny translate --json` schemas.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -59,8 +60,16 @@ pub struct Verdict {
     /// What failed: the clause, action or function.
     pub name: Option<String>,
     pub detail: String,
+    /// Where a FAIL is in the source, as `path:line`: the clause or `assert`
+    /// that failed, or, where no one clause did, the action or function
+    /// `name` names. None where the source gives no place.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
     pub warnings: Vec<String>,
     pub trace: Vec<String>,
+    /// The trace as the text output shows it: each step with its action's place.
+    #[serde(skip)]
+    pub shown: Vec<String>,
     /// The trace as values a front-end reads back (temporal-typing
     /// docs/ir.md §2): each step's action and arguments, and the state after.
     /// None where a value is not one.
@@ -120,6 +129,9 @@ pub struct Step {
     pub action: Option<String>,
     pub args: serde_json::Map<String, serde_json::Value>,
     pub state: serde_json::Map<String, serde_json::Value>,
+    /// Where the action is in the source, as `path:line`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
 }
 
 impl Verdict {
@@ -128,6 +140,9 @@ impl Verdict {
         let mut out = format!("{} {}::{}  ", self.verdict, self.file, self.model);
         if !what.is_empty() {
             out.push_str(&what);
+            if let Some(at) = &self.at {
+                out.push_str(&format!(" at {at}"));
+            }
             if !self.detail.is_empty() {
                 out.push_str(": ");
             }
@@ -136,7 +151,7 @@ impl Verdict {
         if !self.warnings.is_empty() {
             out.push_str(&format!(" (warns {})", self.warnings.join(", ")));
         }
-        for t in &self.trace {
+        for t in &self.shown {
             out.push_str("\n    ");
             out.push_str(t);
         }
@@ -333,8 +348,10 @@ pub(crate) fn verdict(program: &Program, model: &Model, search: &Search) -> Verd
         kind: None,
         name: None,
         detail: String::new(),
+        at: None,
         warnings: Vec::new(),
         trace: Vec::new(),
+        shown: Vec::new(),
         steps: Vec::new(),
         loop_to: None,
         params: Vec::new(),
@@ -418,6 +435,8 @@ pub(crate) struct Job {
     pub clauses: Vec<Clause>,
     /// Each constant's value, as the source language prints it.
     pub constants: BTreeMap<String, String>,
+    /// Where the source declares each action and clause.
+    pub places: Places,
 }
 
 #[derive(Clone)]
@@ -543,6 +562,7 @@ impl Job {
             trusted: t.trusted.clone(),
             clauses: crate::clauses::python(program, model, &t.trusted),
             constants: crate::clauses::python_constants(program, model),
+            places: crate::places::python(program, model),
             show: Rc::new(PythonShow { t, params }),
             marked: None,
         }
@@ -578,6 +598,7 @@ pub(crate) fn judged(v: &mut Verdict, t: &Job, search: &Search) {
                     v.kind = Some("cover".into());
                     v.name = Some(name.clone());
                     v.detail = "no reachable state satisfies it".into();
+                    v.at = failed_at(t, v, None);
                     v.checked = None;
                     return;
                 }
@@ -608,6 +629,9 @@ pub(crate) fn judged(v: &mut Verdict, t: &Job, search: &Search) {
                         v.detail = format!("{} in {}", v.detail, v.name.as_deref().unwrap_or(""));
                     }
                     v.name = Some(owner);
+                    if v.at.is_none() {
+                        v.at = failed_at(t, v, None);
+                    }
                 }
             }
         }
@@ -834,7 +858,9 @@ fn tanny_message(output: &str) -> Option<Vec<String>> {
 }
 
 pub(crate) fn judge(v: &mut Verdict, t: &Job, o: &manyan::Outcome) {
-    v.trace = trace(t, o);
+    v.at = None;
+    v.trace = trace(t, o, false);
+    v.shown = trace(t, o, true);
     v.steps = steps(t, o);
     v.loop_to = o.loop_to;
     v.params = t
@@ -849,7 +875,9 @@ pub(crate) fn judge(v: &mut Verdict, t: &Job, o: &manyan::Outcome) {
     if o.status != Status::Ok
         && let Some(m) = tanny_message(&o.output)
     {
-        return tagged(v, &m);
+        tagged(v, &m);
+        v.at = failed_at(t, v, m.get(3).map(String::as_str));
+        return;
     }
     let obligation = |name: &str| t.obligations.iter().find(|(n, _)| n == name).map(|(_, ob)| ob.clone());
     let fail = |v: &mut Verdict, kind: &str, name: String, detail: String| {
@@ -857,6 +885,7 @@ pub(crate) fn judge(v: &mut Verdict, t: &Job, o: &manyan::Outcome) {
         v.kind = Some(kind.into());
         v.name = Some(name);
         v.detail = detail;
+        v.at = failed_at(t, v, None);
     };
     match o.status {
         Status::Ok => {
@@ -864,11 +893,13 @@ pub(crate) fn judge(v: &mut Verdict, t: &Job, o: &manyan::Outcome) {
                 v.kind = Some("vacuous".into());
                 v.detail = "no initial state".into();
                 v.trace.clear();
+                v.shown.clear();
                 v.steps.clear();
                 return;
             }
             v.verdict = "PASS";
             v.trace.clear();
+            v.shown.clear();
             v.steps.clear();
             let states = o.distinct.unwrap_or(0);
             v.checked = Some(Checked {
@@ -951,6 +982,36 @@ fn assumption_name(t: &Job, output: &str) -> Option<String> {
     })
 }
 
+/// Where a FAIL is in the source: the clause that failed, as `kind name`,
+/// with a refinement's target or a conformance's clause and its `index`
+/// among the action's; the line of an `assert`, in the action or function
+/// it is in; else the action, or the function of a contract, the FAIL names.
+fn failed_at(t: &Job, v: &Verdict, index: Option<&str>) -> Option<String> {
+    let (kind, name) = (v.kind.as_deref()?, v.name.as_deref()?);
+    let action = || t.places.get(&format!("action {name}"));
+    let function = || t.places.get(&format!("function {name}"));
+    match kind {
+        "assertion" => {
+            let line = v.detail.strip_prefix("assert at line ")?;
+            let place = action().or_else(function)?;
+            Some(format!("{}:{line}", place.rsplit_once(':')?.0))
+        }
+        "contract" | "precondition" => function(),
+        "refinement" | "conformance" => {
+            let clause = [kind, name, &v.detail].into_iter().chain(index).collect::<Vec<_>>().join(" ");
+            t.places.get(&clause).or_else(action)
+        }
+        _ => t.places.get(&format!("{kind} {name}")).or_else(action),
+    }
+}
+
+/// Where the action of step `i` of the trace is.
+fn step_at(t: &Job, o: &manyan::Outcome, i: usize) -> Option<String> {
+    let Some(Tla::Str(name)) = o.actions.get(i).filter(|_| i > 0)?.field("name") else { return None };
+    let source = t.actions.iter().find(|(tla, _)| tla == name).map_or(name, |(_, p)| p);
+    t.places.get(&format!("action {source}"))
+}
+
 /// The FAIL of an `Assert` tanny's translation tagged `tanny|kind|...`.
 fn tagged(v: &mut Verdict, m: &[String]) {
     v.verdict = "FAIL";
@@ -1001,12 +1062,17 @@ pub(crate) fn domain(vs: &[String]) -> String {
     format!("{{{}}}", vs.join(", "))
 }
 
-/// The counterexample, in the source language's terms.
-pub(crate) fn trace(t: &Job, o: &manyan::Outcome) -> Vec<String> {
+/// The counterexample, in the source language's terms; with `places`, with
+/// the place of each step's action, as the text output shows it.
+pub(crate) fn trace(t: &Job, o: &manyan::Outcome, places: bool) -> Vec<String> {
     let mut out = Vec::new();
     for (i, state) in o.states.iter().enumerate() {
         let step = o.actions.get(i).map(|a| action(t, a)).unwrap_or_default();
         let step = if i == 0 { "init".to_string() } else { step };
+        let step = match step_at(t, o, i).filter(|_| places) {
+            Some(at) => format!("{step} at {at}"),
+            None => step,
+        };
         let vars: Vec<String> = t
             .variables
             .iter()
@@ -1051,7 +1117,7 @@ pub(crate) fn steps(t: &Job, o: &manyan::Outcome) -> Vec<Step> {
                 vars.insert(n.clone(), v);
             }
         }
-        out.push(Step { action, args, state: vars });
+        out.push(Step { action, args, state: vars, at: step_at(t, o, i) });
     }
     out
 }

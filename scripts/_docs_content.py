@@ -273,14 +273,14 @@ hour_clock_model = Model(HourClock)''',
                     "bash",
                     '''$ tanny check examples/
 PASS examples/hour_clock.py::hour_clock_model  12 states
-FAIL examples/die_hard.py::impl_model  invariant not_solved
+FAIL examples/die_hard.py::impl_model  invariant not_solved at examples/die_hard.py:55
     1. init: small=0, big=0
-    2. fill_big(): small=0, big=5
-    3. pour_big_to_small(): small=3, big=2
-    4. empty_small(): small=0, big=2
-    5. pour_big_to_small(): small=2, big=0
-    6. fill_big(): small=2, big=5
-    7. pour_big_to_small(): small=3, big=4''',
+    2. fill_big() at examples/die_hard.py:65: small=0, big=5
+    3. pour_big_to_small() at examples/die_hard.py:79: small=3, big=2
+    4. empty_small() at examples/die_hard.py:68: small=0, big=2
+    5. pour_big_to_small() at examples/die_hard.py:79: small=2, big=0
+    6. fill_big() at examples/die_hard.py:65: small=2, big=5
+    7. pour_big_to_small() at examples/die_hard.py:79: small=3, big=4''',
                 )
             }
 
@@ -400,7 +400,7 @@ PASS counter.py::counter_model  6 states''',
                 _code(
                     "bash",
                     '''$ tanny check counter.py
-FAIL counter.py::counter_model  conformance increment: predicate
+FAIL counter.py::counter_model  conformance increment at counter.py:15: predicate
     1. init: x=0''',
                 )
             }

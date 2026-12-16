@@ -60,6 +60,10 @@
           "type": "string",
           "description": "State-space summary on PASS, failure detail on FAIL, or `<path>:<line>: <message>` on ERROR."
         },
+        "at": {
+          "type": "string",
+          "description": "Where a FAIL is in the source, as `<path>:<line>`: the clause that failed (an invariant, action invariant, property, assumption, cover, an action's `Ensures`, `Action` predicate or return type's `Where`, a refinement's abstract clause or its `Refines` mapping, a variable or constant whose type's `Where` failed), the `assert`; else the action (`runtime`, a conformance `frame`) or the function (`contract`, `precondition`) `name` names. FAIL only; absent where the source gives no place, as of a `deadlock`, and in reports of Tanny 0.12.0 and older."
+        },
         "warnings": {
           "type": "array",
           "description": "Deduplicated warning codes attached to this model.",
@@ -80,7 +84,8 @@
             "properties": {
               "action": { "type": ["string", "null"], "description": "The action taken; null for the initial state." },
               "args": { "type": "object", "description": "Each argument of the action, by its parameter's name." },
-              "state": { "type": "object", "description": "Each variable after the step, by its name." }
+              "state": { "type": "object", "description": "Each variable after the step, by its name." },
+              "at": { "type": "string", "description": "Where the action is declared in the source, as `<path>:<line>`; absent for the initial state, where the source gives no place, and in reports of Tanny 0.12.0 and older." }
             }
           }
         },

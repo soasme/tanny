@@ -95,11 +95,11 @@ Operational obligations inside an action step are encoded as `Assert(..., "tanny
 - `tanny|assertion|<action>|<line>` — a Python `assert` failed.
 - `tanny|conformance|<action>|frame <var>` — a body modified a variable outside its `Modifies` frame.
 - `tanny|conformance|<action>|predicate` — a body's resulting state disagreed with its `Action` predicate.
-- `tanny|conformance|<action>|ensures` — an `Ensures` postcondition failed.
-- `tanny|conformance|<action>|result` — the return value violated a `Where` predicate on the return type.
+- `tanny|conformance|<action>|ensures|<i>` — the action's `Ensures` at index `i` failed.
+- `tanny|conformance|<action>|result|<i>` — the return value violated the return type's `Where` at index `i`.
 - `tanny|runtime|<msg>` — a Python runtime failure from `PyFail`.
 
-When Manyan reports an assertion failure, Tanny parses the `"tanny|..."` tag from the output to produce the exact `FAIL` kind, action name, and detail.
+When Manyan reports an assertion failure, Tanny parses the `"tanny|..."` tag from the output to produce the exact `FAIL` kind, action name, and detail; the index names the clause whose line the verdict gives.
 
 ### Refinements
 

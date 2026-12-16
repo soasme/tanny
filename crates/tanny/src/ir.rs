@@ -208,8 +208,10 @@ pub(crate) fn verdict(doc: &Document, model: &Model, search: &Search) -> Verdict
         kind: None,
         name: None,
         detail: String::new(),
+        at: None,
         warnings: Vec::new(),
         trace: Vec::new(),
+        shown: Vec::new(),
         steps: Vec::new(),
         loop_to: None,
         params: Vec::new(),
@@ -285,6 +287,7 @@ fn job(doc: &Document, model: &Model, t: tanny_ir::Translation) -> Job {
         trusted: t.trusted,
         clauses,
         constants,
+        places: crate::places::ir(doc, model),
     }
 }
 

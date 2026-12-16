@@ -26,11 +26,63 @@ fn a_violation_is_a_fail_with_its_trace_in_python_terms() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("counter.py");
     std::fs::write(&path, SPEC).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_tanny")).arg("check").arg(&path).output().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_tanny")).args(["check", "counter.py"]).current_dir(dir.path()).output().unwrap();
     let text = String::from_utf8(out.stdout).unwrap();
     assert_eq!(out.status.code(), Some(1), "{text}");
-    assert!(text.contains("::model  invariant small"), "{text}");
-    assert!(text.contains("4. inc(): n=3"), "{text}");
+    // the invariant's line, and each step's action's
+    assert!(text.contains("::model  invariant small at counter.py:8\n"), "{text}");
+    assert!(text.contains("\n    1. init: n=0\n"), "{text}");
+    assert!(text.contains("\n    4. inc() at counter.py:13: n=3"), "{text}");
+}
+
+#[test]
+fn a_fail_s_json_gives_the_place_of_the_clause_and_of_each_step() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("counter.py"), SPEC).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_tanny")).args(["check", "--json", "counter.py"]).current_dir(dir.path()).output().unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let v = &json["verdicts"][0];
+    assert_eq!(v["at"], "counter.py:8", "{v}");
+    // the trace itself is as it was: Python's terms only
+    assert_eq!(v["trace"][3], "4. inc(): n=3", "{v}");
+    assert!(v["steps"][0].get("at").is_none(), "{v}");
+    assert_eq!(v["steps"][3]["at"], "counter.py:13", "{v}");
+}
+
+const ENSURED: &str = r#"
+from dataclasses import dataclass
+from typing import Annotated
+
+from temporal_typing import Action, Ensures, Model, State, prime, spec
+
+
+@spec()
+@dataclass
+class Counter:
+    n: State[int] = 0
+
+    def inc(
+        self,
+    ) -> Annotated[
+        None,
+        Action(),
+        Ensures(lambda s: prime(s.n) > s.n),
+        Ensures(lambda s: prime(s.n) <= 1),
+    ]:
+        self.n += 1
+
+
+model = Model(Counter, check_deadlock=False)
+"#;
+
+#[test]
+fn a_conformance_fail_gives_the_line_of_the_ensures_that_failed() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("counter.py"), ENSURED).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_tanny")).args(["check", "counter.py"]).current_dir(dir.path()).output().unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("::model  conformance inc at counter.py:19: ensures\n"), "{text}");
+    assert!(text.contains("\n    2. inc() at counter.py:13: n=1"), "{text}");
 }
 
 #[test]
@@ -70,6 +122,29 @@ fn published_json_schemas_are_valid_json() {
         let schema: serde_json::Value = serde_json::from_str(&raw).unwrap();
         assert_eq!(schema["properties"]["schema_version"]["const"], 1, "{name}");
     }
+}
+
+#[test]
+fn a_fail_s_report_has_only_the_fields_its_schema_declares() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let schema: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(root.join("docs/schemas/check.v1.json")).unwrap()).unwrap();
+    let verdict = &schema["$defs"]["verdict"]["properties"];
+    let step = &verdict["steps"]["items"]["properties"];
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("counter.py"), SPEC).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_tanny")).args(["check", "--json", "counter.py"]).current_dir(dir.path()).output().unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let v = &json["verdicts"][0];
+    for key in v.as_object().unwrap().keys() {
+        assert!(verdict.get(key).is_some(), "{key} is not in the schema");
+    }
+    for s in v["steps"].as_array().unwrap() {
+        for key in s.as_object().unwrap().keys() {
+            assert!(step.get(key).is_some(), "steps' {key} is not in the schema");
+        }
+    }
+    assert!(v.get("at").is_some() && v["steps"][1].get("at").is_some(), "{v}");
 }
 
 #[test]

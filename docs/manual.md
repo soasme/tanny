@@ -150,16 +150,16 @@ behaviors instead, each of `--depth` steps from an initial state, as
 TLC's and Manyan's `-simulate`:
 
 ```text
-FAIL examples/die_hard.py::impl_model  invariant not_solved
+FAIL examples/die_hard.py::impl_model  invariant not_solved at examples/die_hard.py:55
     1. init: small=0, big=0
-    2. fill_big(): small=0, big=5
-    3. pour_big_to_small(): small=3, big=2
-    4. empty_small(): small=0, big=2
-    5. fill_small(): small=3, big=2
-    6. empty_small(): small=0, big=2
-    7. pour_big_to_small(): small=2, big=0
-    8. fill_big(): small=2, big=5
-    9. pour_big_to_small(): small=3, big=4
+    2. fill_big() at examples/die_hard.py:65: small=0, big=5
+    3. pour_big_to_small() at examples/die_hard.py:79: small=3, big=2
+    4. empty_small() at examples/die_hard.py:68: small=0, big=2
+    5. fill_small() at examples/die_hard.py:62: small=3, big=2
+    6. empty_small() at examples/die_hard.py:68: small=0, big=2
+    7. pour_big_to_small() at examples/die_hard.py:79: small=2, big=0
+    8. fill_big() at examples/die_hard.py:65: small=2, big=5
+    9. pour_big_to_small() at examples/die_hard.py:79: small=3, big=4
 INCONCLUSIVE examples/mutex.py::mutex_model  no violation in 2000 behaviors of 30 steps, seed 7; request.p ∈ {Proc('p1'), Proc('p2'), Proc('p3')}, acquire.p ∈ {Proc('p1'), Proc('p2'), Proc('p3')}, release.p ∈ {Proc('p1'), Proc('p2'), Proc('p3')}; properties unchecked
 ```
 
@@ -200,8 +200,8 @@ $ cat run.ndjson
 $ tanny check -m impl_model --trace run.ndjson examples/die_hard.py
 FAIL examples/die_hard.py::impl_model  trace: no step of the model from the trace's first 3 states reaches its state 4, big=4
     1. init: small=0, big=0
-    2. fill_big(): small=0, big=5
-    3. pour_big_to_small(): small=3, big=2
+    2. fill_big() at examples/die_hard.py:65: small=0, big=5
+    3. pour_big_to_small() at examples/die_hard.py:79: small=3, big=2
 ```
 
 `FILE` is ndJSON, a state a line, or one JSON array of them. Each state
@@ -534,14 +534,14 @@ violation (see [Simulation](#simulation)):
 
 ```text
 PASS examples/bank_account.py::small_account_model  884 states; deposit.amount ∈ 1..3, withdraw.amount ∈ 1..3; bounded by state_constraint
-FAIL examples/die_hard.py::impl_model  invariant not_solved
+FAIL examples/die_hard.py::impl_model  invariant not_solved at examples/die_hard.py:55
     1. init: small=0, big=0
-    2. fill_big(): small=0, big=5
-    3. pour_big_to_small(): small=3, big=2
-    4. empty_small(): small=0, big=2
-    5. pour_big_to_small(): small=2, big=0
-    6. fill_big(): small=2, big=5
-    7. pour_big_to_small(): small=3, big=4
+    2. fill_big() at examples/die_hard.py:65: small=0, big=5
+    3. pour_big_to_small() at examples/die_hard.py:79: small=3, big=2
+    4. empty_small() at examples/die_hard.py:68: small=0, big=2
+    5. pour_big_to_small() at examples/die_hard.py:79: small=2, big=0
+    6. fill_big() at examples/die_hard.py:65: small=2, big=5
+    7. pour_big_to_small() at examples/die_hard.py:79: small=3, big=4
 ```
 
 ### `PASS`
@@ -629,12 +629,25 @@ first such `Cover` declared, with no trace. A `Cover` that raises is a
 
 ### `FAIL`
 
-A specification obligation was violated. The output shows `FAIL <file>::<model>  <kind> <name>[: <detail>]`, followed by a counterexample trace formatted in Python syntax:
+A specification obligation was violated. The output shows `FAIL <file>::<model>  <kind> <name>[ at <file>:<line>][: <detail>]`, followed by a counterexample trace formatted in Python syntax:
 
 - Step `1` is always `init: var1=val1, var2=val2, ...`.
-- Subsequent steps show the Python action name and bound argument values (`deposit(amount=2): ...`) and the resulting state variables.
+- Subsequent steps show the Python action name and bound argument values, the line of the action's `def` (`deposit(amount=2) at bank.py:21: ...`), and the resulting state variables.
 - For temporal property (`liveness`) violations, a lasso loop ends with `back to state <N>`.
 - TLA⁺ values are decoded back into Python representations (`True`/`False`, `None`, `'str'`, tuples/lists, `frozenset(...)`, `{k: v}`, and `Sort('name')` for `ModelValue` instances).
+
+The `at` of the verdict is the line of the clause that failed: the
+`Invariant`, `ActionInvariant`, `Property`, `Assume` or `Cover`; the
+`Ensures`, `Action` predicate or return type's `Where` a body disagreed
+with (`conformance`); the abstract specification's clause, or the
+`Refines` mapping for its `init` and `step` (`refinement`); the variable
+or constant whose type's `Where` failed; the `assert` (`assertion`). Where
+no one clause failed, it is the line of what the verdict names: the action
+of a `runtime` error or a `frame` conformance, and the function of a
+`contract` or `precondition`. A `deadlock`, and a runtime error in an
+invariant or a constraint, have none. A model of a Temporal IR document or
+a TypeScript file gives the places its front-end wrote; `--json` gives the
+same as `at`, of the verdict and of each step.
 
 #### Failure kinds
 
@@ -745,9 +758,10 @@ With `--json`, `tanny check` prints a single JSON object to stdout (formal JSON 
 | `verdicts[].kind` | `string \| null` | Failure kind (`FAIL`) or diagnostic code (`ERROR`); `null` on `PASS`. |
 | `verdicts[].name` | `string \| null` | Violated clause, action, refinement part, or function name on `FAIL`; `null` otherwise. |
 | `verdicts[].detail` | `string` | Summary (`PASS`), failure detail (`FAIL`), or diagnostic message (`ERROR`). |
+| `verdicts[].at` | `string`, absent if none | Where the `FAIL` is in the source, as `file:line`, as the text output's `at` gives it (see [`FAIL`](#fail)). |
 | `verdicts[].warnings` | `string[]` | Deduplicated warning codes associated with the model. |
 | `verdicts[].trace` | `string[]` | Counterexample steps in Python syntax (`FAIL` only; empty otherwise). |
-| `verdicts[].steps` | `object[]`, absent if empty | The counterexample as Temporal IR values (temporal-typing docs/ir.md §2), of a Python model as of an IR one: each step's `action` (`null` for the initial state), its `args` and the `state` after it. A Python `tuple[T, ...]` and `list[T]` are each a `seq`, a `set` and `frozenset` a `set`, a `dict` a `map`, a `ModelValue` a `model`, and `None` `null`: the replay reads which one from the class's annotations. A front-end reads it back to replay the trace as a test. Absent when a value of the trace is not an IR value. |
+| `verdicts[].steps` | `object[]`, absent if empty | The counterexample as Temporal IR values (temporal-typing docs/ir.md §2), of a Python model as of an IR one: each step's `action` (`null` for the initial state), its `args`, the `state` after it, and, absent for the initial state, `at`, the `file:line` of the action. A Python `tuple[T, ...]` and `list[T]` are each a `seq`, a `set` and `frozenset` a `set`, a `dict` a `map`, a `ModelValue` a `model`, and `None` `null`: the replay reads which one from the class's annotations. A front-end reads it back to replay the trace as a test. Absent when a value of the trace is not an IR value. |
 | `verdicts[].checked` | `object`, `PASS` only | What the `PASS` checked: `states`, the `domains` by `action.parameter` (and `function.parameter`, `function.return` for a call by contract) with each value as the source language prints it, whether a state constraint `bounded` the search, the `symmetry` sets applied, the `trusted` functions, `Opaque()` ones, whose contracts it took unchecked (absent if none), and, absent if none, the lines of action bodies no reachable state runs, `unreached`, sorted, as `file:line`; whether it checks deadlock, `check_deadlock`; its `clauses`, each clause it checks, action it takes and contract its calls are taken by: a `kind`, the action or function it is `of`, its `name`, and a `digest` that its layout and comments do not change, of it and the names of what it reads (see [`tanny diff`](#tanny-diff)); `digests`, the version of the digests; and its `constants`, each constant's value by name, absent if none. `tanny diff` compares it. |
 
 ### Translate Schema (`v1`)

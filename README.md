@@ -92,14 +92,14 @@ Example output:
 
 ```text
 PASS examples/bank_account.py::small_account_model  884 states; deposit.amount ∈ 1..3, withdraw.amount ∈ 1..3; bounded by state_constraint
-FAIL examples/die_hard.py::impl_model  invariant not_solved
+FAIL examples/die_hard.py::impl_model  invariant not_solved at examples/die_hard.py:55
     1. init: small=0, big=0
-    2. fill_big(): small=0, big=5
-    3. pour_big_to_small(): small=3, big=2
-    4. empty_small(): small=0, big=2
-    5. pour_big_to_small(): small=2, big=0
-    6. fill_big(): small=2, big=5
-    7. pour_big_to_small(): small=3, big=4
+    2. fill_big() at examples/die_hard.py:65: small=0, big=5
+    3. pour_big_to_small() at examples/die_hard.py:79: small=3, big=2
+    4. empty_small() at examples/die_hard.py:68: small=0, big=2
+    5. pour_big_to_small() at examples/die_hard.py:79: small=2, big=0
+    6. fill_big() at examples/die_hard.py:65: small=2, big=5
+    7. pour_big_to_small() at examples/die_hard.py:79: small=3, big=4
 ```
 
 Each `Model(...)` discovered in the input paths receives one verdict (`PASS`, `FAIL`, or `ERROR`).
