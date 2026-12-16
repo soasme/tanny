@@ -904,6 +904,15 @@ fn undetermined(t: &Job, output: &str) -> Option<Vec<String>> {
     (!vars.is_empty()).then_some(vars)
 }
 
+/// The variable an initial state was evaluated without: an `Init` clause
+/// that mentions it, as `s.x >= 0`, without saying what it is, which TLC
+/// cannot enumerate.
+fn unstarted(t: &Job, output: &str) -> Option<String> {
+    let rest = output.split_once("In evaluation, the identifier ")?.1;
+    let name = rest.split_once(" is either undefined")?.0;
+    t.variables.iter().find(|(_, tla)| tla == name).map(|(py, _)| py.clone())
+}
+
 /// The ERROR of a step that does not say what a variable becomes, naming
 /// the variable and, found by a probe of each action, the action.
 fn undetermined_error(v: &mut Verdict, t: &Job, o: &manyan::Outcome, vars: &[String]) {
@@ -1136,9 +1145,16 @@ pub(crate) fn judge(v: &mut Verdict, t: &Job, o: &manyan::Outcome) {
             }
         }
         Status::Deadlock => fail(v, "deadlock", String::new(), "no action is enabled".into()),
-        _ => match undetermined(t, &o.output) {
-            Some(vars) => undetermined_error(v, t, o, &vars),
-            None => rejected(v, o),
+        _ => match (undetermined(t, &o.output), unstarted(t, &o.output)) {
+            (Some(vars), _) => undetermined_error(v, t, o, &vars),
+            (None, Some(x)) => {
+                v.verdict = "ERROR";
+                v.kind = Some("unsupported".into());
+                v.detail = format!(
+                    "the Init clauses do not say what {x} starts as, as s.{x} == v or s.{x} in (...) does; its default is not taken where one mentions it"
+                );
+            }
+            (None, None) => rejected(v, o),
         },
     }
 }
