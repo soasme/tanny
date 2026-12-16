@@ -476,10 +476,17 @@ impl<'p> T<'p> {
                         None => Err(self.unsupported(cx, s, format!("{} takes an argument", a.attr.id))),
                     }
                 };
+                // the type of what a call adds to the list or set, if it adds
+                let mut added = None;
                 let new = match (bt.bare(), a.attr.id.as_str()) {
-                    (Type::Seq { list: true, .. }, "append") => format!("Append({base}, {})", arg(0)?.0),
+                    (Type::Seq { list: true, .. }, "append") => {
+                        let (v, vt) = arg(0)?;
+                        added = Some(vt);
+                        format!("Append({base}, {v})")
+                    }
                     (Type::Seq { list: true, .. }, "extend") => {
                         let (t, ty) = arg(0)?;
+                        added = elem(&ty);
                         format!("({base} \\o {})", self.as_seq(cx, &c.arguments.args[0], &t, &ty)?)
                     }
                     (Type::Seq { list: true, .. }, "pop") => format!("PyPop({base})"),
@@ -493,7 +500,10 @@ impl<'p> T<'p> {
                         let (v, vt) = arg(0)?;
                         self.key(cx, s, x, &vt)?;
                         match m {
-                            "add" => format!("({base} \\cup {{{v}}})"),
+                            "add" => {
+                                added = Some(vt);
+                                format!("({base} \\cup {{{v}}})")
+                            }
                             "discard" => format!("PyDiscard({base}, {v})"),
                             _ => format!("PyRemove({base}, {v})"),
                         }
@@ -502,6 +512,7 @@ impl<'p> T<'p> {
                     (Type::Set { elem: x, frozen: false }, "update") => {
                         let (t, ty) = arg(0)?;
                         self.key(cx, s, x, &elem(&ty).unwrap_or(ANY))?;
+                        added = elem(&ty);
                         format!("({base} \\cup {})", self.as_set(cx, &c.arguments.args[0], &t, &ty)?)
                     }
                     (Type::Dict(..), "update") => match arg(0)? {
@@ -519,6 +530,18 @@ impl<'p> T<'p> {
                     }
                     (_, m) => return Err(self.unsupported(cx, s, format!("method {m} is not supported in a body"))),
                 };
+                // as an item assigned by subscript: a state variable's member
+                // is of its declared type; a local's type grows by it
+                match (&place, bt.bare(), added) {
+                    (Place::State(_), Type::Set { elem: x, .. } | Type::Seq { elem: x, .. }, Some(v)) => self.of_type(cx, s, x, &v)?,
+                    (Place::Local(n), Type::Set { elem: x, frozen }, Some(v)) => {
+                        Self::set_local_type(cx, n, Type::Set { elem: Box::new(join((**x).clone(), v)), frozen: *frozen })
+                    }
+                    (Place::Local(n), Type::Seq { elem: x, list }, Some(v)) => {
+                        Self::set_local_type(cx, n, Type::Seq { elem: Box::new(join((**x).clone(), v)), list: *list })
+                    }
+                    _ => {}
+                }
                 Ok((format!("[{cur} EXCEPT !.{} = {new}]", place.field()), false))
             }
             Stmt::Return(r) => {
