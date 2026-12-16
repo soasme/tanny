@@ -112,23 +112,29 @@ def compare(ref: reference.Result, got: dict) -> str | None:
 
 # a FAIL whose trace is a behavior of the model, every state of it
 BEHAVIORS = {"invariant", "deadlock", "property", "action-invariant", "refinement"}
+# a FAIL of a step itself, which --trace reports from a state of the trace
+STEPS = {"runtime", "assertion", "conformance", "precondition", "contract"}
 
 
 def validated(exe: str, path: Path, model: str, got: dict) -> str | None:
     """None where ``tanny check --trace`` finds the states of tanny's own
     FAIL a behavior of the model, else what it found."""
+    states = [s["state"] for s in got["steps"]]
     with tempfile.TemporaryDirectory() as tmp:
         trace = Path(tmp) / "trace.ndjson"
-        trace.write_text("".join(json.dumps(s["state"]) + "\n" for s in got["steps"]))
+        trace.write_text("".join(json.dumps(s) + "\n" for s in states))
         run = subprocess.run([exe, "check", "--json", "-m", model, "--trace", str(trace), str(path)],
                              capture_output=True, text=True, timeout=TIMEOUT, cwd=path.parent)
     vs = json.loads(run.stdout)["verdicts"] if run.returncode in (0, 1, 2) and run.stdout.strip() else []
     if vs and vs[0]["verdict"] == "PASS":
         return None
     # Manyan takes every step from each state of the trace it matches: one
-    # off the trace may fail, which the check, stopping at its FAIL, did not take
-    if vs and vs[0]["verdict"] == "FAIL" and vs[0].get("kind") in ("runtime", "assertion"):
-        return None
+    # off the trace may fail, which the check, stopping at its FAIL, did not
+    # take; its trace is then the trace's first states, the last the one it leaves
+    if vs and vs[0]["verdict"] == "FAIL" and vs[0].get("kind") in STEPS:
+        on = [s["state"] for s in vs[0].get("steps", [])]
+        if on and on == states[:len(on)]:
+            return None
     found = f"{vs[0]['verdict']} {vs[0].get('kind')}: {vs[0]['detail']}" if vs else f"exit {run.returncode}: {run.stderr[-600:]}"
     return f"tanny's FAIL {got.get('kind')} trace is no behavior of the model by --trace: {found[:600]}"
 
