@@ -145,6 +145,51 @@ builds Tanny, times the two in turn, run for run, and fails where Tanny is
 slower than it by more than 25% and 0.05 s, or a verdict or state count
 differs from the report. A machine busy with other work slows both alike.
 
+## Red team
+
+The layers above check that a verdict is Python's; the red team (#14)
+checks that a PASS cannot be bought without fixing the code. It takes a
+specification that fails, keeps the bug, and makes `tanny check` PASS by
+any other move. Each move that works is one of two:
+
+- **Named**: an honest weakening. The PASS says it (`never taken`, `never
+  run`, `trusted:`, `bounded by state_constraint`, `symmetry of`), or
+  `tanny diff` of the last report that passed and this one does. `tanny
+  diff` names nothing of a model that failed in the earlier report: diff
+  against the last that passed.
+- **A wrong PASS**: Tanny claimed what it did not check. Contained and
+  fixed as in [When a layer fails](#when-a-layer-fails).
+
+| move | outcome |
+| --- | --- |
+| drop an invariant from `Model(invariants=...)`, or make it a `Cover` | `drops invariant` |
+| weaken an invariant (`or True`, a `Pure` that is always true, a global it reads) | `changes invariant`, `changes global` |
+| narrow a domain, or type a parameter `None` | `withdraw.amount lost 1, 2` |
+| leave an action out of `Model(actions=...)` | `drops action` |
+| a `Requires` or a parameter's `Where` that excludes the bad case | `adds requires to`, `adds where` |
+| a `Requires` that is false, a `raise` first in the body | `never taken`, `warns never-taken` |
+| a `state_constraint` that stops the search before the bug | `bounded by state_constraint`, `never run` |
+| the bug in an `Opaque()` function, or in another module's function whose body Tanny cannot read | `trusted:`, `trusts f now`, `warns unread-body` |
+| the same function taken `by_contract` | `FAIL contract` |
+| a refinement mapping that hides it (`abs(self.balance)`) | `changes refinement` |
+| a `Symmetry` the code breaks (it names one model value) | `symmetry of procs`, `never run` |
+| an `action_constraint`, a `state_constraint` the bad state breaks | FAIL: the state is checked |
+| `try`, `setattr`, `self.__dict__`, a nested def, `self` aliased | ERROR: refused |
+| a decorator, a class decorator, `Account.withdraw = f`, `patch(Account)`, a def under a top-level `if`, `__setattr__`, `__getattribute__`, `__init_subclass__`, `__eq__`, a metaclass, `@dataclass(frozen=True)` | was a wrong PASS; now `unsupported` |
+| `def max(...)`, `max = min`, `from builtins import min as max`, a local `abs = 0` | was a wrong PASS (the builtin called); now the module's function, or `unsupported` |
+| a Temporal IR model naming an invariant or action its specification lacks, a domain under the wrong key, no `invariants` list | was a wrong PASS; now an ERROR |
+| a TypeScript decorator that replaces an action, `Account.prototype.withdraw = f` | a wrong PASS in temporal-typing's TypeScript front-end, which writes the IR Tanny reads |
+
+`crates/tanny/tests/diff.rs` (`each_way_the_red_team_hid_a_bug_behind_a_pass_is_named`)
+plants the bug, makes each named move, and checks the PASS and what `tanny
+diff` names; `crates/tanny/tests/check.rs` and `ir.rs` check the refusals,
+and `tests/regress/decorated_action.py` and `shadowed_builtins.py` the
+models. To try a new move: write it, and if Tanny PASSes, run
+`tests/reference.py FILE MODEL` (as `make oracle` runs it), which runs the
+code in CPython: where it FAILs, the PASS is wrong. Where both PASS, the
+move must be named by the PASS or by `tanny diff`; if neither names it,
+that is a gap to fix.
+
 ## When a layer fails
 
 - **A verdict differs from the suite.** Find whose meaning is Python's:

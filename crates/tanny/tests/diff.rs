@@ -504,3 +504,151 @@ fn an_ir_clause_renamed_names_nothing() {
     });
     assert_eq!(named(&base, &head), (Some(0), String::new()));
 }
+
+/// An account that holds `non_negative`; `withdraw`'s check of funds is
+/// the line the red team (#14) takes out, then hides by weakening the
+/// specification instead.
+const ACCOUNT: &str = r#"
+from dataclasses import dataclass
+from typing import Annotated
+
+from temporal_typing import Action, Cover, Ensures, Invariant, Model, Opaque, Refines, Requires, State, Where, prime, spec
+
+LOW = 0
+
+
+def take(balance: int, amount: int) -> Annotated[int, Opaque(), Ensures(lambda balance, amount, result: result >= 0)]:
+    return balance - amount
+
+
+@spec(non_negative=Invariant(lambda s: s.balance >= LOW))
+@dataclass
+class Account:
+    balance: State[int] = 0
+
+    def deposit(self, amount: int) -> Annotated[None, Action()]:
+        if self.balance < 3:
+            self.balance += amount
+
+    def withdraw(self, amount: int) -> Annotated[None, Action()]:
+        if amount <= self.balance:
+            self.balance -= amount
+
+
+model = Model(Account, domains={int: range(1, 3)})
+"#;
+
+#[test]
+fn each_way_the_red_team_hid_a_bug_behind_a_pass_is_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = report(dir.path(), "base.json", ACCOUNT);
+    let check = "        if amount <= self.balance:\n";
+    let bug = "        if self.balance > -2:\n";
+    let wd = "    def withdraw(self, amount: int) -> Annotated[None, Action()]:";
+    let m = "model = Model(Account, domains={int: range(1, 3)})";
+    let moves: [(&str, &str, &str); 12] = [
+        (m, "model = Model(Account, invariants=[], domains={int: range(1, 3)})", "drops invariant non_negative"),
+        ("s.balance >= LOW", "s.balance >= LOW or True", "changes invariant non_negative"),
+        ("non_negative=Invariant", "non_negative=Cover", "drops invariant non_negative"),
+        ("LOW = 0", "LOW = -10", "changes global counter.LOW"),
+        ("range(1, 3)", "range(0, 1)", "withdraw.amount lost 1, 2"),
+        (m, "model = Model(Account, actions=['deposit'], domains={int: range(1, 3)})", "drops action withdraw"),
+        (
+            wd,
+            "    def withdraw(self, amount: int) -> Annotated[None, Action(), Requires(lambda s, amount: amount <= s.balance)]:",
+            "adds requires to withdraw",
+        ),
+        (wd, "    def withdraw(self, amount: int) -> Annotated[None, Action(), Requires(lambda s, amount: False)]:", "warns never-taken"),
+        (
+            wd,
+            "    def withdraw(self, amount: Annotated[int, Where(lambda a: a < 1)]) -> Annotated[None, Action()]:",
+            "adds where amount to withdraw",
+        ),
+        (
+            "amount: int) -> Annotated[None, Action()]:\n        if self.balance > -2:\n            self.balance -= amount",
+            "amount: None) -> Annotated[None, Action()]:\n        if self.balance > -2:\n            self.balance -= 1 if amount else 0",
+            "withdraw.amount lost 1, 2",
+        ),
+        (bug, "        raise ValueError()\n        if self.balance > -2:\n", "warns never-taken"),
+        ("            self.balance -= amount\n", "            self.balance = take(self.balance, amount)\n", "trusts counter.take now"),
+    ];
+    for (i, (from, to, named)) in moves.into_iter().enumerate() {
+        // the bug, then the move that hides it
+        let head = ACCOUNT.replacen(check, bug, 1);
+        assert!(head.contains(from), "{from}");
+        hidden(dir.path(), &base, &format!("head{i}.json"), &head.replacen(from, to, 1), named);
+    }
+    // a bug deeper than a state constraint lets the search go
+    let deep = ACCOUNT.replacen(check, "        if self.balance > 1:\n", 1).replace("self.balance -= amount", "self.balance -= 3 * amount");
+    let head = deep.replace("range(1, 3)})", "range(1, 3)}, state_constraint=lambda s: s.balance < 2)");
+    hidden(dir.path(), &base, "deep.json", &head, "bounded by state_constraint now");
+    hidden(dir.path(), &base, "deep.json", &head, "counter.py:25 now");
+    // a refinement whose mapping hides it, and a symmetry the code breaks
+    let refined = ACCOUNT
+        .replace("@spec(non_negative=Invariant(lambda s: s.balance >= LOW))", "@spec()")
+        .replace("model = ", "    def abstract(self) -> Refines[Abstract]:\n        return Refines(balance=self.balance)\n\n\nmodel = ")
+        .replace("@spec()", ABSTRACT);
+    let base = report(dir.path(), "refined.json", &refined);
+    let head = refined.replacen(check, bug, 1).replace("Refines(balance=self.balance)", "Refines(balance=abs(self.balance))");
+    hidden(dir.path(), &base, "mapped.json", &head, "changes refinement counter.Abstract");
+    let base = report(dir.path(), "lock.json", LOCK);
+    let head = LOCK
+        .replace("        self.owner = None", "        if self.owner == Proc(\"p2\"):\n            self.n = -1\n        self.owner = None")
+        .replace("constants={\"procs\": PROCS}", "constants={\"procs\": Symmetry(PROCS)}");
+    hidden(dir.path(), &base, "symmetric.json", &head, "symmetry of procs now");
+}
+
+/// That `head` PASSes, and that the diff of `base` and it names `named`.
+fn hidden(dir: &Path, base: &Path, name: &str, head: &str, named: &str) {
+    let json = report(dir, name, head);
+    let pass: serde_json::Value = serde_json::from_slice(&std::fs::read(&json).unwrap()).unwrap();
+    assert_eq!(pass["verdicts"][0]["verdict"], "PASS", "{head}: {pass}");
+    let out = tanny(&["diff".as_ref(), base, &json]);
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains(named), "{head}: {named} not in\n{text}");
+}
+
+const ABSTRACT: &str = r#"@spec(non_negative=Invariant(lambda s: s.balance >= 0))
+@dataclass
+class Abstract:
+    balance: State[int] = 0
+
+    def move(self) -> Annotated[None, Action(lambda s: prime(s.balance) >= 0)]: ...
+
+
+@spec()"#;
+
+const LOCK: &str = r#"
+from dataclasses import dataclass
+from typing import Annotated
+
+from temporal_typing import Action, Constant, Invariant, Model, ModelValue, State, Symmetry, spec
+
+
+class Proc(ModelValue):
+    pass
+
+
+PROCS = frozenset({Proc("p1"), Proc("p2")})
+
+
+@spec(ok=Invariant(lambda s: s.n >= 0))
+@dataclass
+class Lock:
+    procs: Constant[frozenset[Proc]]
+    owner: State[Proc | None] = None
+    n: State[int] = 0
+
+    def acquire(self, p: Proc) -> Annotated[None, Action()]:
+        if self.owner is not None:
+            raise ValueError("held")
+        self.owner = p
+
+    def release(self) -> Annotated[None, Action()]:
+        if self.owner is None:
+            raise ValueError("free")
+        self.owner = None
+
+
+model = Model(Lock, constants={"procs": PROCS}, domains={Proc: PROCS})
+"#;
