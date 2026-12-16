@@ -648,7 +648,7 @@ tanny skill references/patterns.md
 - **Import search order:**
   - Relative imports (`from .foo import Bar`, `from ..pkg import Baz`) resolve relative to the importing file's directory.
   - Absolute `from pkg.mod import Name` imports search each `--root` directory in order, followed by the importing file's package root (the nearest ancestor directory outside any `__init__.py` package hierarchy). Both `pkg/mod.py` and `pkg/mod/__init__.py` are checked.
-- **No execution:** User code is never imported by Python or executed; all declarations are extracted statically from the syntax tree.
+- **No execution:** User code is never imported by Python or executed; all declarations are extracted statically from the syntax tree. So code that Python runs when it imports a module, and that may change what the module declares, is `unsupported`, in each file Tanny reads: at the top of a module, a statement other than an import, a definition, a name bound or a docstring (as `Account.withdraw = f`, `patch(Account)` or an `if`, except `if __name__ == "__main__":`); a decorator other than `@property`, `@spec` and `@dataclass` (not `frozen=True`, whose writes raise); and in a class, an `if` or a loop, a `metaclass`, or a special method other than `__init__`, `__post_init__`, `__repr__` and `__str__` (as `__setattr__` or `__eq__`).
 
 ## Configuration
 

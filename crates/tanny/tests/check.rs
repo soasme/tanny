@@ -449,3 +449,73 @@ fn a_pass_records_each_clause_it_checks_and_whether_it_checks_deadlock() {
         ]
     );
 }
+
+/// A counter that holds `small`, as tanny reads it, and the code that, run
+/// when Python imports it, breaks `small` where tanny would PASS it.
+const DECLARED: &str = r#"
+from dataclasses import dataclass
+from typing import Annotated
+
+from temporal_typing import Action, Invariant, Model, State, spec
+
+
+def skip(self):
+    self.n += 5
+
+
+def patch(c):
+    c.inc = skip
+    return c
+
+
+class Base:
+    pass
+
+
+@spec(small=Invariant(lambda s: s.n <= 2))
+@dataclass
+class Counter(Base):
+    n: State[int] = 0
+
+    def inc(self) -> Annotated[None, Action()]:
+        if self.n < 2:
+            self.n += 1
+
+
+model = Model(Counter)
+"#;
+
+#[test]
+fn code_that_runs_at_import_and_changes_what_is_declared_is_unsupported() {
+    let cases = [
+        ("    def inc(", "    @patch\n    def inc(", "a decorator may replace inc"),
+        ("@dataclass\nclass Counter", "@patch\n@dataclass\nclass Counter", "a decorator may replace Counter"),
+        ("@dataclass\nclass Counter", "@dataclass(frozen=True)\nclass Counter", "a frozen dataclass"),
+        ("model = ", "Counter.inc = skip\nmodel = ", "an assignment to what is not a name runs when the module is imported"),
+        ("model = ", "patch(Counter)\nmodel = ", "a statement that calls runs when the module is imported"),
+        ("model = ", "if True:\n    Counter.inc = skip\nmodel = ", "a statement that is not a definition runs"),
+        (
+            "    pass\n",
+            "    def __setattr__(self, k, v):\n        object.__setattr__(self, k, v + 5)\n",
+            "__setattr__ changes what Python does with Base",
+        ),
+        ("    pass\n", "    def __init_subclass__(cls):\n        cls.inc = skip\n", "__init_subclass__ changes"),
+        ("class Base:", "class Base(metaclass=type):", "a metaclass may change what Base declares"),
+        ("\n\nmodel = ", "\n    if True:\n        inc = skip\n\n\nmodel = ", "a statement that branches or loops in Counter"),
+    ];
+    for (from, to, why) in cases {
+        assert!(DECLARED.contains(from), "{from}");
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("counter.py"), DECLARED.replacen(from, to, 1)).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_tanny")).args(["check", "counter.py"]).current_dir(dir.path()).output().unwrap();
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert!(text.contains("ERROR counter.py::model  unsupported: ") && text.contains(why), "{to}\n{text}");
+    }
+    // as declared, and under `if __name__ == "__main__":`, which an import does not run
+    let dir = tempfile::tempdir().unwrap();
+    let main = DECLARED.to_string() + "\nif __name__ == \"__main__\":\n    Counter.inc = skip\n";
+    std::fs::write(dir.path().join("counter.py"), main).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_tanny")).args(["check", "counter.py"]).current_dir(dir.path()).output().unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.starts_with("PASS counter.py::model  3 states"), "{text}");
+}

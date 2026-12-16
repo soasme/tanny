@@ -111,6 +111,20 @@ fn guarded(body: impl IntoIterator<Item = Stmt>) -> Vec<Stmt> {
         .collect()
 }
 
+/// Whether a test is `__name__ == "__main__"`: false when the module is
+/// imported, so what it guards never runs then.
+fn is_main(test: &Expr) -> bool {
+    let Expr::Compare(c) = test else { return false };
+    let main = |e: &Expr| matches!(e, Expr::StringLiteral(s) if s.value.to_str() == "__main__");
+    let name = |e: &Expr| matches!(e, Expr::Name(n) if n.id.as_str() == "__name__");
+    matches!((&*c.ops, &*c.operands), ([ast::CmpOp::Eq], [l, r]) if (name(l) && main(r)) || (main(l) && name(r)))
+}
+
+/// Why a decorator of `name` is refused.
+fn decorated(name: &str) -> String {
+    format!("a decorator may replace {name} with what tanny does not read")
+}
+
 fn docstring_dropped(body: &[Stmt]) -> &[Stmt] {
     match body {
         [Stmt::Expr(e), rest @ ..] if matches!(&*e.value, Expr::StringLiteral(_)) => rest,
@@ -232,6 +246,7 @@ impl Reader {
         for f in 0..self.files.len() {
             self.check_imports(f);
             self.check_decorators(f);
+            self.check_runtime(f);
         }
         for f in 0..self.files.len() {
             for s in 0..self.files[f].body.len() {
@@ -597,6 +612,111 @@ impl Reader {
             let loc = self.loc(file, at);
             self.diag("misplaced-clause", loc, why, None);
         }
+    }
+
+    /// Refuses what runs when the module is imported and may change what
+    /// tanny reads as declared: a statement at its top level other than a
+    /// definition, an import or a name bound; a decorator other than
+    /// `@property`, `@spec` and `@dataclass` (not frozen, whose writes
+    /// raise); and in a class, a statement that branches or loops, a
+    /// metaclass, or a special method that changes how its attributes are
+    /// read or written, its values compared, or its subclasses made.
+    fn check_runtime(&mut self, file: usize) {
+        let mut found: Vec<(TextSize, String)> = Vec::new();
+        let body = &self.files[file].body;
+        for s in body {
+            let what = match s {
+                Stmt::Import(_) | Stmt::ImportFrom(_) | Stmt::FunctionDef(_) | Stmt::ClassDef(_) | Stmt::Pass(_) | Stmt::TypeAlias(_) => {
+                    continue;
+                }
+                Stmt::Assign(a) if a.targets.iter().all(|t| matches!(t, Expr::Name(_))) => continue,
+                Stmt::AnnAssign(a) if matches!(&*a.target, Expr::Name(_)) => continue,
+                Stmt::AugAssign(a) if matches!(&*a.target, Expr::Name(_)) => continue,
+                Stmt::Expr(e) if matches!(&*e.value, Expr::StringLiteral(_) | Expr::EllipsisLiteral(_)) => continue,
+                Stmt::If(i) if is_main(&i.test) => continue,
+                Stmt::Assign(_) | Stmt::AnnAssign(_) | Stmt::AugAssign(_) => "an assignment to what is not a name",
+                Stmt::Expr(_) => "a statement that calls",
+                _ => "a statement that is not a definition",
+            };
+            found
+                .push((s.range().start(), format!("{what} runs when the module is imported, and may change what tanny reads as declared")));
+        }
+        let mut classes: Vec<&ast::StmtClassDef> = body.iter().filter_map(|s| s.as_class_def_stmt()).collect();
+        let mut defs: Vec<&ast::StmtFunctionDef> = body.iter().filter_map(|s| s.as_function_def_stmt()).collect();
+        while let Some(c) = classes.pop() {
+            for d in &c.decorator_list {
+                let named = match &d.expression {
+                    Expr::Call(call) => &*call.func,
+                    e => e,
+                };
+                let frozen = matches!(&d.expression, Expr::Call(call) if call.arguments.keywords.iter().any(|k| k.arg.as_ref().is_some_and(|a| a.id.as_str() == "frozen")));
+                let dataclass = match self.resolve(file, named) {
+                    Sym::Builtin(b) => b == "dataclass",
+                    _ => matches!(named, Expr::Attribute(a) if a.attr.id.as_str() == "dataclass"),
+                };
+                if self.lib(file, named).is_some() || self.imported_from_lib(file, named) || (dataclass && !frozen) {
+                    continue;
+                }
+                let why =
+                    if frozen { "a frozen dataclass raises at each write to its fields".into() } else { decorated(c.name.id.as_str()) };
+                found.push((d.expression.range().start(), why));
+            }
+            if let Some(k) =
+                c.arguments.iter().flat_map(|a| a.keywords.iter()).find(|k| k.arg.as_ref().is_some_and(|a| a.id.as_str() == "metaclass"))
+            {
+                found.push((k.range().start(), format!("a metaclass may change what {} declares", c.name.id)));
+            }
+            for s in &c.body {
+                match s {
+                    Stmt::ClassDef(inner) => classes.push(inner),
+                    Stmt::FunctionDef(d) => {
+                        let name = d.name.id.as_str();
+                        if name.starts_with("__")
+                            && name.ends_with("__")
+                            && !matches!(name, "__init__" | "__post_init__" | "__repr__" | "__str__")
+                        {
+                            found.push((
+                                d.range().start(),
+                                format!("{name} changes what Python does with {}, which tanny does not follow", c.name.id),
+                            ));
+                        }
+                        defs.push(d);
+                    }
+                    Stmt::If(_) | Stmt::For(_) | Stmt::While(_) | Stmt::With(_) | Stmt::Try(_) | Stmt::Match(_) => found.push((
+                        s.range().start(),
+                        format!("a statement that branches or loops in {} decides what it declares as it runs", c.name.id),
+                    )),
+                    _ => {}
+                }
+            }
+        }
+        for d in defs {
+            for dec in &d.decorator_list {
+                let named = match &dec.expression {
+                    Expr::Call(call) => &*call.func,
+                    e => e,
+                };
+                if self.lib(file, named).is_some() || matches!(self.resolve(file, named), Sym::Builtin(b) if b == "property") {
+                    continue;
+                }
+                found.push((dec.expression.range().start(), decorated(d.name.id.as_str())));
+            }
+        }
+        for (at, why) in found {
+            let loc = self.loc(file, at);
+            self.diag("unsupported", loc, why, None);
+        }
+    }
+
+    /// Whether a name is one an import from temporal_typing binds, though
+    /// bound again below: a decorator runs before what follows it does.
+    fn imported_from_lib(&self, file: usize, e: &Expr) -> bool {
+        let Expr::Name(n) = e else { return false };
+        self.files[file].body.iter().any(|s| {
+            matches!(s, Stmt::ImportFrom(imp) if imp.level == 0
+                && imp.module.as_ref().is_some_and(|m| m.id.as_str() == "temporal_typing")
+                && imp.names.iter().any(|a| a.asname.as_ref().unwrap_or(&a.name).id == n.id))
+        })
     }
 
     fn check_imports(&mut self, file: usize) {
