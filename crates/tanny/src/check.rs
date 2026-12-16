@@ -1111,7 +1111,7 @@ pub(crate) fn judge(v: &mut Verdict, t: &Job, o: &manyan::Outcome) {
             v.detail = parts.join("; ");
         }
         Status::Safety | Status::Liveness | Status::Assumption => {
-            let ob = o.violated.iter().find_map(|n| obligation(n));
+            let ob = o.violated.iter().find_map(|n| obligation(n).or_else(|| obligation(&defined_at(t, n)?)));
             match ob {
                 Some(Obligation::Invariant(n)) => fail(v, "invariant", n, String::new()),
                 Some(Obligation::Where(n)) => fail(v, "invariant", n.clone(), format!("the Where of {n}'s type")),
@@ -1141,6 +1141,23 @@ pub(crate) fn judge(v: &mut Verdict, t: &Job, o: &manyan::Outcome) {
             None => rejected(v, o),
         },
     }
+}
+
+/// The definition a place lies in, `line N, col C to ... of module M`, as
+/// Main names it: TLC names a conjunct it splits off a property by its
+/// place, as `R1!Init`'s `v_d = 1 /\ v_e = 0` in the instance's module.
+fn defined_at(t: &Job, place: &str) -> Option<String> {
+    let line: usize = place.strip_prefix("line ")?.split(',').next()?.parse().ok()?;
+    let module = place.rsplit_once(" of module ")?.1;
+    let text = &t.modules.iter().find(|(m, _)| m == module)?.1;
+    let defined = |l: &str| l.split_once(" == ").map(|(n, d)| (n.to_string(), d.to_string()));
+    let name = text.lines().take(line).filter_map(defined).filter(|(n, _)| n.chars().all(|c| c.is_alphanumeric() || c == '_')).last()?.0;
+    let (main, main_text) = t.modules.first()?;
+    if module == main {
+        return Some(name);
+    }
+    let instance = main_text.lines().filter_map(defined).find(|(_, d)| d.split_whitespace().take(2).eq(["INSTANCE", module]))?.0;
+    Some(format!("{instance}!{name}"))
 }
 
 /// Map `Error: Assumption line N, ... of module Main is false.` back to the
