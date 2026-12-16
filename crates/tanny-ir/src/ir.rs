@@ -294,11 +294,8 @@ pub struct Model {
     pub constants: Vec<(String, Value)>,
     #[serde(default)]
     pub domains: Vec<(String, Vec<Value>)>,
-    #[serde(default)]
     pub actions: Vec<String>,
-    #[serde(default)]
     pub invariants: Vec<String>,
-    #[serde(default)]
     pub properties: Vec<String>,
     #[serde(default)]
     pub symmetry: Vec<String>,

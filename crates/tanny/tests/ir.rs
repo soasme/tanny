@@ -509,3 +509,40 @@ fn a_primed_bool_tested_for_its_truth_is_assigned() {
     assert_eq!(code, Some(0), "{text}");
     assert!(text.contains("PASS door.rs::door_model  2 states"), "{text}");
 }
+
+#[test]
+fn a_model_that_names_what_its_specification_has_not_is_refused_not_passed() {
+    // each checked nothing of what it named, and passed (red team, #14)
+    type Edit = fn(&mut serde_json::Value);
+    let edits: [(&str, &str, Edit); 4] = [
+        ("hour_clock.json", "names invariant smal, which HourClock has not", |j| {
+            j["models"][1]["invariants"] = serde_json::json!(["smal"])
+        }),
+        ("hour_clock.json", "names invariant tick, which HourClock has not", |j| {
+            j["models"][1]["invariants"] = serde_json::json!(["tick"])
+        }),
+        ("hour_clock.json", "names action tock, which HourClock has not", |j| {
+            j["models"][1]["actions"] = serde_json::json!(["tick", "tock"])
+        }),
+        ("steps.json", "gives no domain for Steps.take.n", |j| j["models"][0]["domains"][0][0] = serde_json::json!("Steps.take.m")),
+    ];
+    for (fixture_name, why, edit) in edits {
+        let mut json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(fixture(fixture_name)).unwrap()).unwrap();
+        edit(&mut json);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("edited.json");
+        std::fs::write(&path, json.to_string()).unwrap();
+        let (code, text) = check(&path, &[]);
+        assert_eq!(code, Some(2), "{text}");
+        assert!(text.contains(why), "{why}: {text}");
+    }
+    // and one that leaves out which it checks is no document: a front-end names them all
+    let mut json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(fixture("hour_clock.json")).unwrap()).unwrap();
+    json["models"][1].as_object_mut().unwrap().remove("invariants");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("unnamed.json");
+    std::fs::write(&path, json.to_string()).unwrap();
+    let (code, text) = check(&path, &[]);
+    assert_eq!(code, Some(2), "{text}");
+    assert!(text.contains("missing field `invariants`"), "{text}");
+}

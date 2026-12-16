@@ -1161,8 +1161,42 @@ impl<'d> T<'d> {
         }
     }
 
+    /// That the model names only what its specification has, and gives
+    /// each parameter it quantifies over a domain: a front-end resolves them
+    /// all (docs/ir.md §4), and a name not there would check nothing.
+    fn selections(&self, spec: &Spec) -> Result<()> {
+        let model = self.model;
+        let has = |kinds: &[ClauseKind], n: &String| spec.clauses.iter().any(|c| &c.name == n && kinds.contains(&c.kind));
+        let missing = model
+            .actions
+            .iter()
+            .filter(|n| !spec.actions.iter().any(|a| &a.name == *n))
+            .map(|n| format!("action {n}"))
+            .chain(
+                model
+                    .invariants
+                    .iter()
+                    .filter(|n| !has(&[ClauseKind::Invariant, ClauseKind::ActionInvariant], n))
+                    .map(|n| format!("invariant {n}")),
+            )
+            .chain(model.properties.iter().filter(|n| !has(&[ClauseKind::Property], n)).map(|n| format!("property {n}")));
+        if let Some(what) = missing.into_iter().next() {
+            return Err(format!("the model {} names {what}, which {} has not", model.name, spec.name));
+        }
+        for a in spec.actions.iter().filter(|a| model.actions.contains(&a.name)) {
+            for p in &a.params {
+                let key = format!("{}.{}.{}", spec.name, a.name, p.name);
+                if !model.domains.iter().any(|(k, _)| k == &key) {
+                    return Err(format!("the model {} gives no domain for {key}", model.name));
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn spec_model(&self, spec: &'d Spec) -> Result<Translation> {
         let model = self.model;
+        self.selections(spec)?;
         self.collect_model_values();
         let mut bodies = Vec::new();
         let mut obligations = Vec::new();

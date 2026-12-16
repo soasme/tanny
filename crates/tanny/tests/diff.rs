@@ -260,6 +260,7 @@ fn an_ir_model_checked_less_is_named() {
         let model = &mut doc["models"][0];
         model["check_deadlock"] = false.into();
         model["actions"] = serde_json::json!(["open_it", "close"]);
+        model["invariants"] = serde_json::json!([]);
     });
     let (code, text) = named(&base, &head);
     assert_eq!(code, Some(1), "{text}");
