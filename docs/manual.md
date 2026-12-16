@@ -59,6 +59,7 @@ Commands:
   diff       Name what a check --json report checks less than an earlier one
   skill      Print the agent skill for this version: SKILL.md, or a file it links to
   mutate     [experimental] Plant small bugs in action bodies and name each the specification still passes
+  lsp        [experimental] Run a Language Server Protocol (LSP) server over stdio: each Python file's diagnostics as it is edited
   help       Print this message or the help of the given subcommand(s)
 
 Options:
@@ -274,6 +275,57 @@ The server exposes three tools whose `structuredContent` is the same report as `
 - `check`: `paths`, with optional `root`, `models`, `workers`, and `simulate`, `depth` and `seed` (see [Simulation](#simulation)).
 - `translate`: `path`, with optional `root` and `model`.
 - `mutate`: `path`, with optional `root`, `model`, and `max`.
+
+### `tanny lsp`
+
+Run Tanny as a [Language Server Protocol](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/)
+(LSP 3.17) server over standard input and output, so an editor shows the
+front-end's [diagnostics](#diagnostics) of a Python file as you type:
+
+```sh
+tanny lsp
+```
+
+Each time a Python file is opened, changed or saved, the server reads it
+as `tanny check` does, from the editor's text rather than the file on
+disk (and the text of the other files open, where it imports them), and
+publishes the errors and warnings that `tanny check --json` lists under
+`diagnostics` for that file. Each diagnostic covers its line from the
+place it names to the end of that line. It checks no model: a `FAIL` and
+the warnings of a check, such as `never-taken`, come only from `tanny check`.
+Imports are found by the `root` of the [`[tool.tanny]`](#configuration)
+nearest the file, as `tanny check` run in the file's directory finds it; a
+wrong table is an error on the file's first line. TypeScript files get no
+diagnostics: Tanny reads them by running Temporal Typing's TypeScript
+front-end on the file on disk.
+
+Neovim (0.11 or later), in `init.lua`:
+
+```lua
+vim.lsp.config('tanny', {
+  cmd = { 'tanny', 'lsp' },
+  filetypes = { 'python' },
+  root_markers = { 'pyproject.toml' },
+})
+vim.lsp.enable('tanny')
+```
+
+Helix, in `languages.toml`: list `tanny` with the Python servers you use
+already, as the list replaces Helix's own.
+
+```toml
+[language-server.tanny]
+command = "tanny"
+args = ["lsp"]
+
+[[language]]
+name = "python"
+language-servers = ["tanny", "pylsp"]
+```
+
+Any other editor that speaks LSP over stdio: run `tanny lsp` (or `uvx
+tanny lsp`) for Python files. The server takes full-text synchronization
+and needs nothing from `initialize`.
 
 ### `tanny diff`
 
@@ -506,7 +558,7 @@ an agent run the same check by `tanny check` alone:
 ```toml
 [tool.tanny]
 paths = ["specs"]   # what `tanny check` checks when given no paths
-root = ["src"]      # --root, of check, translate, mutate and the MCP tools
+root = ["src"]      # --root, of check, translate, mutate, the MCP tools and tanny lsp
 workers = 4         # --workers, of check and the MCP check tool
 ```
 
@@ -791,6 +843,7 @@ know whether the specification or the run is at fault.
 | `tanny mutate` | no mutant survives | a mutant survives | a model does not pass or is not found, or a file cannot be read |
 | `tanny mcp` | its input ends | — | it cannot write a response |
 | `tanny skill` | the file is printed | — | the skill has no such file |
+| `tanny lsp` | its input ends, or `exit` follows `shutdown` | `exit` comes before `shutdown`, as the protocol asks | it cannot write a message |
 
 Every command also exits `2` when its arguments, or its
 [`[tool.tanny]`](#configuration), are wrong, and `0` for
@@ -816,6 +869,7 @@ operators are added. `--help` marks each with `[experimental]`. These are:
 - `tanny check --seed`
 - `tanny check --trace`
 - `tanny mutate`
+- `tanny lsp`
 
 The MCP server's `simulate`, `depth`, `seed` and `trace` of its `check`
 tool, and its `mutate` tool, are as experimental as the flags and the

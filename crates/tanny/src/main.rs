@@ -7,6 +7,7 @@ mod clauses;
 mod diff;
 mod ir;
 mod itf;
+mod lsp;
 mod mcp;
 mod mutate;
 mod mutate_ir;
@@ -23,5 +24,6 @@ fn main() -> ExitCode {
         Command::Diff(args) => diff::diff(&args),
         Command::Skill(args) => skill::print(&args),
         Command::Mutate(args) => mutate::mutate(&args),
+        Command::Lsp => lsp::serve(),
     }
 }

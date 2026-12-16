@@ -1,6 +1,6 @@
 //! tanny's command line.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use clap::error::ErrorKind;
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
@@ -32,6 +32,7 @@ pub const EXIT_CODES: &[(&str, [&str; 3])] = &[
     ("mutate", ["no mutant survives", "a mutant survives", "a model does not pass or is not found, or a file cannot be read"]),
     ("mcp", ["its input ends", "", "it cannot write a response"]),
     ("skill", ["the file is printed", "", "the skill has no such file"]),
+    ("lsp", ["its input ends, or exit follows shutdown", "exit comes before shutdown, as the protocol asks", "it cannot write a message"]),
 ];
 
 /// What every command's exit codes mean.
@@ -67,6 +68,9 @@ pub enum Command {
     /// [experimental] Plant small bugs in action bodies and name each the specification still passes.
     #[command(after_help = exit_status("mutate"))]
     Mutate(MutateArgs),
+    /// [experimental] Run a Language Server Protocol (LSP) server over stdio: each Python file's diagnostics as it is edited.
+    #[command(after_help = exit_status("lsp"))]
+    Lsp,
 }
 
 #[derive(Debug, Args)]
@@ -172,7 +176,8 @@ pub struct SkillArgs {
 pub struct Config {
     /// What `tanny check` checks when given no paths.
     pub paths: Vec<PathBuf>,
-    /// `--root`, of `check`, `translate`, `mutate` and the MCP tools.
+    /// `--root`, of `check`, `translate`, `mutate`, the MCP tools and the
+    /// language server.
     pub root: Vec<PathBuf>,
     /// `--workers`, of `check` and the MCP `check` tool.
     pub workers: Option<u32>,
@@ -190,12 +195,12 @@ struct Tool {
 
 impl Config {
     /// The `[tool.tanny]` of the nearest pyproject.toml that has one, in
-    /// the current directory or above it, its paths made relative to the
-    /// current directory; the default where none has one.
-    fn nearest() -> Result<Config, String> {
-        let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-        let mut up = PathBuf::new();
-        for _ in cwd.ancestors() {
+    /// `dir` or above it, its paths made relative to the current directory
+    /// as `dir` is; the default where none has one.
+    pub fn nearest(dir: &Path) -> Result<Config, String> {
+        let abs = std::env::current_dir().map_err(|e| e.to_string())?.join(dir);
+        let mut up = dir.to_path_buf();
+        for _ in abs.ancestors() {
             let file = up.join("pyproject.toml");
             if file.is_file() {
                 let text = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
@@ -232,9 +237,9 @@ impl Config {
 }
 
 /// The command line, its defaults from `[tool.tanny]`, and that config,
-/// which the MCP server's tools take their defaults from.
+/// which the MCP server's tools and the language server take their defaults from.
 pub fn parse() -> (Cli, Config) {
-    let config = Config::nearest().unwrap_or_else(|e| Cli::command().error(ErrorKind::InvalidValue, e).exit());
+    let config = Config::nearest(Path::new("")).unwrap_or_else(|e| Cli::command().error(ErrorKind::InvalidValue, e).exit());
     let cli = Cli::from_arg_matches(&config.command().get_matches()).unwrap_or_else(|e| e.exit());
     (cli, config)
 }
