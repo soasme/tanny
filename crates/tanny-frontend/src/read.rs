@@ -1389,9 +1389,19 @@ impl Reader {
                         }
                         continue;
                     };
-                    // a role said twice is said once: State[State[int]] is State[int]
+                    // a role said twice is said once: State[State[int]] is State[int];
+                    // an alias that names itself, X = State[X], says it without end
+                    let mut said = 0;
                     while let Some((_, i, f)) = self.role(at, &inner).filter(|r| r.0 == role && !matches!(r.1, Expr::Tuple(_))) {
-                        (inner, at) = (i, f);
+                        (inner, at, said) = (i, f, said + 1);
+                        if said > 32 {
+                            break;
+                        }
+                    }
+                    if said > 32 {
+                        self.diag("unsupported", loc, format!("{}: a type that names itself", n.id), unit.clone());
+                        spec.unread.push((n.id.to_string(), role));
+                        continue;
                     }
                     if let Some((other, inner, _)) = self.role(at, &inner) {
                         match inner {
