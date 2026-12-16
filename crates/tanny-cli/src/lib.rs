@@ -2,7 +2,9 @@
 
 use std::path::PathBuf;
 
-use clap::{Args, Parser, Subcommand};
+use clap::error::ErrorKind;
+use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
+use serde::Deserialize;
 
 /// Check Python's temporal typing: the behaviour temporal-typing declares,
 /// by model checking with Manyan.
@@ -69,7 +71,8 @@ pub enum Command {
 
 #[derive(Debug, Args)]
 pub struct CheckArgs {
-    /// Python and TypeScript files, directories of them, and Temporal IR documents (.json).
+    /// Python and TypeScript files, directories of them, and Temporal IR
+    /// documents (.json); `paths` of [tool.tanny] in pyproject.toml when none.
     #[arg(required = true)]
     pub paths: Vec<PathBuf>,
     /// A directory searched for imports before each file's own.
@@ -160,6 +163,80 @@ pub struct MutateArgs {
 pub struct SkillArgs {
     /// A file SKILL.md links to, as `references/patterns.md`.
     pub file: Option<String>,
+}
+
+/// `[tool.tanny]` of a project's pyproject.toml: the defaults of the
+/// arguments of the same names, which the command line overrides.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    /// What `tanny check` checks when given no paths.
+    pub paths: Vec<PathBuf>,
+    /// `--root`, of `check`, `translate`, `mutate` and the MCP tools.
+    pub root: Vec<PathBuf>,
+    /// `--workers`, of `check` and the MCP `check` tool.
+    pub workers: Option<u32>,
+}
+
+#[derive(Deserialize)]
+struct Pyproject {
+    tool: Option<Tool>,
+}
+
+#[derive(Deserialize)]
+struct Tool {
+    tanny: Option<Config>,
+}
+
+impl Config {
+    /// The `[tool.tanny]` of the nearest pyproject.toml that has one, in
+    /// the current directory or above it, its paths made relative to the
+    /// current directory; the default where none has one.
+    fn nearest() -> Result<Config, String> {
+        let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+        let mut up = PathBuf::new();
+        for _ in cwd.ancestors() {
+            let file = up.join("pyproject.toml");
+            if file.is_file() {
+                let text = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+                let pyproject: Pyproject = toml::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
+                if let Some(mut config) = pyproject.tool.and_then(|t| t.tanny) {
+                    for path in config.paths.iter_mut().chain(&mut config.root) {
+                        *path = up.join(&*path);
+                    }
+                    return Ok(config);
+                }
+            }
+            up.push("..");
+        }
+        Ok(Config::default())
+    }
+
+    /// The command line, with the defaults this gives.
+    fn command(&self) -> clap::Command {
+        let mut command = Cli::command();
+        let paths = |ps: &[PathBuf]| ps.iter().map(|p| p.clone().into_os_string()).collect::<Vec<_>>();
+        if !self.paths.is_empty() {
+            command = command.mut_subcommand("check", |c| c.mut_arg("paths", |a| a.required(false).default_values(paths(&self.paths))));
+        }
+        if let Some(workers) = self.workers {
+            command = command.mut_subcommand("check", |c| c.mut_arg("workers", |a| a.default_value(workers.to_string())));
+        }
+        if !self.root.is_empty() {
+            for name in ["check", "translate", "mutate"] {
+                command = command.mut_subcommand(name, |c| c.mut_arg("root", |a| a.default_values(paths(&self.root))));
+            }
+        }
+        command
+    }
+}
+
+/// The command line, its defaults from `[tool.tanny]`, and that config,
+/// which the MCP server's tools take their defaults from.
+pub fn parse() -> (Cli, Config) {
+    let config = Config::nearest().unwrap_or_else(|e| Cli::command().error(ErrorKind::InvalidValue, e).exit());
+    let cli = Cli::from_arg_matches(&config.command().get_matches()).unwrap_or_else(|e| e.exit());
+    (cli, config)
 }
 
 #[cfg(test)]

@@ -2,7 +2,7 @@
 
 Tanny is a static model checker for Python specifications written with [Temporal Typing](https://github.com/soasme/temporal-typing). It reads declarations from Python source without executing user code, translates each `Model` into TLA⁺, and checks it in process with [Manyan](https://github.com/soasme/manyan).
 
-This manual covers installation, CLI commands and flags, file and import resolution, verdicts, diagnostics, JSON output, exit codes, and CI integration. For the specification language itself, see Temporal Typing's [Guide](https://github.com/soasme/temporal-typing/blob/main/docs/guide.md), [Semantics](https://github.com/soasme/temporal-typing/blob/main/docs/semantics.md), and [Checker Specification](https://github.com/soasme/temporal-typing/blob/main/docs/checker.md).
+This manual covers installation, CLI commands and flags, file and import resolution, configuration, verdicts, diagnostics, JSON output, exit codes, and CI integration. For the specification language itself, see Temporal Typing's [Guide](https://github.com/soasme/temporal-typing/blob/main/docs/guide.md), [Semantics](https://github.com/soasme/temporal-typing/blob/main/docs/semantics.md), and [Checker Specification](https://github.com/soasme/temporal-typing/blob/main/docs/checker.md).
 
 ## Installation
 
@@ -84,12 +84,12 @@ tanny check [OPTIONS] <PATHS>...
 
 | Option | Default | Description |
 | --- | --- | --- |
-| `<PATHS>...` | *(required)* | One or more Python files or directories to scan. |
-| `--root <DIR>` | *(none)* | Directory searched for absolute imports before each file's own package root. Repeat to pass multiple roots; searched in the order given. |
+| `<PATHS>...` | `paths` of [`[tool.tanny]`](#configuration), else required | One or more Python files or directories to scan. |
+| `--root <DIR>` | `root` of [`[tool.tanny]`](#configuration), else none | Directory searched for absolute imports before each file's own package root. Repeat to pass multiple roots; searched in the order given. |
 | `-m, --model <NAME>` | *(all models)* | Check only models whose variable name equals `<NAME>`. Repeat to select multiple models. |
 | `--json` | `false` | Print verdicts and top-level diagnostics as JSON to stdout instead of human-readable text. |
 | `-q, --quiet` | `false` | Suppress `PASS` lines in human-readable text output (no effect with `--json`). |
-| `--workers <N>` | `1` | Number of worker processes expanding states in each check. |
+| `--workers <N>` | `workers` of [`[tool.tanny]`](#configuration), else `1` | Number of worker processes expanding states in each check. |
 | `--itf <DIR>` | *(none)* | Experimental. Also write each `FAIL`'s trace to `DIR` in ITF: see [ITF traces](#itf-traces). |
 | `--simulate <BEHAVIORS>` | *(off)* | Experimental. Check this many random behaviors instead of every state: see [Simulation](#simulation). |
 | `--depth <STEPS>` | `100` | Experimental. With `--simulate`, the steps in each behavior. |
@@ -242,7 +242,7 @@ tanny translate [--root <DIR>] <PATH> <MODEL>
 | --- | --- |
 | `<PATH>` | Python file defining the model. |
 | `<MODEL>` | Variable name of the `Model(...)` to translate. |
-| `--root <DIR>` | Directory searched for absolute imports before the file's own package root. May be repeated. |
+| `--root <DIR>` | Directory searched for absolute imports before the file's own package root. May be repeated. `root` of [`[tool.tanny]`](#configuration) when not given. |
 
 `tanny translate` writes each module (`Main.tla`, plus any refined abstract specification modules) and `Main.cfg` to stdout separated by TLA⁺ comments (`\* Main.tla`, `\* Main.cfg`). If the model is not found or has frontend or translation errors, diagnostics are written to stderr and `tanny` exits with status `2`.
 
@@ -497,6 +497,35 @@ tanny skill references/patterns.md
   - Absolute `from pkg.mod import Name` imports search each `--root` directory in order, followed by the importing file's package root (the nearest ancestor directory outside any `__init__.py` package hierarchy). Both `pkg/mod.py` and `pkg/mod/__init__.py` are checked.
 - **No execution:** User code is never imported by Python or executed; all declarations are extracted statically from the syntax tree.
 
+## Configuration
+
+Tanny reads the `[tool.tanny]` table of the nearest `pyproject.toml` that
+has one, in the current directory or above it, so that CI, pre-commit and
+an agent run the same check by `tanny check` alone:
+
+```toml
+[tool.tanny]
+paths = ["specs"]   # what `tanny check` checks when given no paths
+root = ["src"]      # --root, of check, translate, mutate and the MCP tools
+workers = 4         # --workers, of check and the MCP check tool
+```
+
+```sh
+tanny check                   # tanny check --root src --workers 4 specs
+tanny check specs/counter.py  # the path given, with root and workers
+tanny check --workers 1       # the command line overrides the table
+```
+
+Each key is the default of the flag of its name, and `--help` shows it as
+the default; a flag given replaces it, so `--root lib` searches `lib`, not
+`src` and `lib`. Paths are relative to the `pyproject.toml`'s directory,
+so a check from a subdirectory checks the same files. A key Tanny does not
+know, or a value of the wrong type, is an error: each command exits `2`
+and names it. The other flags have no key: a flag like `--quiet` cannot be turned
+off on the command line once a table turns it on. The GitHub Action
+passes paths (`.`) and `--workers` (`1`) of its own, which override the
+table's; set its `paths` and `workers` inputs to match.
+
 ## Verdicts
 
 `tanny check` emits one verdict per checked model: `PASS`, `FAIL` or
@@ -749,7 +778,8 @@ know whether the specification or the run is at fault.
 | `tanny mcp` | its input ends | — | it cannot write a response |
 | `tanny skill` | the file is printed | — | the skill has no such file |
 
-Every command also exits `2` when its arguments are wrong, and `0` for
+Every command also exits `2` when its arguments, or its
+[`[tool.tanny]`](#configuration), are wrong, and `0` for
 `--help` and `--version`. Each command's `--help` ends with its row of
 this table. A tool's error in `tanny mcp` is a response, not an exit: the
 server goes on.

@@ -11,20 +11,24 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use tanny_cli::Config;
+
 use crate::check::{Search, check_report, translate_report};
 use crate::mutate::mutate_report;
 
 /// The MCP revision that defines `structuredContent`; the only one served.
 const PROTOCOL_VERSION: &str = "2025-06-18";
 
-pub fn serve() -> ExitCode {
+/// Serve requests until stdin ends, each tool's `root` and `workers`
+/// defaulting to `config`'s.
+pub fn serve(config: &Config) -> ExitCode {
     let mut stdout = io::stdout();
     for line in io::stdin().lock().lines() {
         let Ok(line) = line else { break };
         if line.trim().is_empty() {
             continue;
         }
-        let Some(response) = handle(&line) else { continue };
+        let Some(response) = handle(&line, config) else { continue };
         if writeln!(stdout, "{response}").is_err() || stdout.flush().is_err() {
             return ExitCode::from(2);
         }
@@ -32,7 +36,7 @@ pub fn serve() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn handle(line: &str) -> Option<Value> {
+fn handle(line: &str, config: &Config) -> Option<Value> {
     let req: Value = match serde_json::from_str(line) {
         Ok(v) => v,
         Err(e) => return Some(rpc_error(Value::Null, -32700, format!("parse error: {e}"))),
@@ -54,7 +58,7 @@ fn handle(line: &str) -> Option<Value> {
         ),
         "ping" => rpc_ok(id, json!({})),
         "tools/list" => rpc_ok(id, json!({ "tools": tools() })),
-        "tools/call" => call(id, params),
+        "tools/call" => call(id, params, config),
         _ => rpc_error(id, -32601, format!("method not found: {method}")),
     })
 }
@@ -71,7 +75,7 @@ fn tools() -> Value {
     let roots = json!({
         "type": "array",
         "items": { "type": "string" },
-        "description": "Directories searched for absolute imports before each file's own package root."
+        "description": "Directories searched for absolute imports before each file's own package root; root of [tool.tanny] in pyproject.toml when omitted."
     });
     json!([
         {
@@ -83,7 +87,7 @@ fn tools() -> Value {
                     "paths": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "Python files or directories to check." },
                     "root": roots,
                     "models": { "type": "array", "items": { "type": "string" }, "description": "Check only the models with these variable names." },
-                    "workers": { "type": "integer", "minimum": 1, "default": 1, "description": "Worker processes expanding states per check." },
+                    "workers": { "type": "integer", "minimum": 1, "description": "Worker processes expanding states per check; workers of [tool.tanny] in pyproject.toml, else 1, when omitted." },
                     "simulate": { "type": "integer", "minimum": 1, "description": "Check this many random behaviors instead of every state, for a model too large to check whole." },
                     "depth": { "type": "integer", "minimum": 1, "default": 100, "description": "With simulate, the steps in each behavior." },
                     "seed": { "type": "integer", "description": "With simulate, the seed the behaviors are chosen by; the verdict names the one used." },
@@ -129,12 +133,10 @@ fn tools() -> Value {
 #[serde(deny_unknown_fields)]
 struct CheckInput {
     paths: Vec<PathBuf>,
-    #[serde(default)]
-    root: Vec<PathBuf>,
+    root: Option<Vec<PathBuf>>,
     #[serde(default)]
     models: Vec<String>,
-    #[serde(default = "one")]
-    workers: u32,
+    workers: Option<u32>,
     simulate: Option<u64>,
     #[serde(default = "hundred")]
     depth: u64,
@@ -146,8 +148,7 @@ struct CheckInput {
 #[serde(deny_unknown_fields)]
 struct TranslateInput {
     path: PathBuf,
-    #[serde(default)]
-    root: Vec<PathBuf>,
+    root: Option<Vec<PathBuf>>,
     model: Option<String>,
 }
 
@@ -155,41 +156,38 @@ struct TranslateInput {
 #[serde(deny_unknown_fields)]
 struct MutateInput {
     path: PathBuf,
-    #[serde(default)]
-    root: Vec<PathBuf>,
+    root: Option<Vec<PathBuf>>,
     model: Option<String>,
     max: Option<usize>,
-}
-
-fn one() -> u32 {
-    1
 }
 
 fn hundred() -> u64 {
     100
 }
 
-fn call(id: Value, params: Value) -> Value {
+fn call(id: Value, params: Value, config: &Config) -> Value {
+    let root = |r: Option<Vec<PathBuf>>| r.unwrap_or_else(|| config.root.clone());
     let name = params.get("name").and_then(Value::as_str).unwrap_or_default();
     let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
     let result = match name {
         "check" => run(args, |i: CheckInput| {
             // a trace is the behaviors to search: none simulated
             let simulate = i.simulate.filter(|_| i.trace.is_none());
-            let search = Search::simulating(i.workers.max(1), simulate, i.depth, i.seed).validating(i.trace);
-            let report = check_report(&i.paths, &i.root, &i.models, &search, |_| {});
+            let search =
+                Search::simulating(i.workers.or(config.workers).unwrap_or(1).max(1), simulate, i.depth, i.seed).validating(i.trace);
+            let report = check_report(&i.paths, &root(i.root), &i.models, &search, |_| {});
             let mut lines: Vec<String> = report.verdicts.iter().map(|v| v.line()).collect();
             lines.extend(report.unread.iter().cloned());
             (lines.join("\n"), serde_json::to_value(&report))
         }),
         "translate" => run(args, |i: TranslateInput| {
-            let report = translate_report(&i.path, &i.root, i.model.as_deref());
+            let report = translate_report(&i.path, &root(i.root), i.model.as_deref());
             let text = serde_json::to_string_pretty(&report).unwrap_or_default();
             (text, serde_json::to_value(&report))
         }),
         "mutate" => run(args, |i: MutateInput| {
             let jobs = std::thread::available_parallelism().map_or(1, |n| n.get());
-            let report = mutate_report(&i.path, &i.root, i.model.as_deref(), i.max, jobs);
+            let report = mutate_report(&i.path, &root(i.root), i.model.as_deref(), i.max, jobs);
             (crate::mutate::text(&report), serde_json::to_value(&report))
         }),
         _ => return rpc_error(id, -32602, format!("unknown tool: {name}")),

@@ -151,6 +151,8 @@ tanny check -m impl_model --workers 4 examples/die_hard.py
 tanny check --json examples/
 ```
 
+A `[tool.tanny]` table in `pyproject.toml` gives the defaults of `paths`, `--root` and `--workers`, so `tanny check` alone runs the project's check; flags given override it. See the [manual](docs/manual.md#configuration).
+
 ### `tanny translate`
 
 Print the TLA⁺ modules and `Main.cfg` configuration generated for a specific model:
