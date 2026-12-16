@@ -1279,7 +1279,7 @@ def build(out_dir: Path) -> None:
         f"Repository: {REPO}",
         "",
     ]
-    for rel in ["manual.md", "architecture.md", "testing.md", "benchmark.md"]:
+    for rel in ["manual.md", "architecture.md", "testing.md", "trust.md", "benchmark.md"]:
         md_path = ROOT / "docs" / rel
         if md_path.is_file():
             full_parts.extend(["---", "", f"<!-- source: docs/{rel} -->", "", md_path.read_text(encoding="utf-8").strip(), ""])

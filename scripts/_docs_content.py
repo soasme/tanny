@@ -71,6 +71,9 @@ MD_PAGES = [
     ("internals/testing", "Testing", "Internals", "internals",
      "Each layer of Tanny's test harness: conformance, the Python oracle, coverage, TLA⁺ models and benchmarks.",
      "testing.md", None),
+    ("internals/trust", "What a PASS Trusts", "Internals", "internals",
+     "Each part a PASS passes through, file by file, what checks it independently, and what no check covers.",
+     "trust.md", None),
     ("benchmarks", "Benchmarks", "Reference", "get-started",
      "Tanny's checking time on the specs in bench/, measured by make bench, each state count confirmed by TLC.",
      "benchmark.md", None),
@@ -454,6 +457,7 @@ FAIL counter.py::counter_model  conformance increment: predicate
         # =====================================================================
         md["internals/architecture"],
         md["internals/testing"],
+        md["internals/trust"],
         # =====================================================================
         # SECTION 4: REFERENCE
         # =====================================================================
