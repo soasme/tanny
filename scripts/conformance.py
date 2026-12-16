@@ -4,7 +4,8 @@
 
 Each file's module docstring states, after ``Expected:``, the verdict each
 of its models is owed: ``PASS``, ``FAIL kind name`` or ``ERROR code``, with
-``(warns code, ...)``. Exits 1 when any verdict differs.
+``(warns code, ...)``; an ``Options:`` line before it, what tanny check is
+given besides. Exits 1 when any verdict differs.
 """
 
 import ast
@@ -22,13 +23,14 @@ VERDICT = re.compile(r"^(\w+): (PASS|FAIL [\w-]+(?: \w+)?|ERROR [\w-]+)(?: \(war
 
 def expected(path):
     doc = ast.get_docstring(ast.parse(path.read_text(encoding="utf-8"))) or ""
+    options = re.search(r"^Options: (.+)$", doc, re.M)
     out = {}
     if "Expected:\n" in doc:
         for line in doc.split("Expected:\n", 1)[1].splitlines():
             m = VERDICT.match(line.strip())
             if m:
                 out[m.group(1)] = (m.group(2), sorted((m.group(3) or "").split(", ")) if m.group(3) else [])
-    return out
+    return out, options.group(1).split() if options else []
 
 
 def main(argv):
@@ -37,10 +39,12 @@ def main(argv):
     wrong = total = known = 0
     for d in dirs:
         for path in sorted(d.rglob("*.py")):
-            want = expected(path)
+            want, options = expected(path)
             if not want:
                 continue
-            run = subprocess.run([tanny, "check", "--json", "--root", str(path.parent), str(path)], capture_output=True, encoding="utf-8")
+            run = subprocess.run(
+                [tanny, "check", "--json", *options, "--root", str(path.parent), str(path)], capture_output=True, encoding="utf-8"
+            )
             got = {v["model"]: v for v in json.loads(run.stdout)["verdicts"]}
             for name, (verdict, warns) in want.items():
                 total += 1

@@ -345,6 +345,9 @@ pub struct Model {
     /// `function.param` for a contract, and for a call by contract;
     /// `function.return` for its result).
     pub domains: Vec<(String, Vec<Value>)>,
+    /// The domains as the model gives them, by type: what an inductive
+    /// check ranges each variable over.
+    pub types: Vec<(String, Vec<Value>)>,
     pub state_constraint: Option<Lambda>,
     pub action_constraint: Option<Lambda>,
     pub check_deadlock: bool,

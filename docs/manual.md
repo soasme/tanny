@@ -96,6 +96,7 @@ tanny check [OPTIONS] <PATHS>...
 | `--depth <STEPS>` | `100` | Experimental. With `--simulate`, the steps in each behavior. |
 | `--seed <SEED>` | *(random)* | Experimental. With `--simulate`, the seed the behaviors are chosen by. The verdict names the seed used, so a run can be repeated. |
 | `--trace <FILE>` | *(none)* | Experimental. Check that a trace of the implementation, its states in `FILE`, is a behavior of each model, instead of checking the model: see [Trace validation](#trace-validation). Not with `--simulate`. |
+| `--inductive` | `false` | Experimental. Check that the invariants are inductive within the model's domains, instead of checking the reachable states: see [Inductive invariants](#inductive-invariants). Not with `--simulate` or `--trace`. |
 
 Examples:
 
@@ -117,6 +118,9 @@ tanny check --simulate 10000 --depth 50 examples/two_phase_commit.py
 
 # Whether the states the implementation logged are a behavior of the model
 tanny check -m impl_model --trace run.ndjson examples/die_hard.py
+
+# Whether the invariants are inductive within the model's domains
+tanny check --inductive examples/mutex.py
 ```
 
 #### ITF traces
@@ -230,6 +234,103 @@ state, which no step from it reaches. A model whose own steps fail on
 the way, as a `runtime` error in an action from a state of the trace,
 has that `FAIL`. A trace Tanny cannot read, or with a value of the wrong
 type for its variable, is an `ERROR` of kind `bad-trace`.
+
+#### Inductive invariants
+
+A `PASS` says that the invariants hold in the states reached within the
+model's bounds. `--inductive` asks a different question, as Veil's
+`#check_invariants` and TLC's `Init == TypeOK /\ Inv` do: are the
+invariants *inductive*? They are when they hold in every initial state, and
+every step from any state where they hold, reachable or not, leads to a
+state where they hold again. An inductive invariant holds in every
+reachable state however long the behavior, not only within a bound; one
+that holds but is not inductive needs a stronger invariant beside it, which
+is what a proof of it would need too.
+
+Tanny checks it within the model's domains, with no other engine than the
+check's own: it checks the initial states; then it takes every state of the
+variables' types within the domains, evaluates the invariants in each, in
+the order the specification declares them, and from each state where they
+all hold takes every step of every action, which must leave each invariant
+holding.
+
+```python
+@spec(
+    non_negative=Invariant(lambda s: s.x >= 0),
+    zero_or_two=Invariant(lambda s: s.x in (0, 2)),
+)
+@dataclass
+class Flip:
+    x: State[int] = 0
+
+    def flip(self) -> Annotated[None, Action()]:
+        self.x = 2 - self.x
+
+
+inductive = Model(Flip, invariants=["zero_or_two"], domains={int: range(-1, 4)})
+not_inductive = Model(Flip, invariants=["non_negative"], domains={int: range(-1, 4)})
+```
+
+```text
+$ tanny check --inductive -m inductive -m not_inductive tests/regress/inductive.py
+PASS tests/regress/inductive.py::inductive  inductive within int ∈ -1..3; 2 states
+FAIL tests/regress/inductive.py::not_inductive  induction non_negative at tests/regress/inductive.py:29: not inductive within int ∈ -1..3: a step from a state of the domains where the invariants hold breaks it
+    1. in the domains: x=3
+    2. flip() at tests/regress/inductive.py:37: x=-1
+```
+
+`x` is only ever 0 or 2, so `tanny check` passes both models, but
+`non_negative` is not inductive: from `x=3`, a state where it holds, `flip`
+steps to -1. The `FAIL` of kind `induction` is that step, a
+*counterexample to induction*: its first state, `in the domains`, is any
+state of the domains where the invariants hold, which no behavior may
+reach. Strengthen the invariant until no such step is left, as
+`zero_or_two` does; `tanny check` without `--inductive` says whether the
+state is reachable, a bug of the model. An initial state that breaks an
+invariant is a `FAIL invariant`, as without `--inductive`.
+
+A variable ranges over every value of its type that the model's domains
+give, as an action's parameter does ([checker.md §6](https://github.com/soasme/temporal-typing/blob/main/docs/checker.md)):
+
+| Type | Values |
+| --- | --- |
+| `int`, `str`, a `ModelValue` subclass, a type variable, an alias | the model's domain for it: `domains={int: range(-1, 4)}` |
+| `bool`, `None`, a `Literal` | each of its values |
+| `T \| U` | the values of each |
+| `set[T]`, `frozenset[T]` | every set of `T`'s values |
+| `dict[K, V]` | every dict of `K`'s values to `V`'s, of any set of keys |
+
+A type with no domain is an `ERROR` of kind `missing-domain`, and a
+`list` or `tuple`, whose length has no bound, is `unsupported`: Tanny does
+not make up a domain. Neither is a model of a contract, nor one of a
+Temporal IR document or TypeScript file, whose models give domains by
+parameter, not by type. A variable's `Where` is an invariant of the
+check, held in the states taken and kept by each step.
+
+The verdict is a claim within the domains only. A `PASS` names them
+(`inductive within int ∈ -1..3`) and counts the states of the domains the
+invariants hold in; a state outside them, as `x=7` above, is not taken
+as a first state, so a step from it is not checked. A step that leaves
+the domains is checked all the same: the invariants must hold where it
+goes.
+
+A type holds states the specification never has: `dict[K, int]` holds
+`{}`, where `s.d[K("a")]` raises `KeyError`. An invariant that raises in a
+state of the domains is a `FAIL runtime` (`an invariant raises in a state
+of the domains`), with that state. Declare an invariant that rules the
+state out before the one that raises, `K("a") in s.d`: each invariant is
+evaluated only where the ones before it hold. A step that fails from a
+state where they hold, as an action's `assert`, is that `FAIL`, from a
+state that may be unreachable.
+
+The check does not apply `state_constraint`, `action_constraint` or
+`Symmetry`, which bound the search of what is reachable, and does not check
+deadlock. It checks the invariants the model selects, the variables'
+`Where`s, and what action bodies do; not temporal properties, action invariants,
+refinements or `Cover`s, which are of behaviors, and the `PASS` says so
+(`properties and covers unchecked`). It has no `checked` for `tanny diff`
+to compare. The contract of a function calls are taken by is checked whole
+first, as without `--inductive`.
 
 ### `tanny translate`
 
@@ -718,6 +819,7 @@ same as `at`, of the verdict and of each step.
 | `assertion` | A Python `assert` statement inside a method body evaluated to false (`assert at line <N>`). |
 | `runtime` | A Python runtime error occurred while evaluating a method body or expression (e.g., division/modulo by zero, index out of range, `KeyError`, popping an empty list). |
 | `trace` | With `--trace`, the trace is no behavior of the model: see [Trace validation](#trace-validation). |
+| `induction` | With `--inductive`, a step from a state of the domains where the invariants hold breaks one: see [Inductive invariants](#inductive-invariants). |
 
 ### `ERROR`
 
@@ -868,6 +970,7 @@ operators are added. `--help` marks each with `[experimental]`. These are:
 - `tanny check --itf`
 - `tanny check --seed`
 - `tanny check --trace`
+- `tanny check --inductive`
 - `tanny mutate`
 - `tanny lsp`
 

@@ -114,6 +114,11 @@ pub struct CheckArgs {
     /// of some of the variables' values in Temporal IR.
     #[arg(long, value_name = "FILE", conflicts_with = "simulate")]
     pub trace: Option<PathBuf>,
+    /// [experimental] Check that the invariants are inductive within the
+    /// model's domains: they hold initially, and every step from a state of
+    /// the variables' types where they hold keeps them.
+    #[arg(long, conflicts_with_all = ["simulate", "trace"])]
+    pub inductive: bool,
 }
 
 #[derive(Debug, Args)]

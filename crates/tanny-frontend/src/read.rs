@@ -1854,6 +1854,7 @@ impl Reader {
             constants: Vec::new(),
             symmetry: Vec::new(),
             domains: Vec::new(),
+            types: Vec::new(),
             state_constraint: None,
             action_constraint: None,
             check_deadlock: true,
@@ -2132,6 +2133,7 @@ impl Reader {
             }
         }
         let by_type = std::mem::take(&mut model.domains);
+        model.types = by_type.clone();
         let mut used = Vec::new();
         match &u {
             Unit::Contract(q) => {

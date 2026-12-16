@@ -17,7 +17,7 @@ use expr::{Cx, Mode};
 /// The module every translation extends: Python's operators.
 pub const PRELUDE: &str = include_str!("Py.tla");
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum Error {
     /// The user's: a construct no checker can check, at a place.
     User { code: &'static str, loc: Loc, message: String },
@@ -75,6 +75,17 @@ pub struct Translation {
     /// trusted, as tanny cannot read their bodies: each qualified name, and
     /// why.
     pub unread: Vec<(String, String)>,
+    /// What an inductive check ranges the state over, or why it cannot.
+    pub typed: Result<Typed>,
+}
+
+/// Every state of the variables' types, within the model's domains by type.
+#[derive(Debug, Clone)]
+pub struct Typed {
+    /// Each TLA⁺ variable, and the set of its type's values.
+    pub variables: Vec<(String, String)>,
+    /// The model's domains it takes, by type.
+    pub domains: Vec<(String, Vec<Value>)>,
 }
 
 pub(crate) struct T<'p> {
@@ -841,6 +852,8 @@ impl<'p> T<'p> {
         }
         text.extend(refinement_defs);
         text.push("====".into());
+        // before the model values are declared: it may name more
+        let typed = self.typed(spec);
         self.finish(&mut cfg, &invariants, &properties);
         let mut all = vec![("Main".to_string(), self.module_text(text))];
         // a state the constraint excludes is not reached, though it is checked
@@ -881,7 +894,67 @@ impl<'p> T<'p> {
             covers,
             trusted: Vec::new(),
             unread: Vec::new(),
+            typed,
         })
+    }
+
+    /// Each variable in its type's values: the model's domain by type for
+    /// an `int`, a `str`, a model value or a type variable, as a parameter
+    /// takes one (checker.md §6), and every set or dict of those.
+    fn typed(&self, spec: &Spec) -> Result<Typed> {
+        let mut domains = Vec::new();
+        let mut variables = Vec::new();
+        for v in &spec.variables {
+            let set = self.type_set(&v.ty, &mut domains).map_err(|(code, why)| Error::User {
+                code,
+                loc: v.loc.clone(),
+                message: format!("an inductive check ranges {} over its type, and {why}", v.name),
+            })?;
+            variables.push((var(&v.name), set));
+        }
+        if spec.variables.is_empty() {
+            variables.push((var(""), "{0}".into()));
+        }
+        Ok(Typed { variables, domains })
+    }
+
+    fn type_set(&self, ty: &Type, used: &mut Vec<(String, Vec<Value>)>) -> std::result::Result<String, (&'static str, String)> {
+        let missing = |key: &str| ("missing-domain", format!("the model gives no domain for {key}"));
+        Ok(match ty {
+            Type::Alias { name, base, .. } => match (!name.is_empty()).then(|| self.typed_domain(name, used)).flatten() {
+                Some(set) => set,
+                None => {
+                    self.type_set(base, used).map_err(|e| if name.is_empty() || e.0 != "missing-domain" { e } else { missing(name) })?
+                }
+            },
+            Type::Int => self.typed_domain("int", used).ok_or_else(|| missing("int"))?,
+            Type::Str => self.typed_domain("str", used).ok_or_else(|| missing("str"))?,
+            Type::Bool => self.typed_domain("bool", used).unwrap_or_else(|| "BOOLEAN".into()),
+            Type::None => "{None}".into(),
+            Type::Literal(vs) => format!("{{{}}}", vs.iter().map(tla_value).collect::<Vec<_>>().join(", ")),
+            Type::Model(n) | Type::Var(n) => self.typed_domain(n, used).ok_or_else(|| missing(n))?,
+            Type::Union(ts) => {
+                let sets = ts.iter().map(|t| self.type_set(t, used)).collect::<std::result::Result<Vec<_>, _>>()?;
+                if sets.is_empty() { "{}".into() } else { format!("({})", sets.join(" \\cup ")) }
+            }
+            Type::Set { elem, .. } => format!("SUBSET {}", self.type_set(elem, used)?),
+            // a dict is a function of its keys: one for each set of keys
+            Type::Dict(k, v) => {
+                let ks = self.fresh("ks");
+                format!("UNION {{[{ks} -> {}] : {ks} \\in SUBSET {}}}", self.type_set(v, used)?, self.type_set(k, used)?)
+            }
+            Type::Seq { .. } | Type::Values(_) => return Err(("unsupported", "a sequence's length has no bound".into())),
+        })
+    }
+
+    /// The model's domain of the type named `key`, as a TLA⁺ set, noted as `used`.
+    fn typed_domain(&self, key: &str, used: &mut Vec<(String, Vec<Value>)>) -> Option<String> {
+        let (_, values) = self.model.types.iter().find(|(k, _)| k == key)?;
+        if !used.iter().any(|(k, _)| k == key) {
+            used.push((key.to_string(), values.clone()));
+        }
+        values.iter().for_each(|v| model_values_in(v, &mut self.model_values.borrow_mut()));
+        Some(format!("{{{}}}", values.iter().map(tla_value).collect::<Vec<_>>().join(", ")))
     }
 
     fn model_values_list(&self) -> Vec<(String, Value)> {
@@ -982,6 +1055,11 @@ impl<'p> T<'p> {
             covers: Vec::new(),
             trusted: Vec::new(),
             unread: Vec::new(),
+            typed: Err(Error::User {
+                code: "unsupported",
+                loc: model.loc.clone(),
+                message: "a contract has no state, and no invariant to check inductively".into(),
+            }),
         })
     }
 }

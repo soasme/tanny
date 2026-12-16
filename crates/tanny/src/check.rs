@@ -165,13 +165,15 @@ pub(crate) fn diagnostic(d: &Diagnostic) -> String {
 
 /// Check each selected model, telling `each` its verdict as soon as it is found.
 /// How a check searches a model's states: every one, with `workers`
-/// processes; random behaviors, as `simulate` says; or the behaviors with
-/// the states of a trace of the implementation, `trace`.
+/// processes; random behaviors, as `simulate` says; the behaviors with
+/// the states of a trace of the implementation, `trace`; or, `inductive`,
+/// a step from each state of the types' domains the invariants hold in.
 #[derive(Debug, Clone, Default)]
 pub struct Search {
     pub workers: u32,
     pub simulate: Option<manyan::Simulate>,
     pub trace: Option<PathBuf>,
+    pub inductive: bool,
 }
 
 impl Search {
@@ -183,7 +185,7 @@ impl Search {
             (now.as_nanos() % i64::MAX as u128) as i64
         };
         let simulate = behaviors.map(|behaviors| manyan::Simulate { behaviors, depth, seed: Some(seed.unwrap_or_else(clock)) });
-        Search { workers, simulate, trace: None }
+        Search { workers, simulate, ..Search::default() }
     }
 
     /// The behaviors with the states of the trace at `path`.
@@ -191,10 +193,15 @@ impl Search {
         Search { trace: path, ..self }
     }
 
+    /// Whether the invariants are inductive, where `inductive`.
+    pub fn inducting(self, inductive: bool) -> Search {
+        Search { inductive, ..self }
+    }
+
     /// Every state: a function's contract is checked so, simulating,
-    /// validating a trace or not.
+    /// validating a trace, checking induction or not.
     pub(crate) fn every(&self) -> Search {
-        Search { workers: self.workers, simulate: None, trace: None }
+        Search { workers: self.workers, ..Search::default() }
     }
 }
 
@@ -228,7 +235,8 @@ pub fn check_report(
 }
 
 pub fn check(args: &CheckArgs) -> ExitCode {
-    let search = Search::simulating(args.workers, args.simulate, args.depth, args.seed).validating(args.trace.clone());
+    let search =
+        Search::simulating(args.workers, args.simulate, args.depth, args.seed).validating(args.trace.clone()).inducting(args.inductive);
     let report = check_report(&args.paths, &args.root, &args.model, &search, |v| {
         if !args.json && !(args.quiet && v.verdict == "PASS") {
             println!("{}", v.line());
@@ -378,6 +386,17 @@ pub(crate) fn verdict(program: &Program, model: &Model, search: &Search) -> Verd
             return v;
         }
     };
+    // a domain no parameter has the type of, but a variable has, an
+    // inductive check uses: the warning ends with the type
+    if search.inductive
+        && let Ok(typed) = &t.typed
+        && diagnostics
+            .iter()
+            .filter(|d| d.code == "unused-domain")
+            .all(|d| typed.domains.iter().any(|(k, _)| d.message.ends_with(&format!(" type {k}"))))
+    {
+        v.warnings.retain(|w| w != "unused-domain");
+    }
     // each contract its calls are taken by, checked first, as its own model
     for q in &model.by_contract {
         let contract = Model { unit: Some(tanny_frontend::Unit::Contract(q.clone())), by_contract: Vec::new(), ..model.clone() };
@@ -437,7 +456,16 @@ pub(crate) struct Job {
     pub constants: BTreeMap<String, String>,
     /// Where the source declares each action and clause.
     pub places: Places,
+    /// What an inductive check ranges the state over: each TLA⁺ variable
+    /// and the set of its type's values, and the model's domains by type
+    /// it takes, as the source language prints them; or the ERROR's kind
+    /// and detail of why it cannot.
+    pub typed: Result<Typed, (String, String)>,
+    /// How a trace names its first state.
+    pub first: &'static str,
 }
+
+pub(crate) type Typed = (Vec<(String, String)>, Vec<(String, Vec<String>)>);
 
 #[derive(Clone)]
 pub(crate) struct Marked {
@@ -563,6 +591,16 @@ impl Job {
             clauses: crate::clauses::python(program, model, &t.trusted),
             constants: crate::clauses::python_constants(program, model),
             places: crate::places::python(program, model),
+            typed: match &t.typed {
+                Ok(typed) => Ok((
+                    typed.variables.clone(),
+                    typed.domains.iter().map(|(k, vs)| (k.clone(), vs.iter().map(Value::to_string).collect())).collect(),
+                )),
+                Err(tanny_translate::Error::User { code, loc, message }) => {
+                    Err((code.to_string(), format!("{}:{}: {message}", relative(&loc.path), loc.line)))
+                }
+            },
+            first: "init",
             show: Rc::new(PythonShow { t, params }),
             marked: None,
         }
@@ -576,6 +614,9 @@ pub(crate) fn judged(v: &mut Verdict, t: &Job, search: &Search) {
     }
     if let Some(path) = &search.trace {
         return crate::validate::validated(v, t, path);
+    }
+    if search.inductive {
+        return inductive(v, t, search.workers);
     }
     let workers = search.workers;
     // the run that marks what it reaches: a Cover is checked only there
@@ -616,29 +657,153 @@ pub(crate) fn judged(v: &mut Verdict, t: &Job, search: &Search) {
                     }
                 }
             }
-            // a failure in what is checked is named for it: the contract, or the
-            // action whose step fails, not an operator or function it calls
-            if let Some(kind @ ("runtime" | "assertion")) = v.kind.clone().as_deref() {
-                let contract =
-                    t.obligations.iter().find_map(|(_, o)| if let Obligation::Assertion(f) = o { Some(f.clone()) } else { None });
-                let in_invariant = kind == "runtime" && outcome.output.contains("Evaluating invariant ");
-                let owner =
-                    if in_invariant { None } else { contract.or_else(|| outcome.states.last().and_then(|s| failing_action(t, s, kind))) };
-                if let Some(owner) = owner {
-                    if kind == "assertion" && v.name.as_deref() != Some(&owner) {
-                        v.detail = format!("{} in {}", v.detail, v.name.as_deref().unwrap_or(""));
-                    }
-                    v.name = Some(owner);
-                    if v.at.is_none() {
-                        v.at = failed_at(t, v, None);
-                    }
-                }
-            }
+            named(v, t, &outcome);
         }
         Err(e) => {
             v.kind = Some("internal".into());
             v.detail = e;
         }
+    }
+}
+
+/// A failure in what is checked named for it: the contract, or the action
+/// whose step fails, not an operator or function it calls.
+fn named(v: &mut Verdict, t: &Job, outcome: &manyan::Outcome) {
+    if let Some(kind @ ("runtime" | "assertion")) = v.kind.clone().as_deref() {
+        let contract = t.obligations.iter().find_map(|(_, o)| if let Obligation::Assertion(f) = o { Some(f.clone()) } else { None });
+        let in_invariant = kind == "runtime" && outcome.output.contains("Evaluating invariant ");
+        let owner = if in_invariant { None } else { contract.or_else(|| outcome.states.last().and_then(|s| failing_action(t, s, kind))) };
+        if let Some(owner) = owner {
+            if kind == "assertion" && v.name.as_deref() != Some(&owner) {
+                v.detail = format!("{} in {}", v.detail, v.name.as_deref().unwrap_or(""));
+            }
+            v.name = Some(owner);
+            if v.at.is_none() {
+                v.at = failed_at(t, v, None);
+            }
+        }
+    }
+}
+
+/// Whether the invariants are inductive within the model's domains, as
+/// TLC checks `Init == TypeOK /\ Inv` to depth 1: they hold in each initial
+/// state, and each step from a state of the variables' types, within the
+/// domains, where they hold keeps them. A step that does not is a
+/// counterexample to induction, from a state no behavior may reach. Nothing
+/// is checked past the step: not the constraints, which bound a search of
+/// what is reachable, nor properties or covers, which are of behaviors.
+/// Three runs, each only if the one before passes: the initial states; each
+/// state of the domains, for an invariant that raises there; each step.
+fn inductive(v: &mut Verdict, t: &Job, workers: u32) {
+    let (typed, domains) = match &t.typed {
+        Ok(typed) => typed,
+        Err((kind, detail)) => {
+            (v.kind, v.detail) = (Some(kind.clone()), detail.clone());
+            return;
+        }
+    };
+    let body = t.modules[0].1.trim_end().trim_end_matches("====");
+    let line = t.cfg.lines().find(|l| l.starts_with("INVARIANT ")).unwrap_or_default();
+    let invariants: Vec<&str> = line.split_whitespace().skip(1).collect();
+    let kept: String = t
+        .cfg
+        .lines()
+        .filter(|l| {
+            !["SPECIFICATION", "INVARIANT", "PROPERTY", "CONSTRAINT", "ACTION_CONSTRAINT", "SYMMETRY"].iter().any(|k| l.starts_with(k))
+        })
+        .map(|l| format!("{l}\n"))
+        .collect();
+    let job = |defs: String, cfg: String, first| Job {
+        modules: std::iter::once(("Main".to_string(), format!("{body}{defs}====\n"))).chain(t.modules[1..].iter().cloned()).collect(),
+        cfg: format!("{cfg}{kept}"),
+        check_deadlock: false,
+        bounded: false,
+        symmetry: Vec::new(),
+        marked: None,
+        covers: Vec::new(),
+        first,
+        ..t.clone()
+    };
+    // the initial states, each with no step from it
+    let init =
+        job("TannyStop == Strict(vars, FALSE)\n".into(), format!("SPECIFICATION Spec\nACTION_CONSTRAINT TannyStop\n{line}\n"), "init");
+    let all = |f: &dyn Fn(&(String, String)) -> String| typed.iter().map(f).collect::<Vec<_>>().join(" /\\ ");
+    let held: String = invariants.iter().map(|i| format!(" /\\ {i}")).collect();
+    let domain_defs = format!("TannyTyped == {}\nTannyHeld == TannyTyped{held}\n", all(&|(x, set)| format!("{x} \\in {set}")));
+    // each state of the domains the invariants raise in, the invariants
+    // evaluated in the order declared: stepped into from a seed, a state
+    // outside every type, as Manyan shows no initial state one raises in
+    let defs = format!(
+        "{domain_defs}TannySeed == {}\nTannyEval == TannySeed \\/ TannyHeld \\/ TRUE\nTannyEnter == {}\nTannyAll == TannySeed /\\ [][TannySeed /\\ TannyEnter]_vars\n",
+        all(&|(x, _)| format!("{x} = Undef")),
+        all(&|(x, set)| format!("{x}' \\in {set}")),
+    );
+    let evaluated = job(defs, "SPECIFICATION TannyAll\nINVARIANT TannyEval\n".into(), "in the domains");
+    // from each state of the domains the invariants hold in, each step,
+    // which must keep each
+    let mut defs = format!("{domain_defs}TannySpec == TannyTyped /\\ [][Next]_vars\n");
+    let mut kept_by = Vec::new();
+    for (i, inv) in invariants.iter().enumerate() {
+        defs.push_str(&format!("TannyKept_{i} == [][{inv}']_vars\n"));
+        kept_by.push(format!("TannyKept_{i}"));
+    }
+    let properties = if kept_by.is_empty() { String::new() } else { format!("PROPERTY {}\n", kept_by.join(" ")) };
+    let mut step = job(defs, format!("SPECIFICATION TannySpec\nCONSTRAINT TannyHeld\n{properties}"), "in the domains");
+    for (name, inv) in kept_by.into_iter().zip(&invariants) {
+        if let Some((_, ob)) = t.obligations.iter().find(|(n, _)| n == inv) {
+            step.obligations.push((name, ob.clone()));
+        }
+    }
+    // each run, whether its traces start at the seed, and where a failure
+    // past the initial states is: in a state no behavior may reach
+    let runs = [
+        (&init, false, ""),
+        (&evaluated, true, "an invariant raises in a state of the domains, which may be unreachable"),
+        (&step, false, "from a state of the domains where the invariants hold, which may be unreachable"),
+    ];
+    let mut failed = "";
+    for (job, seeded, from) in runs {
+        (v.verdict, v.kind, v.detail, v.checked) = ("ERROR", None, String::new(), None);
+        match run(job, workers) {
+            Ok(mut o) => {
+                if seeded && !o.states.is_empty() {
+                    o.states.remove(0);
+                    o.actions.remove(0);
+                }
+                judge(v, job, &o);
+                named(v, job, &o);
+            }
+            Err(e) => (v.kind, v.detail) = (Some("internal".into()), e),
+        }
+        if v.verdict != "PASS" {
+            failed = from;
+            break;
+        }
+    }
+    let within = domains.iter().map(|(k, vs)| format!("{k} ∈ {}", domain(vs))).collect::<Vec<_>>().join(", ");
+    let within = if within.is_empty() { "inductive".to_string() } else { format!("inductive within {within}") };
+    match v.verdict {
+        "PASS" => {
+            // no PASS of every reachable state, for tanny diff to compare
+            v.checked = None;
+            let mut parts = vec![within, v.detail.clone()];
+            let properties = t.cfg.lines().any(|l| l.starts_with("PROPERTY"));
+            let unchecked: Vec<&str> = [(properties, "properties"), (!t.covers.is_empty(), "covers")]
+                .into_iter()
+                .filter_map(|(has, what)| has.then_some(what))
+                .collect();
+            if !unchecked.is_empty() {
+                parts.push(format!("{} unchecked", unchecked.join(" and ")));
+            }
+            v.detail = parts.join("; ");
+        }
+        "FAIL" if !failed.is_empty() && v.kind.as_deref() == Some("invariant") => {
+            v.kind = Some("induction".into());
+            let breaks = format!("not {within}: a step from a state of the domains where the invariants hold breaks it");
+            v.detail = if v.detail.is_empty() { breaks } else { format!("{}; {breaks}", v.detail) };
+        }
+        "FAIL" if !failed.is_empty() => v.detail = format!("{}; {failed}", v.detail),
+        _ => {}
     }
 }
 
@@ -1068,7 +1233,7 @@ pub(crate) fn trace(t: &Job, o: &manyan::Outcome, places: bool) -> Vec<String> {
     let mut out = Vec::new();
     for (i, state) in o.states.iter().enumerate() {
         let step = o.actions.get(i).map(|a| action(t, a)).unwrap_or_default();
-        let step = if i == 0 { "init".to_string() } else { step };
+        let step = if i == 0 { t.first.to_string() } else { step };
         let step = match step_at(t, o, i).filter(|_| places) {
             Some(at) => format!("{step} at {at}"),
             None => step,
