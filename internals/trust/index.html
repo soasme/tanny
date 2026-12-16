@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What a PASS Trusts — Tanny</title>
+<meta name="description" content="Each part a PASS passes through, file by file, what checks it independently, and what no check covers.">
+<link rel="canonical" href="https://tanny.julin.ai/internals/trust/">
+<link rel="icon" type="image/svg+xml" href="../../assets/logo.svg">
+<link rel="apple-touch-icon" sizes="180x180" href="../../assets/apple-touch-icon.png">
+<link rel="manifest" href="../../manifest.webmanifest">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141413" media="(prefers-color-scheme: dark)">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Tanny">
+<meta property="og:title" content="What a PASS Trusts — Tanny">
+<meta property="og:description" content="Each part a PASS passes through, file by file, what checks it independently, and what no check covers.">
+<meta property="og:url" content="https://tanny.julin.ai/internals/trust/">
+<meta property="og:image" content="https://tanny.julin.ai/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Tanny: A static model checker for Python specifications written with Temporal Typing.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="What a PASS Trusts — Tanny">
+<meta name="twitter:description" content="Each part a PASS passes through, file by file, what checks it independently, and what no check covers.">
+<meta name="twitter:image" content="https://tanny.julin.ai/assets/og.png">
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "TechArticle", "headline": "What a PASS Trusts", "description": "Each part a PASS passes through, file by file, what checks it independently, and what no check covers.", "url": "https://tanny.julin.ai/internals/trust/", "image": "https://tanny.julin.ai/assets/og.png", "author": {"@type": "Person", "name": "Ju Lin"}, "publisher": {"@type": "Organization", "name": "Tanny", "url": "https://tanny.julin.ai/"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://tanny.julin.ai/"}, {"@type": "ListItem", "position": 2, "name": "Internals"}, {"@type": "ListItem", "position": 3, "name": "What a PASS Trusts", "item": "https://tanny.julin.ai/internals/trust/"}]}]}</script>
+<script>(function(){try{var t=localStorage.getItem("docs-theme");if(t)document.documentElement.setAttribute("data-theme",t);}catch(_){}})();</script>
+<link rel="stylesheet" href="../../assets/docs.css">
+</head>
+<body data-root="../../">
+<header class="site-header">
+  <div class="header-inner">
+    <div class="header-left">
+      <button class="menu-toggle" id="menu-toggle" type="button" aria-label="Menu">&#9776;</button>
+      <a class="brand" href="../../index.html"><svg class="brand-mark" viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true">
+  <rect x="3" y="3" width="18" height="18" rx="2" stroke="currentColor" stroke-width="2"/>
+  <path d="M8.5 6.5v11M8.5 10h7M8.5 14h7" stroke="var(--accent)" stroke-width="1.9"/>
+</svg><span>Tanny</span><span class="version-tag">0.13.0</span></a>
+      <nav class="top-nav" aria-label="Primary navigation">
+        <a href="../../index.html">Get Started</a><a href="../../manual/commands/index.html">Manual</a><a href="../../internals/architecture/index.html" class="active">Internals</a><a href="https://temporal-typing.julin.ai/tour/welcome/1.html">Tour</a><span class="nav-sep" aria-hidden="true"></span><a class="eco-link" href="https://temporal-typing.julin.ai/">Temporal Typing &nearr;</a><a class="eco-link" href="https://manyan.julin.ai/">Manyan &nearr;</a>
+      </nav>
+    </div>
+    <div class="header-right">
+      <button class="search-trigger" id="search-trigger" type="button"><span>Search</span><kbd>&#8984;K</kbd></button>
+      <button class="icon-btn" id="theme-toggle" type="button" title="Toggle theme" aria-label="Toggle theme">&#9790;</button>
+      <a class="icon-btn" href="https://github.com/soasme/tanny" target="_blank" rel="noopener" title="GitHub" aria-label="GitHub"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+  <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55v-1.94c-3.2.7-3.87-1.54-3.87-1.54-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.23-1.28-5.23-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.62 1.58.23 2.75.11 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.38-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.66.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/>
+</svg></a>
+    </div>
+  </div>
+</header>
+
+<div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+<div class="layout">
+  <nav class="sidebar" id="sidebar" aria-label="Documentation sidebar">
+    <div class="nav-group"><div class="nav-group-title">Get Started</div><ul class="nav-list"><li><a href="../../index.html">Tanny</a></li><li><a href="../../get-started/why/index.html">Why Tanny?</a></li><li><a href="../../get-started/install/index.html">Installation</a></li><li><a href="../../get-started/quickstart/index.html">Quick Start</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Manual</div><ul class="nav-list"><li><a href="../../manual/commands/index.html">Commands</a></li><li><a href="../../manual/discovery/index.html">Files &amp; Imports</a></li><li><a href="../../manual/verdicts/index.html">Verdicts</a></li><li><a href="../../manual/diagnostics/index.html">Diagnostics</a></li><li><a href="../../manual/json/index.html">JSON Output</a></li><li><a href="../../manual/exit-codes/index.html">Exit Codes</a></li><li><a href="../../manual/ci/index.html">CI Integration</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Internals</div><ul class="nav-list"><li><a href="../../internals/architecture/index.html">Architecture</a></li><li><a href="../../internals/testing/index.html">Testing</a></li><li><a href="../../internals/trust/index.html" class="active">What a PASS Trusts</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Reference</div><ul class="nav-list"><li><a href="../../benchmarks/index.html">Benchmarks</a></li><li><a href="../../changelog/index.html">Changelog</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Interactive</div><ul class="nav-list"><li><a href="https://temporal-typing.julin.ai/tour/welcome/1.html">A Tour of Temporal Typing &nearr;</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Ecosystem</div><ul class="nav-list"><li><a href="https://temporal-typing.julin.ai/">Temporal Typing &nearr;</a></li><li><a href="../../index.html" class="active">Tanny</a></li><li><a href="https://manyan.julin.ai/">Manyan &nearr;</a></li></ul></div>
+  </nav>
+
+  <main class="content-col">
+    <article class="content-inner">
+      <div class="breadcrumbs">Internals</div>
+      <h1>What a PASS Trusts</h1>
+      <p>A PASS says that each state the model reaches satisfies what the
+specification states, with Python's meaning. A user who acts on it trusts
+each part the verdict passes through. This page lists those parts, file by
+file, what checks each part independently, and what no check covers.
+Independently means with code that Tanny does not share: CPython,
+Temporal Typing's front-end, TLC, or verdicts that a person wrote.
+<a href="../../internals/testing/">Testing</a> tells how to run each check and what to do when it
+fails.</p>
+<p>A Python model passes through:</p>
+<div class="code-wrap"><div class="code-head"><span class="code-label">text</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>file.py → ruff_python_parser → tanny-frontend → tanny-translate + Py.tla → Manyan → tanny (check.rs) → PASS
+</code></pre></div>
+<p>A TypeScript file or a Temporal IR document passes through Temporal
+Typing's TypeScript front-end (run with node), <code>tanny-ir</code> with <code>Ir.tla</code>,
+Manyan, and <code>tanny</code>.</p>
+<h2 id="the-checks">The checks<a class="anchor" href="#the-checks" aria-label="Link to The checks">#</a></h2>
+<table>
+<thead>
+<tr>
+<th>check</th>
+<th>when it runs</th>
+<th>what it compares Tanny with</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>conformance</td>
+<td><code>make check</code>, CI on each push</td>
+<td>the verdicts that the suite's files and <code>tests/regress/</code> state</td>
+</tr>
+<tr>
+<td>oracle</td>
+<td><code>make check</code></td>
+<td>CPython: <code>tests/reference.py</code> runs the model; Temporal Typing's front-end reads it. <code>replay</code> of <code>tests/regress/</code>, <code>matrix</code>, <code>diff</code> of 300 random specifications (seed 1), <code>frontend</code> of the suite's files</td>
+</tr>
+<tr>
+<td>fuzz</td>
+<td>before a release: <code>make fuzz RUNS=10000</code> with a new seed</td>
+<td>the oracle's <code>diff</code> on random specifications; <code>crash</code> only finds a crash or an internal error</td>
+</tr>
+<tr>
+<td>guards</td>
+<td>by hand, now and then</td>
+<td>conformance and the oracle, with each refusal of <code>tests/guards.py</code> switched off</td>
+</tr>
+<tr>
+<td>TLA⁺ models</td>
+<td><code>make check</code> with Manyan; <code>make tla-oracle</code> with TLC, before a release</td>
+<td><code>tests/tla/</code>: models of the lowering, of a call by its contract, and Py.tla against CPython's values, each with planted bugs</td>
+</tr>
+<tr>
+<td>TLC</td>
+<td><code>make tlc-diff</code>, each night in CI</td>
+<td>TLC on <code>tanny translate</code>'s TLA⁺ of the examples, the regressions and 300 random specifications</td>
+</tr>
+<tr>
+<td>benchmark</td>
+<td><code>make bench</code></td>
+<td>TLC counts the states of each PASS in <code>bench/</code></td>
+</tr>
+<tr>
+<td>Tanny's tests</td>
+<td><code>make check</code></td>
+<td>outputs that a person wrote, in <code>crates/tanny/tests</code> and <code>#[test]</code>s</td>
+</tr>
+<tr>
+<td>WebAssembly</td>
+<td>CI on each push</td>
+<td>Tanny's own binary: the same code, built for another machine</td>
+</tr>
+</tbody>
+</table>
+<p><code>make coverage</code>, before a release, shows which code the checks run. It
+compares nothing.</p>
+<h2 id="parsing-ruffpythonparser">Parsing: <code>ruff_python_parser</code><a class="anchor" href="#parsing-ruffpythonparser" aria-label="Link to Parsing: ruff_python_parser">#</a></h2>
+<p>Ruff's parser (crates.io, 0.0.23) gives the syntax tree of each file. It
+also finds syntax errors, and <code>syntax.rs</code> takes the semantic ones from
+Ruff's <code>SemanticSyntaxChecker</code>.</p>
+<ul>
+<li><strong>Checked by:</strong> the oracle, indirectly. The reference runs the same
+  file in CPython, which parses it again, so a tree that misreads an
+  expression the generator writes gives another verdict. <code>frontend</code>
+  compares the models that Tanny refuses with the models that Temporal
+  Typing's front-end refuses, which reads with CPython's <code>ast</code>.</li>
+<li><strong>Not checked:</strong> syntax that no suite file, regression or random
+  specification has.</li>
+</ul>
+<h2 id="front-end-cratestanny-frontend">Front-end: <code>crates/tanny-frontend</code><a class="anchor" href="#front-end-cratestanny-frontend" aria-label="Link to Front-end: crates/tanny-frontend">#</a></h2>
+<table>
+<thead>
+<tr>
+<th>file</th>
+<th>what a PASS trusts it for</th>
+<th>checked by</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>lib.rs</code>, <code>read.rs</code></td>
+<td>the files and imports read; each specification, contract and model extracted (variables, actions, clauses, domains, constants, frames); the diagnostics</td>
+<td><code>frontend</code> compares the diagnostics and the refused models with Temporal Typing's front-end. The oracle and conformance check what is extracted, end to end</td>
+</tr>
+<tr>
+<td><code>names.rs</code></td>
+<td>the names each module that Temporal Typing knows has</td>
+<td>written from Temporal Typing's front-end by <code>scripts/names.py</code>; <code>frontend</code></td>
+</tr>
+<tr>
+<td><code>syntax.rs</code></td>
+<td>the syntax errors that Python raises at compile time</td>
+<td>Ruff's checker; <code>frontend</code>; a unit test</td>
+</tr>
+<tr>
+<td><code>undefined.rs</code></td>
+<td>a name that a module reads and never binds</td>
+<td><code>frontend</code>; unit tests</td>
+</tr>
+<tr>
+<td><code>ir.rs</code></td>
+<td>the types of what is read</td>
+<td>the files above</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>Not checked:</strong> <code>frontend</code> on the suite's files is in <code>make check</code>. On
+  mutants and random files (<code>--runs N</code>) it is run by hand
+  (<a href="../../internals/testing/#known-gaps">Known gaps</a> gives the last count), and its
+  result does not fail <code>make coverage</code>. No check compares what Tanny
+  extracts with what Temporal Typing's front-end extracts. Only verdicts
+  show a difference.</li>
+</ul>
+<h2 id="translation-cratestanny-translate">Translation: <code>crates/tanny-translate</code><a class="anchor" href="#translation-cratestanny-translate" aria-label="Link to Translation: crates/tanny-translate">#</a></h2>
+<table>
+<thead>
+<tr>
+<th>file</th>
+<th>what a PASS trusts it for</th>
+<th>checked by</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>expr.rs</code></td>
+<td>each Python expression as TLA⁺, with Python's meaning, or a refusal</td>
+<td>the oracle (<code>diff</code>, <code>matrix</code>, <code>replay</code>); guards; conformance; unit tests</td>
+</tr>
+<tr>
+<td><code>body.rs</code></td>
+<td>each action body as a TLA⁺ expression over a record: <code>return</code>, <code>raise</code>, <code>assert</code>, <code>break</code>, <code>continue</code>, loops</td>
+<td>the oracle; guards; conformance. <code>Lowering.tla</code> models its rules against a machine that runs one statement at a time</td>
+</tr>
+<tr>
+<td><code>lib.rs</code></td>
+<td>the modules and <code>Main.cfg</code>: <code>Init</code>, <code>Next</code>, the clauses, constraints, symmetry, fairness, properties, refinements, function contracts, calls by contract</td>
+<td>conformance; the oracle, for what the reference checks; <code>ByContract.tla</code> models a call by its contract</td>
+</tr>
+<tr>
+<td><code>Py.tla</code></td>
+<td>Python's meaning of each operator that TLA⁺ does not share</td>
+<td><code>MCPy.tla</code>: its operators against the values that CPython gives, with Manyan and with TLC, and planted bugs. The oracle checks the rest, end to end: where Python raises (<code>PyFail</code> and its callers, such as <code>PyLocal</code>, <code>PyUnpack</code> and <code>PyLoop</code>)</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>The TLA⁺ models check models, not the Rust.</strong> <code>Lowering.tla</code> and
+  <code>ByContract.tla</code> state the rules that <code>body.rs</code> and <code>lib.rs</code> follow. If
+  the Rust does not follow them, only the oracle and conformance can find
+  it.</li>
+<li><strong>Not checked independently:</strong> the reference does not check properties,
+  fairness, refinement or symmetry, an action without a body, an <code>Init</code>
+  that it cannot enumerate, or more than 20000 states
+  (<code>tests/reference.py</code>, <code>Skip</code>). The translation of these is checked only
+  against the verdicts that conformance states and Tanny's tests. TLC
+  does not check the translation, because it reads the same TLA⁺.</li>
+</ul>
+<h2 id="model-checking-manyan">Model checking: Manyan<a class="anchor" href="#model-checking-manyan" aria-label="Link to Model checking: Manyan">#</a></h2>
+<p>Manyan (crates.io <code>manyan</code>, 0.26.0, a C11 engine linked in) gives the
+states reached, the first failure, its trace, and a status. A PASS trusts
+it to read the TLA⁺ as TLA⁺ means it, to reach every state, and to report
+each violation.</p>
+<ul>
+<li><strong>Checked by:</strong> TLC each night (<code>make tlc-diff</code>). It must find the same
+  verdict, the same number of distinct states for a PASS, and for a FAIL,
+  the same kind of failure at a trace of the same length. <code>make tla-oracle</code>
+  compares the states of the TLA⁺ models. <code>make bench</code> has TLC count the
+  states of each PASS in <code>bench/</code>. The oracle compares states, failures and
+  trace lengths with CPython, end to end.</li>
+<li><strong>Not checked:</strong> <code>--workers</code> above 1, but for one test of Tanny's (4
+  states, 2 workers): conformance, the oracle, fuzz and TLC run one worker.
+  For properties and fairness, only TLC and the verdicts that conformance
+  states check Manyan, because the reference does not check them. TLC is
+  not given a <code>Cover</code>, or the contract that a call by contract checks
+  first. The verdict of <code>tanny check --trace</code> is Manyan's trace
+  validation, which nothing else checks. <code>--simulate</code> never gives a PASS.</li>
+</ul>
+<h2 id="verdicts-cratestanny">Verdicts: <code>crates/tanny</code><a class="anchor" href="#verdicts-cratestanny" aria-label="Link to Verdicts: crates/tanny">#</a></h2>
+<table>
+<thead>
+<tr>
+<th>file</th>
+<th>what a PASS trusts it for</th>
+<th>checked by</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>check.rs</code></td>
+<td>the job given to Manyan; the PASS, FAIL or ERROR read from its outcome, by the tags of <code>Assert</code> and the obligations; each contract by its own check first; <code>Cover</code>, never-taken actions and never-run lines, from a second run with marks</td>
+<td>conformance (verdict, kind, name, warnings); the oracle (kind, name, trace length, and with <code>--trace</code>, that a FAIL's trace is a behavior of the model); TLC each night; Tanny's tests</td>
+</tr>
+<tr>
+<td><code>ir.rs</code>, and <code>crates/tanny-ir</code> (<code>lower.rs</code>, <code>Ir.tla</code>, <code>ir.rs</code>)</td>
+<td>a TypeScript file or an IR document, checked as a Python model is</td>
+<td>Tanny's tests (<code>tests/ir.rs</code>)</td>
+</tr>
+<tr>
+<td><code>main.rs</code>, <code>crates/tanny-cli</code></td>
+<td>the command line and the exit code</td>
+<td>Tanny's tests</td>
+</tr>
+</tbody>
+</table>
+<p><code>clauses.rs</code> and <code>diff.rs</code> (<code>tanny diff</code>), <code>itf.rs</code>, <code>mutate.rs</code>,
+<code>mutate_ir.rs</code>, <code>mcp.rs</code> and <code>skill.rs</code> do not decide a verdict.
+<code>validate.rs</code> decides the verdict of <code>tanny check --trace</code>. Tanny's tests
+check them.</p>
+<ul>
+<li><strong>Not checked:</strong> no check that fails runs random TypeScript
+  specifications. <code>make coverage</code> runs Temporal Typing's
+  <code>typescript/fuzz/diff.py</code> and ignores its result. <code>Ir.tla</code> has no model
+  like <code>MCPy.tla</code>, and <code>make tlc-diff</code> reads only Python files.</li>
+</ul>
+<h2 id="temporal-typings-suite">Temporal Typing's suite<a class="anchor" href="#temporal-typings-suite" aria-label="Link to Temporal Typing&#x27;s suite">#</a></h2>
+<p><code>tests/temporal-typing</code> is a submodule, pinned at a release. The oracle
+reads models with its front-end, and conformance takes its <code>Expected:</code>
+verdicts as Python's meaning. <code>KNOWN</code> in <code>scripts/conformance.py</code> lists
+each verdict that Tanny gives differently, with why. Tanny does not check
+the suite's verdicts. The suite is the specification that Tanny conforms
+to.</p>
+<h2 id="the-reference">The reference<a class="anchor" href="#the-reference" aria-label="Link to The reference">#</a></h2>
+<p><code>tests/reference.py</code> is the oracle. It shares Temporal Typing's front-end
+with the suite. It has been wrong before (list defaults, a progress line
+read as a count), and only a disagreement with Tanny finds such a bug.</p>
+<h2 id="trusted-by-design">Trusted by design<a class="anchor" href="#trusted-by-design" aria-label="Link to Trusted by design">#</a></h2>
+<p>A check does not examine these. A PASS names the first two in its
+detail, and <code>tanny diff</code> reports when they narrow:</p>
+<ul>
+<li>the domains, <code>state_constraint</code> and <code>Symmetry</code> that bound the check;</li>
+<li>the contract of an <code>Opaque</code> function, or of a function in a module whose
+  body Tanny cannot read (<code>trusted:</code>);</li>
+<li>that integers stay within what TLA⁺ holds: Tanny refuses a model that
+  goes past this, when Manyan's message says so.</li>
+</ul>
+      <nav class="page-pager" aria-label="Page pagination">
+        <a class="pager-link" href="../../internals/testing/index.html">&larr; Testing</a>
+        <a class="pager-link" href="../../benchmarks/index.html">Benchmarks &rarr;</a>
+      </nav>
+    </article>
+  </main>
+
+  <aside class="toc-col" aria-label="On this page"><div class="toc-title">On this page</div><ul class="toc-list"><li><a href="#the-checks">The checks</a></li><li><a href="#parsing-ruffpythonparser">Parsing: ruff_python_parser</a></li><li><a href="#front-end-cratestanny-frontend">Front-end: crates/tanny-frontend</a></li><li><a href="#translation-cratestanny-translate">Translation: crates/tanny-translate</a></li><li><a href="#model-checking-manyan">Model checking: Manyan</a></li><li><a href="#verdicts-cratestanny">Verdicts: crates/tanny</a></li><li><a href="#temporal-typings-suite">Temporal Typing&#x27;s suite</a></li><li><a href="#the-reference">The reference</a></li><li><a href="#trusted-by-design">Trusted by design</a></li></ul></aside>
+</div>
+
+<div class="search-backdrop" id="search-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
+  <div class="search-modal">
+    <div class="search-input-wrap">
+      <input class="search-input" id="search-input" type="search" placeholder="Search commands, verdicts, diagnostics..." autocomplete="off">
+    </div>
+    <div class="search-results" id="search-results"></div>
+  </div>
+</div>
+
+<script src="../../assets/docs.js"></script>
+</body>
+</html>
