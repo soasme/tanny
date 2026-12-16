@@ -43,6 +43,9 @@ pub struct Program {
     pub external: Vec<(PathBuf, String, String)>,
     /// The modules tanny reads that each module imports from, by name.
     pub imports_from: Vec<(PathBuf, String)>,
+    /// Each module's names of builtins it binds itself, as `max` of `def
+    /// max` or `from builtins import min as max`: a call is not the builtin's.
+    pub shadowed: Vec<(PathBuf, String)>,
 }
 
 impl Program {
@@ -85,6 +88,11 @@ impl Program {
             of == module || self.imports_from.iter().any(|(p, m)| p == path && m == of)
         };
         self.functions.iter().find(|f| f.stands_for.as_deref() == Some(qualname) && seen(f))
+    }
+
+    /// Whether a module binds a builtin's name itself.
+    pub fn shadows(&self, path: &Path, name: &str) -> bool {
+        self.shadowed.iter().any(|s| s.0 == path && s.1 == name)
     }
 
     /// The member of temporal_typing a module's name is, if it is one.

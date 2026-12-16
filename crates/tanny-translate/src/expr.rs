@@ -973,7 +973,7 @@ impl<'p> T<'p> {
         match &*c.func {
             Expr::Name(n) => {
                 let n = n.id.as_str();
-                if cx.bound.iter().any(|b| b.0 == n) {
+                if cx.bound.iter().any(|b| b.0 == n) || cx.assigned.iter().any(|a| a == n) {
                     return Err(self.unsupported(cx, e, format!("{n} is not callable")));
                 }
                 // temporal_typing's operators by the names a module gives them
@@ -988,6 +988,16 @@ impl<'p> T<'p> {
                     }
                     None => n,
                 };
+                // a module's own name is what Python calls, though a builtin's
+                if let Some(f) = self.function_named(cx, n) {
+                    return self.function_call(cx, e, n, f, args);
+                }
+                if let Some(q) = self.program.external(&cx.path, n) {
+                    return self.stood_for(cx, e, n, q, args);
+                }
+                if self.program.shadows(&cx.path, n) {
+                    return Err(self.unsupported(cx, e, format!("a call to {n}, which the module binds, is not supported")));
+                }
                 self.builtin(cx, e, n, args)
             }
             Expr::Attribute(a) if self.is_state(cx, &a.value) => {
@@ -1332,12 +1342,6 @@ impl<'p> T<'p> {
             _ => {
                 if let Some((text, ty)) = self.model_value_call(cx, n, args)? {
                     return Ok((text, ty));
-                }
-                if let Some(f) = self.function_named(cx, n) {
-                    return self.function_call(cx, e, n, f, args);
-                }
-                if let Some(q) = self.program.external(&cx.path, n) {
-                    return self.stood_for(cx, e, n, q, args);
                 }
                 Err(self.unsupported(cx, e, format!("a call to {n} is not supported")))
             }

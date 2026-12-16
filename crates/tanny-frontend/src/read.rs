@@ -24,6 +24,34 @@ struct File {
     given: bool,
 }
 
+/// The builtins tanny knows, by name.
+const BUILTINS: &[&str] = &[
+    "int",
+    "bool",
+    "str",
+    "tuple",
+    "list",
+    "set",
+    "frozenset",
+    "dict",
+    "range",
+    "len",
+    "min",
+    "max",
+    "abs",
+    "sum",
+    "all",
+    "any",
+    "enumerate",
+    "sorted",
+    "reversed",
+    "zip",
+    "property",
+    "ValueError",
+    "Exception",
+    "object",
+];
+
 /// What a name at module level is bound to.
 #[derive(Clone)]
 enum Sym {
@@ -290,6 +318,12 @@ impl Reader {
                 }
             }
             self.program.globals.extend(globals);
+            let shadowed: Vec<_> = BUILTINS
+                .iter()
+                .filter(|b| !matches!(self.sym(f, b), Sym::Builtin(_)))
+                .map(|b| (self.files[f].path.clone(), b.to_string()))
+                .collect();
+            self.program.shadowed.extend(shadowed);
             let path = self.files[f].path.clone();
             let mut bound: Vec<String> = Vec::new();
             for s in &self.files[f].body {
@@ -565,13 +599,7 @@ impl Reader {
                 _ => {}
             }
         }
-        found.unwrap_or_else(|| match name {
-            "int" | "bool" | "str" | "tuple" | "list" | "set" | "frozenset" | "dict" | "range" | "len" | "min" | "max" | "abs" | "sum"
-            | "all" | "any" | "enumerate" | "sorted" | "reversed" | "zip" | "property" | "ValueError" | "Exception" | "object" => {
-                Sym::Builtin(name.to_string())
-            }
-            _ => Sym::Unknown,
-        })
+        found.unwrap_or_else(|| if BUILTINS.contains(&name) { Sym::Builtin(name.to_string()) } else { Sym::Unknown })
     }
 
     /// Each name `from m import name` imports is one `m` gives, as
