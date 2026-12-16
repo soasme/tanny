@@ -758,9 +758,9 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "manyan"
-version = "0.26.0"
+version = "0.29.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1c210ccba9d06df65ce4ef29f9d1c2c10f67082c2d78fa2088130da4b3047f63"
+checksum = "4c1cd0060ee9657793995df30fcc786c99f3e0a4f3da9897bf68560c74d6eecc"
 dependencies = [
  "libc",
  "manyan-sys",
@@ -768,9 +768,9 @@ dependencies = [
 
 [[package]]
 name = "manyan-sys"
-version = "0.26.0"
+version = "0.29.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "906533f3df1c4f008459cf89a43485c923ed329c48374b4ad491c2707f41bdf6"
+checksum = "22356a844d2c431fa41f61ce1a6bfcf44e52926fae78e87ed1b7bd71121f29e6"
 dependencies = [
  "cc",
 ]
