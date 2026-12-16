@@ -67,10 +67,12 @@ by the task and do not require repeated confirmation.
 4. `make bench-check`, which times Tanny beside the last release: 0 worse. A
    slower release, or new specs in `bench/`, is the maintainer's call; then
    `make bench` and commit the report.
-5. CHANGELOG.md says what changed, and the numbers of 1 to 4. The version
+5. A command or flag three releases old drops `[experimental]`, in its
+   `--help` and in the manual's Stability, unless the manual says why not.
+6. CHANGELOG.md says what changed, and the numbers of 1 to 4. The version
    is the same in pyproject.toml, Cargo.toml (the workspace and its three
    crate dependencies), and the tag of Formula/tanny.rb; publish.yml checks.
-6. Tag and publish only with the maintainer's approval.
-7. After PyPI has the release, bump
+7. Tag and publish only with the maintainer's approval.
+8. After PyPI has the release, bump
    [tanny-pre-commit](https://github.com/soasme/tanny-pre-commit) to it
    (its README says how).

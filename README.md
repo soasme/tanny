@@ -231,11 +231,15 @@ tanny skill
 
 ### Exit codes
 
+`tanny check` exits:
+
 | Code | Meaning |
 | --- | --- |
-| `0` | Every checked model returned `PASS`. |
-| `1` | At least one model returned `FAIL` (and no model returned `ERROR`). |
-| `2` | At least one model returned `ERROR`, or CLI/translation failed. |
+| `0` | Every model passes, is `INCONCLUSIVE` with `--simulate`, or none is selected. |
+| `1` | A model fails, and none is an `ERROR`. |
+| `2` | A model is an `ERROR`, a file cannot be read, or the arguments are wrong. |
+
+Every command exits `0` when it finds nothing, `1` when it finds something, and `2` when it cannot do what it was asked: the [manual](docs/manual.md#exit-codes) gives each command's, and which commands and flags are [experimental](docs/manual.md#stability).
 
 ### JSON output
 

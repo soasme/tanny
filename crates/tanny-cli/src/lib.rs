@@ -7,25 +7,63 @@ use clap::{Args, Parser, Subcommand};
 /// Check Python's temporal typing: the behaviour temporal-typing declares,
 /// by model checking with Manyan.
 #[derive(Debug, Parser)]
-#[command(name = "tanny", version, about)]
+#[command(name = "tanny", version, about, after_help = EXIT_STATUS)]
 pub struct Cli {
     #[command(subcommand)]
     pub command: Command,
 }
 
+/// Each command's exit codes, `0`, `1` and `2`, `""` where it never
+/// exits so: its `--help` prints them, and docs/manual.md's table of exit
+/// codes is this one.
+pub const EXIT_CODES: &[(&str, [&str; 3])] = &[
+    (
+        "check",
+        [
+            "every model passes, is inconclusive with --simulate, or none is selected",
+            "a model fails, and none is an error",
+            "a model is an error, a file cannot be read, or --itf cannot write",
+        ],
+    ),
+    ("translate", ["every model selected is translated", "", "a model is refused or not found, or a file cannot be read"]),
+    ("diff", ["nothing is checked less", "something is checked less", "a report cannot be read"]),
+    ("mutate", ["no mutant survives", "a mutant survives", "a model does not pass or is not found, or a file cannot be read"]),
+    ("mcp", ["its input ends", "", "it cannot write a response"]),
+    ("skill", ["the file is printed", "", "the skill has no such file"]),
+];
+
+/// What every command's exit codes mean.
+const EXIT_STATUS: &str = "Exit status: 0 when nothing is found, 1 when something is (a FAIL, a mutant that
+survives, a check weakened), 2 when Tanny cannot do what it was asked (an
+ERROR, a file it cannot read, arguments that are wrong). Each command's
+--help names its own.";
+
+/// The exit codes `command` names in its `--help`.
+fn exit_status(command: &str) -> String {
+    let (_, codes) = EXIT_CODES.iter().find(|(c, _)| *c == command).expect("a command with exit codes");
+    let lines = codes.iter().enumerate().filter(|(_, m)| !m.is_empty()).map(|(code, meaning)| format!("  {code}  {meaning}"));
+    std::iter::once("Exit status:".to_string()).chain(lines).collect::<Vec<_>>().join("\n")
+}
+
 #[derive(Debug, Subcommand)]
 pub enum Command {
     /// Check every model in the files and directories given.
+    #[command(after_help = exit_status("check"))]
     Check(CheckArgs),
     /// Print the TLA+ a model is checked as.
+    #[command(after_help = exit_status("translate"))]
     Translate(TranslateArgs),
     /// Run a Model Context Protocol (MCP) server over stdio.
+    #[command(after_help = exit_status("mcp"))]
     Mcp,
     /// Name what a check --json report checks less than an earlier one.
+    #[command(after_help = exit_status("diff"))]
     Diff(DiffArgs),
     /// Print the agent skill for this version: SKILL.md, or a file it links to.
+    #[command(after_help = exit_status("skill"))]
     Skill(SkillArgs),
-    /// Plant small bugs in action bodies and name each the specification still passes.
+    /// [experimental] Plant small bugs in action bodies and name each the specification still passes.
+    #[command(after_help = exit_status("mutate"))]
     Mutate(MutateArgs),
 }
 
@@ -49,22 +87,22 @@ pub struct CheckArgs {
     /// Processes expanding states in each check.
     #[arg(long, default_value_t = 1)]
     pub workers: u32,
-    /// Check this many random behaviors instead of every state: a
+    /// [experimental] Check this many random behaviors instead of every state: a
     /// violation fails, and none found is INCONCLUSIVE, not a PASS.
     #[arg(long, value_name = "BEHAVIORS")]
     pub simulate: Option<u64>,
-    /// With --simulate, the steps in each behavior.
+    /// [experimental] With --simulate, the steps in each behavior.
     #[arg(long, default_value_t = 100, requires = "simulate")]
     pub depth: u64,
-    /// Write each FAIL's trace to this directory in ITF, the trace format
+    /// [experimental] Write each FAIL's trace to this directory in ITF, the trace format
     /// of Apalache and Quint, as `<file>.<model>.itf.json`.
     #[arg(long, value_name = "DIR")]
     pub itf: Option<PathBuf>,
-    /// With --simulate, the seed the behaviors are chosen by: the same
+    /// [experimental] With --simulate, the seed the behaviors are chosen by: the same
     /// seed, the same behaviors. A random one when not given.
     #[arg(long, requires = "simulate")]
     pub seed: Option<i64>,
-    /// Check that a trace of the implementation, its states in this file,
+    /// [experimental] Check that a trace of the implementation, its states in this file,
     /// is a behavior of each model: ndJSON, a state a line, each an object
     /// of some of the variables' values in Temporal IR.
     #[arg(long, value_name = "FILE", conflicts_with = "simulate")]
@@ -122,4 +160,58 @@ pub struct MutateArgs {
 pub struct SkillArgs {
     /// A file SKILL.md links to, as `references/patterns.md`.
     pub file: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::CommandFactory;
+
+    use super::{Cli, EXIT_CODES};
+
+    fn manual() -> String {
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/manual.md")).unwrap()
+    }
+
+    /// The lines of the manual's section `heading`, to the next of its level.
+    fn section(manual: &str, heading: &str) -> Vec<String> {
+        let start = manual.find(heading).unwrap_or_else(|| panic!("the manual has {heading}"));
+        let rest = &manual[start + heading.len()..];
+        rest[..rest.find("\n## ").unwrap_or(rest.len())].lines().map(|l| l.replace('`', "")).collect()
+    }
+
+    #[test]
+    fn the_manual_gives_the_exit_codes_help_does() {
+        let rows: Vec<Vec<String>> = section(&manual(), "## Exit Codes")
+            .iter()
+            .filter(|l| l.starts_with("| tanny "))
+            .map(|l| l.trim_matches('|').split(" | ").map(|c| c.trim().replace('—', "")).collect())
+            .collect();
+        let ours: Vec<Vec<String>> = EXIT_CODES
+            .iter()
+            .map(|(command, codes)| std::iter::once(format!("tanny {command}")).chain(codes.iter().map(|c| c.to_string())).collect())
+            .collect();
+        assert_eq!(rows, ours, "docs/manual.md's table of exit codes is EXIT_CODES");
+        let mut cli = Cli::command();
+        for sub in cli.get_subcommands_mut().filter(|s| s.get_name() != "help") {
+            assert!(EXIT_CODES.iter().any(|(c, _)| *c == sub.get_name()), "{} has exit codes", sub.get_name());
+            assert!(sub.render_long_help().to_string().contains("Exit status:\n  0  "), "{} --help", sub.get_name());
+        }
+    }
+
+    #[test]
+    fn the_manual_names_what_help_marks_experimental() {
+        let marked = |help: Option<&clap::builder::StyledStr>| help.is_some_and(|h| h.to_string().starts_with("[experimental] "));
+        let cli = Cli::command();
+        let mut ours = Vec::new();
+        for sub in cli.get_subcommands() {
+            if marked(sub.get_about()) {
+                ours.push(format!("- tanny {}", sub.get_name()));
+            }
+            for arg in sub.get_arguments().filter(|a| marked(a.get_help())) {
+                ours.push(format!("- tanny {} --{}", sub.get_name(), arg.get_long().expect("a flag")));
+            }
+        }
+        let listed: Vec<String> = section(&manual(), "## Stability").into_iter().filter(|l| l.starts_with("- tanny ")).collect();
+        assert_eq!(listed, ours, "docs/manual.md's Stability lists what --help marks [experimental]");
+    }
 }

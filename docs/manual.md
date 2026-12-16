@@ -58,13 +58,21 @@ Commands:
   mcp        Run a Model Context Protocol (MCP) server over stdio
   diff       Name what a check --json report checks less than an earlier one
   skill      Print the agent skill for this version: SKILL.md, or a file it links to
-  mutate     Plant small bugs in action bodies and name each the specification still passes
+  mutate     [experimental] Plant small bugs in action bodies and name each the specification still passes
   help       Print this message or the help of the given subcommand(s)
 
 Options:
   -h, --help     Print help
   -V, --version  Print version
+
+Exit status: 0 when nothing is found, 1 when something is (a FAIL, a mutant that
+survives, a check weakened), 2 when Tanny cannot do what it was asked (an
+ERROR, a file it cannot read, arguments that are wrong). Each command's
+--help names its own.
 ```
+
+Commands and flags marked `[experimental]` may change in any release: see
+[Stability](#stability). Each command's exit codes are in [Exit Codes](#exit-codes).
 
 ### `tanny check`
 
@@ -82,11 +90,11 @@ tanny check [OPTIONS] <PATHS>...
 | `--json` | `false` | Print verdicts and top-level diagnostics as JSON to stdout instead of human-readable text. |
 | `-q, --quiet` | `false` | Suppress `PASS` lines in human-readable text output (no effect with `--json`). |
 | `--workers <N>` | `1` | Number of worker processes expanding states in each check. |
-| `--itf <DIR>` | *(none)* | Also write each `FAIL`'s trace to `DIR` in ITF: see [ITF traces](#itf-traces). |
-| `--simulate <BEHAVIORS>` | *(off)* | Check this many random behaviors instead of every state: see [Simulation](#simulation). |
-| `--depth <STEPS>` | `100` | With `--simulate`, the steps in each behavior. |
-| `--seed <SEED>` | *(random)* | With `--simulate`, the seed the behaviors are chosen by. The verdict names the seed used, so a run can be repeated. |
-| `--trace <FILE>` | *(none)* | Check that a trace of the implementation, its states in `FILE`, is a behavior of each model, instead of checking the model: see [Trace validation](#trace-validation). Not with `--simulate`. |
+| `--itf <DIR>` | *(none)* | Experimental. Also write each `FAIL`'s trace to `DIR` in ITF: see [ITF traces](#itf-traces). |
+| `--simulate <BEHAVIORS>` | *(off)* | Experimental. Check this many random behaviors instead of every state: see [Simulation](#simulation). |
+| `--depth <STEPS>` | `100` | Experimental. With `--simulate`, the steps in each behavior. |
+| `--seed <SEED>` | *(random)* | Experimental. With `--simulate`, the seed the behaviors are chosen by. The verdict names the seed used, so a run can be repeated. |
+| `--trace <FILE>` | *(none)* | Experimental. Check that a trace of the implementation, its states in `FILE`, is a behavior of each model, instead of checking the model: see [Trace validation](#trace-validation). Not with `--simulate`. |
 
 Examples:
 
@@ -357,6 +365,8 @@ the pull request each with `--json`, then diff the two reports, so a
 review sees what the pull request stopped checking.
 
 ### `tanny mutate`
+
+Experimental: see [Stability](#stability).
 
 A PASS says the code satisfies the specification. It does not say the
 specification constrains the code: an invariant that holds of almost any
@@ -724,11 +734,48 @@ With `--json`, `tanny check` prints a single JSON object to stdout (formal JSON 
 
 ## Exit Codes
 
-| Exit code | Meaning |
-| --- | --- |
-| `0` | All checked models returned `PASS` or, with `--simulate`, `INCONCLUSIVE` (or no models matched). |
-| `1` | At least one model returned `FAIL`, and no model returned `ERROR`. |
-| `2` | At least one model returned `ERROR`, `tanny translate` failed, or CLI arguments were invalid. |
+Each command exits `0` when it finds nothing, `1` when it finds something
+(a `FAIL`, a mutant that survives, a check weakened), and `2` when it
+cannot do what it was asked (an `ERROR`, a file it cannot read, arguments
+that are wrong). In CI, fail on anything but `0`; tell `1` from `2` to
+know whether the specification or the run is at fault.
+
+| Command | `0` | `1` | `2` |
+| --- | --- | --- | --- |
+| `tanny check` | every model passes, is inconclusive with `--simulate`, or none is selected | a model fails, and none is an error | a model is an error, a file cannot be read, or `--itf` cannot write |
+| `tanny translate` | every model selected is translated | — | a model is refused or not found, or a file cannot be read |
+| `tanny diff` | nothing is checked less | something is checked less | a report cannot be read |
+| `tanny mutate` | no mutant survives | a mutant survives | a model does not pass or is not found, or a file cannot be read |
+| `tanny mcp` | its input ends | — | it cannot write a response |
+| `tanny skill` | the file is printed | — | the skill has no such file |
+
+Every command also exits `2` when its arguments are wrong, and `0` for
+`--help` and `--version`. Each command's `--help` ends with its row of
+this table. A tool's error in `tanny mcp` is a response, not an exit: the
+server goes on.
+
+## Stability
+
+Tanny is before 1.0: any command or flag may still change. A stable one
+changes only with a line in the CHANGELOG, and its exit codes keep their
+meaning. An experimental one may change, or go, in any release, as what
+it is for is still being settled.
+
+A command or flag is experimental from the release that adds it until
+three releases have shipped after it, unless what it reports changes by
+design as Tanny grows, as `tanny mutate`'s survivors do when new mutation
+operators are added. `--help` marks each with `[experimental]`. These are:
+
+- `tanny check --simulate`
+- `tanny check --depth`
+- `tanny check --itf`
+- `tanny check --seed`
+- `tanny check --trace`
+- `tanny mutate`
+
+The MCP server's `simulate`, `depth`, `seed` and `trace` of its `check`
+tool, and its `mutate` tool, are as experimental as the flags and the
+command they run.
 
 ## CI Integration
 

@@ -26,7 +26,7 @@ pub fn serve() -> ExitCode {
         }
         let Some(response) = handle(&line) else { continue };
         if writeln!(stdout, "{response}").is_err() || stdout.flush().is_err() {
-            return ExitCode::from(1);
+            return ExitCode::from(2);
         }
     }
     ExitCode::SUCCESS
