@@ -23,7 +23,7 @@ COV = $(OBJ)/cov
 # the share of tanny's code regions the layers run, below which coverage fails
 FLOOR = 89
 
-.PHONY: check test lint conformance oracle guards tla tla-oracle fuzz bench bench-check release coverage wasm test-javascript build-docs deploy-docs
+.PHONY: check test lint conformance oracle guards tla tla-oracle tlc-diff fuzz bench bench-check release coverage wasm test-javascript build-docs deploy-docs
 
 check: lint test conformance oracle tla
 
@@ -96,6 +96,13 @@ tla:
 
 tla-oracle: $(TLA_JAR)
 	$(PY) tests/tla/check.py $(MANYAN) --tlc "$(TLC)"
+
+# tanny against TLC on tanny's translations: each model of FILES, then the
+# random specifications make fuzz checks with the same SEED; nightly in CI
+FILES ?= $(SUITE)/examples/*.py tests/regress/*.py
+
+tlc-diff: release $(TLA_JAR)
+	$(PY) tests/fuzz.py tlc $(TANNY) --tlc "$(TLC)" --runs $(RUNS) --seed $(SEED) $(FILES)
 
 # tanny's times, each state count confirmed by TLC: writes docs/benchmark.md
 bench: release $(TLA_JAR)

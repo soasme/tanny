@@ -5,6 +5,7 @@
     python3 tests/fuzz.py crash TANNY [--runs N] [--seed S]
     python3 tests/fuzz.py replay TANNY FILE...
     python3 tests/fuzz.py matrix TANNY
+    python3 tests/fuzz.py tlc TANNY --tlc "TLC CMD" [FILE...] [--runs N] [--seed S]
 
 `diff` checks random specifications (tests/generate.py) with tanny and with
 the reference checker (tests/reference.py), which runs the Python, and
@@ -30,6 +31,14 @@ front-end gives are the front-end's, and its warnings the same.
 must exit 0, 1 or 2 within its time, never panic, and never give an
 internal error.
 
+`tlc` checks each model of FILE, then the random specifications `diff`
+checks with the same seed, with tanny and with TLC on tanny's own
+translation (`tanny translate`), so that Manyan is checked by another model
+checker: a PASS on as many distinct states; a FAIL of the same kind
+(deadlock, a tagged Assert's kind, or another violation) at a trace as long.
+tanny's refusals are not compared, nor a Cover, which TLC does not check,
+nor the models of `TLC_KNOWN`.
+
 Each case that fails is written to .obj/fuzz/, with what differed;
 `replay` judges such files again, as `diff` would.
 """
@@ -38,7 +47,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import random
+import re
 import subprocess
 import sys
 import tempfile
@@ -57,6 +68,7 @@ from temporal_typing.frontend import load  # noqa: E402
 
 OUT = ROOT / ".obj/fuzz"
 TIMEOUT = 60
+TLC_TIMEOUT = 600  # TLC with one worker, a JVM started for each case
 READ_TIMEOUT = 10  # what temporal-typing's front-end reads in well under a second
 REFUSALS = {"unsupported", "bad-arity", "unknown-name", "bad-write", "missing-domain", "vacuous", "level-error"}
 
@@ -417,17 +429,124 @@ def crash(args) -> int:
     return 1 if bad else 0
 
 
+# the files of `tanny translate`'s output, each after its `\* NAME` line
+MODULES = re.compile(r"^\\\* (\S+)\n(.*?)(?=^\\\* \S+\n|\Z)", re.M | re.S)
+# the last report, not a progress line ("1,371 distinct states found")
+COUNTS = re.compile(r"^\d+ states generated, (\d+) distinct states found", re.M)
+# kinds a Liveness counterexample is: a lasso TLC and Manyan may close at another state
+LASSOS = {"property", "refinement"}
+# each model whose verdict TLC on `tanny translate` cannot be compared with, and why
+TLC_KNOWN = {
+    "by_contract.py::contract_first": "the contract by_contract checks first fails; tanny translate gives the model's translation",
+    "covers.py::raising": "the Cover raises; TLC is given no Cover",
+    "predicates.py::truthy": "TLC finds <>TRUE, Property(lambda s: eventually(1)), violated: TLC 1.7.4's bug",
+}
+
+
+def tlc_verdict(exe: str, tlc: str, path: Path, model: str, deadlock: bool) -> tuple[str, str, int | None]:
+    """TLC's verdict on tanny's translation of ``model``: PASS and its
+    distinct states; FAIL, its kind (``deadlock``, the kind of a tagged
+    Assert, or ``violated``) and its trace's length, None where TLC shows
+    none (an error in a constraint); or ERROR and what TLC said."""
+    text = subprocess.run([exe, "translate", str(path), model], capture_output=True, text=True,
+                          timeout=TIMEOUT, cwd=path.parent, check=True).stdout
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        (d / "Py.tla").write_text((ROOT / "crates/tanny-translate/src/Py.tla").read_text())
+        for name, body in MODULES.findall(text):
+            (d / name).write_text(body)
+        flags = ["-workers", "1", "-metadir", str(d / "tlc")] + ([] if deadlock else ["-deadlock"])
+        # TLC writes its standard modules to java.io.tmpdir: one each, as TLCs run at once
+        env = {**os.environ, "JAVA_TOOL_OPTIONS": f"-Djava.io.tmpdir={d}"}
+        out = subprocess.run(tlc.split() + flags + ["-config", "Main.cfg", "Main.tla"], capture_output=True, text=True,
+                             timeout=TLC_TIMEOUT, cwd=d, env=env).stdout
+    n = COUNTS.search(out)
+    if "No error has been found" in out and n:
+        return "PASS", "", int(n.group(1))
+    tag = re.search(r'"tanny\|([^|"]+)', out)
+    kind = (tag.group(1) if tag else "deadlock" if "Deadlock reached" in out
+            else "violated" if re.search(r"is violated|were violated|Assumption line .* is false", out) else None)
+    if kind is None:
+        return "ERROR", out[-1500:], 0
+    length = 1 if "by the initial state" in out else len(re.findall(r"^State \d+:", out, re.M))
+    return "FAIL", kind, length or None
+
+
+def against_tlc(exe: str, tlc: str, path: Path, model: str) -> tuple[str | None, Counter[str]]:
+    """What differs between tanny's verdict on ``model`` and TLC's on tanny's translation of it."""
+    tally: Counter[str] = Counter()
+    got = tanny(exe, path, model)
+    v, kind = got["verdict"], got.get("kind")
+    if v == "ERROR" and kind == "internal" or v in ("CRASH", "NONE"):
+        return f"tanny {v} {kind}: {got.get('detail', '')[:600]}", tally
+    if v == "ERROR" or kind == "cover":
+        tally[f"not compared: {v} {kind}"] += 1
+        return None, tally
+    if f"{path.name}::{model}" in TLC_KNOWN:
+        tally["not compared: TLC_KNOWN"] += 1
+        return None, tally
+    deadlock = got["checked"]["check_deadlock"] if v == "PASS" else kind == "deadlock"
+    try:
+        tv, tkind, n = tlc_verdict(exe, tlc, path, model, deadlock)
+    except subprocess.TimeoutExpired:
+        tally[f"not compared: no verdict from TLC in {TLC_TIMEOUT}s"] += 1
+        return None, tally
+    if v == "PASS":
+        states = int(got["detail"].split(" states")[0])
+        if tv == "PASS" and n == states:
+            tally["agree: PASS"] += 1
+            return None, tally
+        return f"tanny PASS on {states} states, TLC {tv} {tkind} {n}", tally
+    length = len(got["trace"])
+    same = tv == "FAIL" and (tkind == kind if tkind != "violated" else kind not in ("deadlock", "runtime", "conformance"))
+    if same and (n in (length, None) or kind in LASSOS):
+        tally[f"agree: FAIL {kind}"] += 1
+        return None, tally
+    return f"tanny FAIL {kind} {got.get('name')} at trace length {length}, TLC {tv} {tkind} at {n}", tally
+
+
+def tlc(args) -> int:
+    import concurrent.futures
+    import itertools
+
+    rng = random.Random(args.seed)
+    tally: Counter[str] = Counter()
+    bad = 0
+    with tempfile.TemporaryDirectory() as tmp:
+        cases = [(Path(f).resolve(), m) for f in args.files for m in models(Path(f))]
+        for i in range(args.runs):
+            path = Path(tmp) / f"tlc-{args.seed}-{i}.py"
+            path.write_text(generate.spec(random.Random(rng.getrandbits(64))))
+            cases.append((path, "model"))
+        with concurrent.futures.ProcessPoolExecutor() as pool:
+            results = pool.map(against_tlc, itertools.repeat(args.tanny), itertools.repeat(args.tlc), *zip(*cases))
+            for (path, model), (why, t) in zip(cases, results):
+                tally += t
+                if why is None:
+                    continue
+                bad += 1
+                if path.is_relative_to(ROOT):
+                    where = path.relative_to(ROOT)
+                else:  # a random specification, kept to check again
+                    OUT.mkdir(parents=True, exist_ok=True)
+                    where = (OUT / path.name).relative_to(ROOT)
+                    (ROOT / where).write_text(path.read_text() + "\n# " + why.replace("\n", "\n# ") + "\n")
+                print(f"DIFF {where}::{model}: {why[:300]}", flush=True)
+    return report(tally, len(cases), bad)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=["diff", "frontend", "crash", "replay", "matrix"])
+    parser.add_argument("mode", choices=["diff", "frontend", "crash", "replay", "matrix", "tlc"])
     parser.add_argument("tanny")
     parser.add_argument("files", nargs="*")
     parser.add_argument("--runs", type=int, default=200)
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("-v", "--verbose", action="store_true")
+    parser.add_argument("--tlc", help="TLC's command line, for tlc")
     args = parser.parse_args()
     args.tanny = str(Path(args.tanny).resolve())
-    return {"diff": diff, "frontend": frontend, "crash": crash, "replay": replay, "matrix": matrix}[args.mode](args)
+    return {"diff": diff, "frontend": frontend, "crash": crash, "replay": replay, "matrix": matrix, "tlc": tlc}[args.mode](args)
 
 
 if __name__ == "__main__":

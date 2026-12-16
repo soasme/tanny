@@ -11,6 +11,7 @@ that claim against something Tanny does not share code with.
 | fuzz | `make fuzz RUNS=5000 SEED=n` | the oracle on random specifications, and mutants that must not crash |
 | guards | `make guards` | conformance, the oracle and its tests again, with each refusal switched off: each must be found |
 | TLA⁺ models | `make tla`, `make tla-oracle` | models of Tanny's logic, with bugs planted that each must catch |
+| TLC | `make tlc-diff`, nightly in CI | TLC, on Tanny's own translation of the examples, the regressions and random specifications |
 | benchmark | `make bench`, `make bench-check` | the last release, timed in turn; its own last report's verdicts and states, which TLC counts |
 | coverage | `make coverage` | which of Tanny's code the layers above run at all |
 | WebAssembly | `make test-javascript` | Tanny's own binary: `javascript/` gives the same verdicts, diagnostics and TLA⁺ for each example and regression |
@@ -117,6 +118,22 @@ states), then plants 22 bugs, each a line of a model or of Py.tla, and each
 must be found. A new rule of the lowering or a new Py.tla operator goes in
 a model, with a mutant that breaks it.
 
+## TLC
+
+Each verdict passes through one model checker, Manyan. `make tlc-diff`
+checks it with another: `tests/fuzz.py tlc` checks each model of `FILES`
+(the suite's examples and `tests/regress/`), then the `RUNS` random
+specifications `make fuzz` checks with the same `SEED`, with Tanny and with
+TLC on `tanny translate`'s TLA⁺. They must agree: a PASS on as many
+distinct states; a FAIL of the same kind (a deadlock, a tagged `Assert`'s
+kind, or another violation) at a trace as long, but for a lasso, which
+either may close at another state. Tanny's refusals are not compared, nor
+a `Cover`, which TLC is not given, nor the models `TLC_KNOWN` lists with why.
+
+`.github/workflows/nightly.yml` runs it each night with `RUNS=300` and the
+date as the seed, then `make tla-oracle`. A random case that differs is
+kept in the run's `differ` artifact.
+
 ## Benchmark
 
 `bench/*.py` are models heavy enough to time, each with its `Expected:`
@@ -142,6 +159,15 @@ differs from the report. A machine busy with other work slows both alike.
   names the construct, with the shrunk model in `tests/regress/`, and
   release that. Then fix the translation, and let the regression's
   `Expected:` give the verdict Python does.
+- **TLC differs.** The nightly run's log names the model; a random one
+  is in its `differ` artifact, `.obj/fuzz/tlc-SEED-N.py`, with what
+  differed at its end. `make tlc-diff RUNS=0 FILES=that.py` checks it
+  again. Find whose meaning is Python's: `tests/reference.py` on the
+  model. If Manyan's verdict is not, shrink the case, report it to
+  soasme/manyan, and contain a wrong PASS as below; if TLC's is not, list
+  the model in `TLC_KNOWN` with why. Either way the shrunk case goes to
+  `tests/regress/` with its `Expected:` verdict, which conformance, the
+  oracle and each night's run then check.
 - **An internal error.** Always Tanny's bug: Manyan refused what Tanny
   wrote. `tanny translate FILE MODEL` gives the TLA⁺; TLC on it, with
   `Py.tla` beside, names the expression Manyan only calls an exception.
