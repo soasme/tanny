@@ -10,7 +10,7 @@ use manyan::{Options, Value as Tla};
 use serde_json::{Map, Value as Json, json};
 use tanny_ir::ir::Value as Ir;
 
-use crate::check::{Job, Verdict, domain, judge, run_with, steps, trace};
+use crate::check::{Job, TRACE, Verdict, domain, judge, run_with, steps, trace};
 
 /// Each state of the trace: the index of each variable it names, in
 /// `Job::variables`, and its value.
@@ -81,7 +81,7 @@ pub(crate) fn validated(v: &mut Verdict, t: &Job, path: &Path) {
         }
         v.trace = trace(t, &o, false);
         v.shown = trace(t, &o, true);
-        v.steps = steps(t, &o);
+        v.set_steps(steps(t, &o));
     } else {
         // an error in the model's own steps, as a check finds it
         judge(v, &job, &o);
@@ -102,7 +102,8 @@ fn first_unmatched(output: &str) -> Option<usize> {
 /// The trace's states: ndJSON, an object a line, of the variables' values
 /// in Temporal IR by their source names; or one JSON array of them. A
 /// field from `#` on, as ITF's `#meta`, or of a name with `::`, as Quint's
-/// `mbt::actionTaken`, is no variable.
+/// `mbt::actionTaken`, is no variable; the first state's `#temporal_trace`
+/// is the trace's version, 0 if none.
 fn read(t: &Job, path: &Path) -> Result<Vec<State>, String> {
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     let objects: Vec<(usize, Json)> = if text.trim_start().starts_with('[') {
@@ -117,6 +118,9 @@ fn read(t: &Job, path: &Path) -> Result<Vec<State>, String> {
     };
     if objects.is_empty() {
         return Err("the trace has no states".into());
+    }
+    if let Some(version) = objects[0].1.get("#temporal_trace").filter(|v| v.as_u64() != Some(TRACE.into())) {
+        return Err(format!("the trace is of version {version}, and Tanny reads version {TRACE}"));
     }
     let names = || t.variables.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(", ");
     let mut states = Vec::new();

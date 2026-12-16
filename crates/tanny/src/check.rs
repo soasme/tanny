@@ -16,6 +16,8 @@ use crate::places::Places;
 
 /// Version of the `tanny check --json` and `tanny translate --json` schemas.
 pub const SCHEMA_VERSION: u32 = 1;
+/// The version of the traces Tanny writes and reads (temporal-typing docs/ir.md §10-11).
+pub const TRACE: u32 = 0;
 
 #[derive(Debug, Serialize)]
 pub struct CheckReport {
@@ -70,11 +72,15 @@ pub struct Verdict {
     /// The trace as the text output shows it: each step with its action's place.
     #[serde(skip)]
     pub shown: Vec<String>,
+    /// The version of the trace `steps` is (temporal-typing docs/ir.md
+    /// §10): `TRACE` where there are steps.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) temporal_trace: Option<u32>,
     /// The trace as values a front-end reads back (temporal-typing
     /// docs/ir.md §2): each step's action and arguments, and the state after.
     /// None where a value is not one.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub steps: Vec<Step>,
+    pub(crate) steps: Vec<Step>,
     /// The step, from 1, a lasso's last state steps back to, as the trace's
     /// `back to state N` says: for an ITF trace's `loop`.
     #[serde(skip)]
@@ -135,6 +141,11 @@ pub struct Step {
 }
 
 impl Verdict {
+    pub(crate) fn set_steps(&mut self, steps: Vec<Step>) {
+        self.temporal_trace = (!steps.is_empty()).then_some(TRACE);
+        self.steps = steps;
+    }
+
     pub(crate) fn line(&self) -> String {
         let what = [self.kind.as_deref(), self.name.as_deref()].into_iter().flatten().collect::<Vec<_>>().join(" ");
         let mut out = format!("{} {}::{}  ", self.verdict, self.file, self.model);
@@ -360,6 +371,7 @@ pub(crate) fn verdict(program: &Program, model: &Model, search: &Search) -> Verd
         warnings: Vec::new(),
         trace: Vec::new(),
         shown: Vec::new(),
+        temporal_trace: None,
         steps: Vec::new(),
         loop_to: None,
         params: Vec::new(),
@@ -1026,7 +1038,7 @@ pub(crate) fn judge(v: &mut Verdict, t: &Job, o: &manyan::Outcome) {
     v.at = None;
     v.trace = trace(t, o, false);
     v.shown = trace(t, o, true);
-    v.steps = steps(t, o);
+    v.set_steps(steps(t, o));
     v.loop_to = o.loop_to;
     v.params = t
         .domains
@@ -1059,13 +1071,13 @@ pub(crate) fn judge(v: &mut Verdict, t: &Job, o: &manyan::Outcome) {
                 v.detail = "no initial state".into();
                 v.trace.clear();
                 v.shown.clear();
-                v.steps.clear();
+                v.set_steps(Vec::new());
                 return;
             }
             v.verdict = "PASS";
             v.trace.clear();
             v.shown.clear();
-            v.steps.clear();
+            v.set_steps(Vec::new());
             let states = o.distinct.unwrap_or(0);
             v.checked = Some(Checked {
                 states,

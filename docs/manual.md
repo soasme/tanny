@@ -216,6 +216,9 @@ Temporal IR, as a `FAIL`'s `steps` give it in the JSON (`{"set": [1, 2]}`,
 `{"map": [[1, {"model": ["Proc", "p1"]}]]}`, `null` for `None`), and must
 be one of its variable's type. A field from `#` on, or of a name with
 `::`, as ITF's `#meta` and Quint's `mbt::actionTaken`, is no variable.
+The first state may name the trace's version, `"#temporal_trace": 0`
+(temporal-typing docs/ir.md §10-11); one that names none is of version
+0; one of another version is an `ERROR` of kind `bad-trace`.
 
 The first state must be an initial state of the model, and each state
 after it a step of an action from the one before: a state logged twice
@@ -915,6 +918,7 @@ With `--json`, `tanny check` prints a single JSON object to stdout (formal JSON 
 | `verdicts[].at` | `string`, absent if none | Where the `FAIL` is in the source, as `file:line`, as the text output's `at` gives it (see [`FAIL`](#fail)). |
 | `verdicts[].warnings` | `string[]` | Deduplicated warning codes associated with the model. |
 | `verdicts[].trace` | `string[]` | Counterexample steps in Python syntax (`FAIL` only; empty otherwise). |
+| `verdicts[].temporal_trace` | `0`, absent if no `steps` | The version of the trace `steps` is (temporal-typing docs/ir.md §10-11): a `FAIL` with `steps` is a trace a front-end reads back. |
 | `verdicts[].steps` | `object[]`, absent if empty | The counterexample as Temporal IR values (temporal-typing docs/ir.md §2), of a Python model as of an IR one: each step's `action` (`null` for the initial state), its `args`, the `state` after it, and, absent for the initial state, `at`, the `file:line` of the action. A Python `tuple[T, ...]` and `list[T]` are each a `seq`, a `set` and `frozenset` a `set`, a `dict` a `map`, a `ModelValue` a `model`, and `None` `null`: the replay reads which one from the class's annotations. A front-end reads it back to replay the trace as a test. Absent when a value of the trace is not an IR value. |
 | `verdicts[].checked` | `object`, `PASS` only | What the `PASS` checked: `states`, the `domains` by `action.parameter` (and `function.parameter`, `function.return` for a call by contract) with each value as the source language prints it, whether a state constraint `bounded` the search, the `symmetry` sets applied, the `trusted` functions, `Opaque()` ones, whose contracts it took unchecked (absent if none), and, absent if none, the lines of action bodies no reachable state runs, `unreached`, sorted, as `file:line`; whether it checks deadlock, `check_deadlock`; its `clauses`, each clause it checks, action it takes and contract its calls are taken by: a `kind`, the action or function it is `of`, its `name`, and a `digest` that its layout and comments do not change, of it and the names of what it reads (see [`tanny diff`](#tanny-diff)); `digests`, the version of the digests; and its `constants`, each constant's value by name, absent if none. `tanny diff` compares it. |
 

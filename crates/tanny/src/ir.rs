@@ -212,6 +212,7 @@ pub(crate) fn verdict(doc: &Document, model: &Model, search: &Search) -> Verdict
         warnings: Vec::new(),
         trace: Vec::new(),
         shown: Vec::new(),
+        temporal_trace: None,
         steps: Vec::new(),
         loop_to: None,
         params: Vec::new(),

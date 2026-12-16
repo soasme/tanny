@@ -79,6 +79,7 @@ fn a_trace_of_some_variables_returning_to_a_state_is_a_behavior() {
     );
     assert_eq!((code, v["verdict"].as_str()), (0, Some("PASS")), "{v}");
     assert_eq!(v["detail"], "the trace's 6 states are a behavior of the model");
+    assert!(v.get("temporal_trace").is_none(), "{v}");
 }
 
 #[test]
@@ -90,6 +91,7 @@ fn a_state_no_step_reaches_fails_with_the_behavior_up_to_it() {
         "no step of the model from the trace's first 2 states reaches its state 3, n=2, seen=frozenset({2, 3}); \
          its steps take claim.k ∈ {1, 2}"
     );
+    assert_eq!(v["temporal_trace"], 0, "{v}");
     let steps = v["steps"].as_array().unwrap();
     assert_eq!(steps.len(), 2);
     assert_eq!((steps[1]["action"].as_str(), &steps[1]["args"]["k"]), (Some("claim"), &Value::from(2)));
@@ -119,11 +121,19 @@ fn a_trace_that_is_no_trace_is_an_error() {
         ),
         (&[r#"{"last": {"variant": ["Some", [1]]}}"#][..], r#"line 1: last: {"variant":["Some",[1]]} is no value of last's type"#),
         (&["{"][..], "line 1: EOF while parsing an object at line 1 column 1"),
+        (&[r##"{"#temporal_trace": 1, "n": 0}"##][..], "the trace is of version 1, and Tanny reads version 0"),
     ] {
         let (code, v) = validate(CLAIMS, lines);
         assert_eq!((code, v["kind"].as_str()), (2, Some("bad-trace")), "{v}");
         assert_eq!(v["detail"].as_str().unwrap(), format!("trace.ndjson: {detail}"));
     }
+}
+
+#[test]
+fn a_trace_names_its_version_in_its_first_state() {
+    let first = INIT.replacen('{', r##"{"#temporal_trace": 0, "##, 1);
+    let (code, v) = validate(CLAIMS, &[&first, r##"{"#temporal_trace": 0, "n": 1}"##]);
+    assert_eq!((code, v["verdict"].as_str()), (0, Some("PASS")), "{v}");
 }
 
 #[test]

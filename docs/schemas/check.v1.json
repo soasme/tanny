@@ -74,6 +74,10 @@
           "description": "Counterexample trace steps in Python syntax (FAIL only; empty otherwise).",
           "items": { "type": "string" }
         },
+        "temporal_trace": {
+          "const": 0,
+          "description": "The version of the trace `steps` is (temporal-typing docs/ir.md §10-11), 0, where there are `steps`; absent in reports of Tanny 0.12.0 and older."
+        },
         "steps": {
           "type": "array",
           "description": "The trace as Temporal IR values (temporal-typing docs/ir.md §2): each step's action and arguments, and the state after it. A front-end reads it back to replay the trace as a test. Absent when a value of the trace is not an IR value.",

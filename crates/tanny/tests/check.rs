@@ -256,6 +256,7 @@ fn a_python_counterexample_s_steps_are_ir_values_of_its_trace() {
         trace[2],
         "3. step(p=Proc('p1'), k=1): n=2, on=False, name='aa', last=1, path=(1, 1), log=['x', 'x'], seen=frozenset({Proc('p1')}), count={Proc('p1'): 2}, empty={}"
     );
+    assert_eq!(v["temporal_trace"], 0, "a trace of version 0 (temporal-typing docs/ir.md §10): {v}");
     let steps = v["steps"].as_array().unwrap();
     assert_eq!(steps.len(), trace.len());
     let p1 = serde_json::json!({"model": ["Proc", "p1"]});
