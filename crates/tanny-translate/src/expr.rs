@@ -1394,13 +1394,13 @@ impl<'p> T<'p> {
                     ),
                 });
             }
-            let parts = args.iter().map(|a| self.expr(cx, a).map(|r| r.0)).collect::<Result<Vec<_>>>()?;
+            let parts = self.arguments(cx, f, args)?;
             return Ok((self.by_contract(f, e, action, parts)?, f.returns.clone()));
         }
         if f.opaque || self.model.by_contract.contains(&f.qualname) {
             match &cx.by_contract {
                 Some((action, true)) => {
-                    let parts = args.iter().map(|a| self.expr(cx, a).map(|r| r.0)).collect::<Result<Vec<_>>>()?;
+                    let parts = self.arguments(cx, f, args)?;
                     return Ok((self.by_contract(f, e, action, parts)?, f.returns.clone()));
                 }
                 Some((_, false)) => {
@@ -1416,11 +1416,24 @@ impl<'p> T<'p> {
             }
         }
         self.callable(cx, e, n, &f.body)?;
-        let parts = args.iter().map(|a| self.expr(cx, a).map(|r| r.0)).collect::<Result<Vec<_>>>()?;
+        let parts = self.arguments(cx, f, args)?;
         self.need_function(f);
         // TLA⁺ calls a definition of no parameters by its name alone
         let call = if parts.is_empty() { crate::fn_name(f) } else { format!("{}({})", crate::fn_name(f), parts.join(", ")) };
         Ok((call, f.returns.clone()))
+    }
+
+    /// Each argument of a call to `f`, of its parameter's declared type:
+    /// Python fails only where the value is used, Manyan wherever it is.
+    fn arguments(&self, cx: &Cx, f: &tanny_frontend::Function, args: &[Expr]) -> Result<Vec<String>> {
+        let each = |(a, p): (&Expr, &tanny_frontend::Param)| {
+            let (t, ty) = self.expr(cx, a)?;
+            if not_of(&p.ty, &ty) {
+                return Err(self.unsupported(cx, a, format!("an argument not of the declared type of {}'s parameter {}", f.name, p.name)));
+            }
+            Ok(t)
+        };
+        args.iter().zip(&f.params).map(each).collect()
     }
 
     /// A call to `q`, a function of a module tanny does not read, by the
@@ -1436,7 +1449,7 @@ impl<'p> T<'p> {
         }
         match &cx.by_contract {
             Some((action, true)) => {
-                let parts = args.iter().map(|a| self.expr(cx, a).map(|r| r.0)).collect::<Result<Vec<_>>>()?;
+                let parts = self.arguments(cx, f, args)?;
                 Ok((self.by_contract(f, e, action, parts)?, f.returns.clone()))
             }
             Some((_, false)) => {

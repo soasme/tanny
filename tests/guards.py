@@ -25,6 +25,7 @@ GUARDS = [
     ("expr.rs", "a list, set or dict in a set or as a key", "if !hashable(ty) {"),
     ("expr.rs", "a set or dict of values of two kinds", "if clash(ty, ty) {"),
     ("expr.rs", "a value not of its declared type", "if not_of(declared, ty) {"),
+    ("expr.rs", "an argument not of its parameter's declared type", "if not_of(&p.ty, &ty) {"),
     (
         "expr.rs",
         "a set or dict operator with another kind",
