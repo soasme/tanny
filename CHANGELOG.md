@@ -1,5 +1,45 @@
 # Changelog
 
+## 0.13.0
+
+- Add `tanny check --inductive`: check that the invariants are inductive within the model's domains, instead of checking the reachable states. A step from a state of the domains where the invariants hold that breaks one is `FAIL induction`, with that step as its trace.
+- Add `tanny lsp`, an experimental language server (LSP 3.17 over stdio) that shows the front-end's diagnostics of each Python file as it is edited. It checks no model.
+- Give a `FAIL`'s failed clause and each step's action their `file:line`, in the text output and as `at` in `--json` and the MCP `check` tool.
+- Read the defaults of `paths`, `--root` and `--workers` from `[tool.tanny]` in the nearest `pyproject.toml`. The command line overrides them.
+- Give each command's exit codes in its `--help` and in the manual's Exit Codes: 0 when it finds nothing, 1 when it finds something, 2 when it cannot do what it was asked. `tanny mcp` exits 2, not 1, when it cannot write a response.
+- Mark experimental commands and flags `[experimental]` in `--help` and list them in the manual's Stability: `--simulate`, `--depth`, `--seed`, `--itf`, `--trace`, `--inductive`, `tanny mutate` and `tanny lsp`.
+- Refuse code that runs at import and changes what a module declares, as `unsupported`: a decorator that replaces an action, `Account.withdraw = f`, a def under a top-level `if`, `__setattr__`, `__eq__`, a metaclass, `@dataclass(frozen=True)` and more. Tanny read the source as written and could give a wrong `PASS`.
+- Call the module's own function where it binds a builtin's name, as `def max(...)`, as Python does; refuse `max = min` and like rebindings as `unsupported`. Tanny called the builtin and could give a wrong `PASS`.
+- Refuse a Temporal IR model that names an action, invariant or property its specification does not have, or gives no domain for a parameter. Tanny checked nothing of it and gave `PASS`.
+- Refuse a class decorator whose name the module binds again below it, as Temporal Typing's front-end does. Tanny read `@spec` there as the library's.
+- Give a `FAIL`'s steps in `check --json` their trace version, `"temporal_trace": 0`. `check --trace` gives `ERROR bad-trace` for a trace of another version.
+- Name the clause that fails where a `Property` of `and` with no temporal operator fails, or a refinement's abstract initial state of two or more variables: it was `ERROR internal`, in Tanny 0.12.0 too.
+- Refuse an `Init` clause that mentions a variable without saying what it starts as, as `s.x >= 0`, as `unsupported`, naming the variable: it was `ERROR internal`.
+- Refuse a call whose argument is not of its parameter's declared type, as `count(self.n)` to a `str` parameter, as `unsupported`: it was `ERROR internal`.
+- Take a member added by `add`, `update`, `append` or `extend` as an item assigned by subscript: a local's type grows by it, and a state variable's member must be of its declared type. `seen.add(None)` on a local set of ints, then `sorted(seen)`, was `ERROR internal`; `self.xs.append(None)` on a `list[int]` gave `PASS`. Both are now `unsupported`.
+- Refuse a type that names itself through an alias, as `int = State[int]` then a field `State[int]`, as `unsupported`: Tanny never returned.
+- Check with Manyan 0.29.2. Manyan 0.26.0 to 0.29.1 could keep the value of a filter that reads the state from the first state, and Tanny gave a wrong `PASS` to a contract whose filter reads a parameter.
+- Check against Temporal Typing 0.13.0, and print its agent skill in `tanny skill`.
+- Document what a `PASS` trusts, part by part, in `docs/trust.md`, and each way the red team found to hide a bug behind a `PASS`, with what names it, in `docs/testing.md`.
+- Check Tanny's verdicts against TLC each night, on the examples, the regressions and random specifications.
+
+Release checks (an M2 Mac with 8 GB, but coverage on racknerd, x86_64 Linux, 4 cores):
+
+- `make check`: 483/483 verdicts as expected; 242 regression cases, 5751
+  matrix cases, 300 random specifications and 66 front-end files agree
+  with Python, 0 differ; 22/22 planted bugs found in the TLA+ models.
+- `make fuzz RUNS=10000 SEED=20261223`: 10000 random specifications, 0
+  differ; 10000 mutants, no internal error, 2 timeouts, each of a model the
+  mutant made unbounded or huge (`+= 1` made `+= -1`; a countdown from 2
+  made one from 10^9). Seeds 20261217 to 20261222 first found the internal
+  errors and the hang above, now regressions, and a step off a `--trace`
+  refused as `unsupported`, which the fuzzer now takes as a refusal.
+- `make coverage` (at d9ae728): 90.77% of regions (floor 89%).
+- `make tla-oracle`: Manyan and TLC agree on MCByContract (128 states),
+  MCLowering (70545) and MCPy (7214); 22/22 planted bugs found.
+- `make bench-check`: 5 measured, 0 worse (two_phase 1.23 s, was 1.49 s;
+  counters 1.08 s, was 1.15 s).
+
 ## 0.12.0
 
 - Add `tanny check --trace FILE`: check that a trace of the implementation, the states it logged as it ran, is a behavior of each model, as MongoDB, Azure CCF and etcd check their systems' logs against their specs. The trace is ndJSON or a JSON array of states, each some of the variables' values in Temporal IR, as a `FAIL`'s `steps` give them. `PASS` where the model has such a behavior; else `FAIL` of kind `trace`, with the model's behavior of the trace's longest prefix and the state no step reaches; `ERROR bad-trace` for a trace Tanny cannot read, or a value of the wrong type. The MCP `check` tool takes `trace` too. Needs Manyan 0.26.0, which reads a trace's model values inside a dict or set.
