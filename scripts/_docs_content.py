@@ -77,6 +77,9 @@ MD_PAGES = [
     ("benchmarks", "Benchmarks", "Reference", "get-started",
      "Tanny's checking time on the specs in bench/, measured by make bench, each state count confirmed by TLC.",
      "benchmark.md", None),
+    ("roadmap", "Roadmap", "Reference", "get-started",
+     "Where Tanny is going: checking plain code, a small property API, more checker features, wider language coverage, and proofs.",
+     "roadmap.md", None),
     ("changelog", "Changelog", "Reference", "get-started",
      "Release history for Tanny.",
      "../CHANGELOG.md", None),
@@ -462,5 +465,6 @@ FAIL counter.py::counter_model  conformance increment at counter.py:15: predicat
         # SECTION 4: REFERENCE
         # =====================================================================
         md["benchmarks"],
+        md["roadmap"],
         md["changelog"],
     ]

@@ -344,6 +344,7 @@ See [CHANGELOG.md](https://github.com/soasme/tanny/blob/main/CHANGELOG.md) for r
 - [Manual](https://github.com/soasme/tanny/blob/main/docs/manual.md) — installation, CLI reference, import resolution, verdicts, diagnostic codes, JSON schema, exit codes, and CI setup.
 - [Architecture](https://github.com/soasme/tanny/blob/main/docs/architecture.md) — workspace crates, front-end pipeline, Python-to-TLA⁺ translation (`Py.tla`, body lowering, tagged `Assert`s, refinements, contracts), and conformance testing.
 - [What a PASS Trusts](https://github.com/soasme/tanny/blob/main/docs/trust.md) — each part a verdict passes through (Ruff's parser, the front-end, the translation, `Py.tla`, Manyan), file by file, what checks it independently, and what no check covers.
+- [Roadmap](https://github.com/soasme/tanny/blob/main/docs/roadmap.md) — where Tanny is going: plain code without annotations, a small property API, more checker features, wider language coverage, and proofs.
 - [Checker Specification](https://github.com/soasme/temporal-typing/blob/main/docs/checker.md) — upstream Temporal Typing specification defining what a checker must accept, reject, check, and report.
 
 ## Related Projects
