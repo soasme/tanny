@@ -185,6 +185,8 @@ pub struct Search {
     pub simulate: Option<manyan::Simulate>,
     pub trace: Option<PathBuf>,
     pub inductive: bool,
+    /// Where TLC's answer is not TLA⁺'s, TLA⁺'s: Manyan's `-strict`.
+    pub strict: bool,
 }
 
 impl Search {
@@ -209,10 +211,15 @@ impl Search {
         Search { inductive, ..self }
     }
 
+    /// Whether Manyan answers as TLA⁺ defines, where `strict`.
+    pub fn strictly(self, strict: bool) -> Search {
+        Search { strict, ..self }
+    }
+
     /// Every state: a function's contract is checked so, simulating,
     /// validating a trace, checking induction or not.
     pub(crate) fn every(&self) -> Search {
-        Search { workers: self.workers, ..Search::default() }
+        Search { workers: self.workers, strict: self.strict, ..Search::default() }
     }
 }
 
@@ -246,8 +253,10 @@ pub fn check_report(
 }
 
 pub fn check(args: &CheckArgs) -> ExitCode {
-    let search =
-        Search::simulating(args.workers, args.simulate, args.depth, args.seed).validating(args.trace.clone()).inducting(args.inductive);
+    let search = Search::simulating(args.workers, args.simulate, args.depth, args.seed)
+        .validating(args.trace.clone())
+        .inducting(args.inductive)
+        .strictly(args.strict);
     let report = check_report(&args.paths, &args.root, &args.model, &search, |v| {
         if !args.json && !(args.quiet && v.verdict == "PASS") {
             println!("{}", v.line());
@@ -413,7 +422,7 @@ pub(crate) fn verdict(program: &Program, model: &Model, search: &Search) -> Verd
     for q in &model.by_contract {
         let contract = Model { unit: Some(tanny_frontend::Unit::Contract(q.clone())), by_contract: Vec::new(), ..model.clone() };
         match tanny_translate::translate(program, &contract) {
-            Ok(t) => judged(&mut v, &Job::python(t, program, &contract), &search.every()),
+            Ok(t) => judged(&mut v, &Job::python(t, program, &contract, search.strict), &search.every()),
             Err(tanny_translate::Error::User { code, loc, message }) => {
                 v.kind = Some(code.into());
                 v.detail = format!("{}:{}: {message}", relative(&loc.path), loc.line);
@@ -425,7 +434,7 @@ pub(crate) fn verdict(program: &Program, model: &Model, search: &Search) -> Verd
         (v.verdict, v.detail, v.checked) = ("ERROR", String::new(), None);
         v.warnings.retain(|w| !["never-taken", "never-run"].contains(&w.as_str()));
     }
-    let mut job = Job::python(t, program, model);
+    let mut job = Job::python(t, program, model, search.strict);
     job.by_contract = model.by_contract.clone();
     job.marked = tanny_translate::translate_marked(program, model)
         .ok()
@@ -441,6 +450,8 @@ pub(crate) struct Job {
     pub modules: Vec<(String, String)>,
     pub cfg: String,
     pub check_deadlock: bool,
+    /// Whether Manyan answers as TLA⁺ defines (`--strict`), not as TLC does.
+    pub strict: bool,
     pub obligations: Vec<(String, Obligation)>,
     /// Each action's operator name and source name.
     pub actions: Vec<(String, String)>,
@@ -576,7 +587,7 @@ fn fits(ty: &Type, v: &tanny_ir::ir::Value) -> bool {
 }
 
 impl Job {
-    fn python(t: Translation, program: &Program, model: &Model) -> Job {
+    fn python(t: Translation, program: &Program, model: &Model, strict: bool) -> Job {
         let spec = match &model.unit {
             Some(tanny_frontend::Unit::Spec(q)) => program.spec(q),
             _ => None,
@@ -590,6 +601,7 @@ impl Job {
             modules: t.modules.clone(),
             cfg: t.cfg.clone(),
             check_deadlock: t.check_deadlock,
+            strict,
             obligations: t.obligations.clone(),
             actions: t.actions.clone(),
             prelude: ("Py", PRELUDE),
@@ -826,7 +838,7 @@ fn inductive(v: &mut Verdict, t: &Job, workers: u32) {
 fn simulated(v: &mut Verdict, t: &Job, sim: &manyan::Simulate) {
     let mut job = t.clone();
     job.cfg = t.cfg.lines().filter(|l| !l.starts_with("PROPERTY")).map(|l| format!("{l}\n")).collect();
-    let options = Options { check_deadlock: t.check_deadlock, simulate: Some(sim.clone()), ..Options::default() };
+    let options = Options { check_deadlock: t.check_deadlock, simulate: Some(sim.clone()), strict: t.strict, ..Options::default() };
     match run_with(&job, &options) {
         Ok(o) => judge(v, &job, &o),
         Err(e) => {
@@ -854,7 +866,7 @@ fn simulated(v: &mut Verdict, t: &Job, sim: &manyan::Simulate) {
 }
 
 fn run(t: &Job, workers: u32) -> Result<manyan::Outcome, String> {
-    run_with(t, &Options { check_deadlock: t.check_deadlock, workers, ..Options::default() })
+    run_with(t, &Options { check_deadlock: t.check_deadlock, workers, strict: t.strict, ..Options::default() })
 }
 
 pub(crate) fn run_with(t: &Job, options: &Options) -> Result<manyan::Outcome, String> {

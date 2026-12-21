@@ -119,6 +119,10 @@ pub struct CheckArgs {
     /// the variables' types where they hold keeps them.
     #[arg(long, conflicts_with_all = ["simulate", "trace"])]
     pub inductive: bool,
+    /// Where TLC's answer is not TLA+'s, check with TLA+'s, as the reference
+    /// semantics Manyan ships decides it: integers go on past 2**31 - 1, to 480 bits.
+    #[arg(long)]
+    pub strict: bool,
 }
 
 #[derive(Debug, Args)]
@@ -186,6 +190,8 @@ pub struct Config {
     pub root: Vec<PathBuf>,
     /// `--workers`, of `check` and the MCP `check` tool.
     pub workers: Option<u32>,
+    /// `--strict`, of `check` and the MCP `check` tool.
+    pub strict: bool,
 }
 
 #[derive(Deserialize)]
@@ -231,6 +237,9 @@ impl Config {
         }
         if let Some(workers) = self.workers {
             command = command.mut_subcommand("check", |c| c.mut_arg("workers", |a| a.default_value(workers.to_string())));
+        }
+        if self.strict {
+            command = command.mut_subcommand("check", |c| c.mut_arg("strict", |a| a.default_value("true")));
         }
         if !self.root.is_empty() {
             for name in ["check", "translate", "mutate"] {
