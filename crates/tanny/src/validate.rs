@@ -48,7 +48,7 @@ pub(crate) fn validated(v: &mut Verdict, t: &Job, path: &Path) {
         .filter(|l| !["INVARIANT", "PROPERTY", "CONSTRAINT", "ACTION_CONSTRAINT", "SYMMETRY"].iter().any(|k| l.starts_with(k)))
         .map(|l| format!("{l}\n"))
         .collect();
-    let options = Options { check_deadlock: false, validate_trace: Some(itf), ..Options::default() };
+    let options = Options { check_deadlock: false, validate_trace: Some(itf), strict: t.strict, ..Options::default() };
     let o = match run_with(&job, &options) {
         Ok(o) => o,
         Err(e) => {

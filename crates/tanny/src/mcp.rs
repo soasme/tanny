@@ -173,8 +173,9 @@ fn call(id: Value, params: Value, config: &Config) -> Value {
         "check" => run(args, |i: CheckInput| {
             // a trace is the behaviors to search: none simulated
             let simulate = i.simulate.filter(|_| i.trace.is_none());
-            let search =
-                Search::simulating(i.workers.or(config.workers).unwrap_or(1).max(1), simulate, i.depth, i.seed).validating(i.trace);
+            let search = Search::simulating(i.workers.or(config.workers).unwrap_or(1).max(1), simulate, i.depth, i.seed)
+                .validating(i.trace)
+                .strictly(config.strict);
             let report = check_report(&i.paths, &root(i.root), &i.models, &search, |_| {});
             let mut lines: Vec<String> = report.verdicts.iter().map(|v| v.line()).collect();
             lines.extend(report.unread.iter().cloned());

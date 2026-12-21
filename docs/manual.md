@@ -96,6 +96,7 @@ tanny check [OPTIONS] <PATHS>...
 | `--depth <STEPS>` | `100` | Experimental. With `--simulate`, the steps in each behavior. |
 | `--seed <SEED>` | *(random)* | Experimental. With `--simulate`, the seed the behaviors are chosen by. The verdict names the seed used, so a run can be repeated. |
 | `--trace <FILE>` | *(none)* | Experimental. Check that a trace of the implementation, its states in `FILE`, is a behavior of each model, instead of checking the model: see [Trace validation](#trace-validation). Not with `--simulate`. |
+| `--strict` | `strict` of [`[tool.tanny]`](#configuration), else `false` | Where TLC's answer is not TLA⁺'s, check with TLA⁺'s: see [Strict answers](#strict-answers). |
 | `--inductive` | `false` | Experimental. Check that the invariants are inductive within the model's domains, instead of checking the reachable states: see [Inductive invariants](#inductive-invariants). Not with `--simulate` or `--trace`. |
 
 Examples:
@@ -121,7 +122,40 @@ tanny check -m impl_model --trace run.ndjson examples/die_hard.py
 
 # Whether the invariants are inductive within the model's domains
 tanny check --inductive examples/mutex.py
+
+# Integers past 2**31 - 1, as TLA⁺ has them
+tanny check --strict tests/regress/strict.py
 ```
+
+#### Strict answers
+
+Tanny checks with [Manyan](https://github.com/soasme/manyan), whose answers by default are those of TLC and SANY, so that a model means what it means to the TLA⁺ tools. Where TLC's answer is not what TLA⁺ defines, `--strict` asks for TLA⁺'s, as Manyan's reference semantics, `manyan-sem`, decides it: Manyan's manual lists each difference under "TLA⁺ or TLC: -strict". One that matters to a Python model is the size of an integer. TLC holds integers up to 2**31 - 1 and stops with an overflow error past it, which Tanny reports as `ERROR unsupported`; with `--strict`, integers go on to 480 bits, past which is the same error. This model's `n` starts two below TLC's largest integer and grows by one, and `--strict` checks it:
+
+```python
+from dataclasses import dataclass
+from typing import Annotated
+
+from temporal_typing import Action, Invariant, Model, State, spec
+
+
+@spec(positive=Invariant(lambda s: s.n > 0))
+@dataclass
+class Grower:
+    n: State[int] = 2**31 - 2
+
+    def grow(self) -> Annotated[None, Action()]:
+        self.n = self.n + 1
+
+
+model = Model(Grower, check_deadlock=False, state_constraint=lambda s: s.n < 2**31 + 2)
+```
+
+```sh
+tanny check tests/regress/strict.py           # ERROR unsupported: an integer past what TLA⁺ holds: manyan ... Overflow when computing 2^31
+tanny check --strict tests/regress/strict.py  # PASS tests/regress/strict.py::model  4 states; bounded by state_constraint
+```
+
+`--strict` changes only what Manyan answers; Tanny's translation of the model is the same. A `PASS` under it is the answer TLA⁺ gives, which TLC may not.
 
 #### ITF traces
 
@@ -664,6 +698,7 @@ an agent run the same check by `tanny check` alone:
 paths = ["specs"]   # what `tanny check` checks when given no paths
 root = ["src"]      # --root, of check, translate, mutate, the MCP tools and tanny lsp
 workers = 4         # --workers, of check and the MCP check tool
+strict = true       # --strict, of check and the MCP check tool
 ```
 
 ```sh
@@ -673,12 +708,12 @@ tanny check --workers 1       # the command line overrides the table
 ```
 
 Each key is the default of the flag of its name, and `--help` shows it as
-the default; a flag given replaces it, so `--root lib` searches `lib`, not
+the default of a flag that takes a value; a flag given replaces it, so `--root lib` searches `lib`, not
 `src` and `lib`. Paths are relative to the `pyproject.toml`'s directory,
 so a check from a subdirectory checks the same files. A key Tanny does not
 know, or a value of the wrong type, is an error: each command exits `2`
-and names it. The other flags have no key: a flag like `--quiet` cannot be turned
-off on the command line once a table turns it on. The GitHub Action
+and names it. The other flags have no key, and `strict`, a flag with no value, cannot be
+turned off on the command line once the table turns it on. The GitHub Action
 passes paths (`.`) and `--workers` (`1`) of its own, which override the
 table's; set its `paths` and `workers` inputs to match.
 
