@@ -197,7 +197,11 @@ impl Search {
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
             (now.as_nanos() % i64::MAX as u128) as i64
         };
-        let simulate = behaviors.map(|behaviors| manyan::Simulate { behaviors, depth, seed: Some(seed.unwrap_or_else(clock)) });
+        let simulate = behaviors.map(|behaviors| manyan::Simulate {
+            behaviors: Some(behaviors),
+            depth: Some(depth),
+            seed: Some(seed.unwrap_or_else(clock)),
+        });
         Search { workers, simulate, ..Search::default() }
     }
 
@@ -852,8 +856,12 @@ fn simulated(v: &mut Verdict, t: &Job, sim: &manyan::Simulate) {
     }
     v.verdict = "INCONCLUSIVE";
     v.checked = None;
-    let mut parts =
-        vec![format!("no violation in {} behaviors of {} steps, seed {}", sim.behaviors, sim.depth, sim.seed.unwrap_or_default())];
+    let mut parts = vec![format!(
+        "no violation in {} behaviors of {} steps, seed {}",
+        sim.behaviors.unwrap_or_default(),
+        sim.depth.unwrap_or_default(),
+        sim.seed.unwrap_or_default()
+    )];
     // the domains, constraint, symmetry and contracts a PASS names, after its states
     parts.extend(v.detail.split("; ").skip(1).map(str::to_string));
     let properties = t.cfg.lines().any(|l| l.starts_with("PROPERTY"));

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Move to Manyan 0.36.2, from 0.32.2. Its library API changed: `Simulate`'s `depth` and `behaviors` are `Option<u64>`. The verdicts and state counts of the eight examples in `tests/temporal-typing/examples` are the same as with 0.32.2.
+
 ## 0.13.0
 
 - Add `tanny check --inductive`: check that the invariants are inductive within the model's domains, instead of checking the reachable states. A step from a state of the domains where the invariants hold that breaks one is `FAIL induction`, with that step as its trace.
