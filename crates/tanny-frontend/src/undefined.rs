@@ -267,7 +267,7 @@ impl<'a> Visitor<'a> for Scopes {
         let name = match p {
             ast::Pattern::MatchAs(m) => m.name.as_ref(),
             ast::Pattern::MatchStar(m) => m.name.as_ref(),
-            ast::Pattern::MatchMapping(m) => m.rest.as_ref(),
+            ast::Pattern::MatchMapping(m) => m.rest(),
             _ => None,
         };
         if let Some(n) = name {
