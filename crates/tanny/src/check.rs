@@ -186,6 +186,8 @@ pub struct Search {
     pub simulate: Option<manyan::Simulate>,
     pub trace: Option<PathBuf>,
     pub inductive: bool,
+    /// Read each Python file as plain code, without Temporal Typing.
+    pub plain: bool,
     /// What every Manyan run of a check takes: `strict`, `timeout` and
     /// `memory`.
     pub options: Options,
@@ -230,6 +232,11 @@ impl Search {
         self
     }
 
+    /// Python files as plain code, where `plain`.
+    pub fn plainly(self, plain: bool) -> Search {
+        Search { plain, ..self }
+    }
+
     /// Every state: a function's contract is checked so, simulating,
     /// validating a trace, checking induction or not.
     pub(crate) fn every(&self) -> Search {
@@ -251,7 +258,8 @@ pub fn check_report(
     }
     let mut report = CheckReport { schema_version: SCHEMA_VERSION, verdicts: Vec::new(), diagnostics: Vec::new(), unread: Vec::new() };
     if !python.is_empty() {
-        let program = tanny_frontend::load(&python, roots);
+        let load = if search.plain { tanny_frontend::load_plain } else { tanny_frontend::load };
+        let program = load(&python, roots);
         for model in program.models.iter().filter(|m| models.is_empty() || models.contains(&m.name)) {
             let v = verdict(&program, model, search);
             each(&v);
@@ -271,7 +279,8 @@ pub fn check(args: &CheckArgs) -> ExitCode {
         .validating(args.trace.clone())
         .inducting(args.inductive)
         .strictly(args.strict)
-        .limited(args.timeout, args.memory);
+        .limited(args.timeout, args.memory)
+        .plainly(args.plain);
     let report = check_report(&args.paths, &args.root, &args.model, &search, |v| {
         if !args.json && !(args.quiet && v.verdict == "PASS") {
             println!("{}", v.line());

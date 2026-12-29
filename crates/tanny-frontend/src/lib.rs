@@ -169,6 +169,14 @@ pub fn load(paths: &[PathBuf], roots: &[PathBuf]) -> Program {
     load_with(paths, roots, &[])
 }
 
+/// As `load`, with each file given read as plain code, without Temporal
+/// Typing (docs/plain.md).
+pub fn load_plain(paths: &[PathBuf], roots: &[PathBuf]) -> Program {
+    let mut reader = read::Reader::new(roots, &[]);
+    reader.plain = true;
+    reader.run(paths)
+}
+
 /// As `load`, with each file of `sources` read as the text given with it.
 pub fn load_with(paths: &[PathBuf], roots: &[PathBuf], sources: &[(PathBuf, String)]) -> Program {
     read::Reader::new(roots, sources).run(paths)
