@@ -740,9 +740,9 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "manyan"
-version = "0.38.0"
+version = "0.35.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ca02547c1ea95ac199a1d6482f2f60d21a4d3a795a5009ae478d875aed7ad796"
+checksum = "9603876611a7b61a909ef23a62f13da5418a05fff61a917ca68d1743b83b29c6"
 dependencies = [
  "libc",
  "manyan-sys",
@@ -750,9 +750,9 @@ dependencies = [
 
 [[package]]
 name = "manyan-sys"
-version = "0.38.0"
+version = "0.35.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "662b297df3c58d956a1f6fed148c5e34ea521eb6a4a39ee9739fa73fde7e8039"
+checksum = "7ce10bc07df6e5c2e673db57aab6b40a9d004f061549565a72be94a22beb5985"
 dependencies = [
  "cc",
 ]
@@ -1251,7 +1251,7 @@ dependencies = [
 
 [[package]]
 name = "tanny"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "clap",
  "dashu-int 0.6.4",
@@ -1272,7 +1272,7 @@ dependencies = [
 
 [[package]]
 name = "tanny-cli"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "clap",
  "serde",
@@ -1281,7 +1281,7 @@ dependencies = [
 
 [[package]]
 name = "tanny-frontend"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "ruff_python_ast",
  "ruff_python_parser",
@@ -1291,7 +1291,7 @@ dependencies = [
 
 [[package]]
 name = "tanny-ir"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1300,7 +1300,7 @@ dependencies = [
 
 [[package]]
 name = "tanny-translate"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "ruff_python_ast",
  "ruff_text_size",

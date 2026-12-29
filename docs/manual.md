@@ -91,10 +91,10 @@ tanny check [OPTIONS] <PATHS>...
 | `--json` | `false` | Print verdicts and top-level diagnostics as JSON to stdout instead of human-readable text. |
 | `-q, --quiet` | `false` | Suppress `PASS` lines in human-readable text output (no effect with `--json`). |
 | `--workers <N>` | `workers` of [`[tool.tanny]`](#configuration), else `1` | Number of worker processes expanding states in each check. |
-| `--itf <DIR>` | *(none)* | Experimental. Also write each `FAIL`'s trace to `DIR` in ITF: see [ITF traces](#itf-traces). |
-| `--simulate <BEHAVIORS>` | *(off)* | Experimental. Check this many random behaviors instead of every state: see [Simulation](#simulation). |
-| `--depth <STEPS>` | `100` | Experimental. With `--simulate`, the steps in each behavior. |
-| `--seed <SEED>` | *(random)* | Experimental. With `--simulate`, the seed the behaviors are chosen by. The verdict names the seed used, so a run can be repeated. |
+| `--itf <DIR>` | *(none)* | Also write each `FAIL`'s trace to `DIR` in ITF: see [ITF traces](#itf-traces). |
+| `--simulate <BEHAVIORS>` | *(off)* | Check this many random behaviors instead of every state: see [Simulation](#simulation). |
+| `--depth <STEPS>` | `100` | With `--simulate`, the steps in each behavior. |
+| `--seed <SEED>` | *(random)* | With `--simulate`, the seed the behaviors are chosen by. The verdict names the seed used, so a run can be repeated. |
 | `--trace <FILE>` | *(none)* | Experimental. Check that a trace of the implementation, its states in `FILE`, is a behavior of each model, instead of checking the model: see [Trace validation](#trace-validation). Not with `--simulate`. |
 | `--strict` | `strict` of [`[tool.tanny]`](#configuration), else `false` | Where TLC's answer is not TLA⁺'s, check with TLA⁺'s: see [Strict answers](#strict-answers). |
 | `--inductive` | `false` | Experimental. Check that the invariants are inductive within the model's domains, instead of checking the reachable states: see [Inductive invariants](#inductive-invariants). Not with `--simulate` or `--trace`. |
@@ -882,6 +882,12 @@ The model could not be checked. The output shows `ERROR <file>::<model>  <kind>:
 The kind `timeout` or `memory` means a [limit](#time-and-memory-limits) stopped
 the check; its message has no `<file>:<line>`.
 
+Python shares a list, set or dict between the names that hold it, and Tanny
+copies values, so code where the difference could show is `unsupported`:
+keeping a second reference to one that is later changed in place, and changing
+what a loop iterates over. An item is never changed in place: write
+`x[k] = x[k] + ys` for `x[k] += ys`. Store a copy, as `list(self.xs)`.
+
 ## Diagnostics
 
 Diagnostics are reported either as an `ERROR` verdict's `kind` or in a verdict's `warnings` list.
@@ -1023,10 +1029,6 @@ three releases have shipped after it, unless what it reports changes by
 design as Tanny grows, as `tanny mutate`'s survivors do when new mutation
 operators are added. `--help` marks each with `[experimental]`. These are:
 
-- `tanny check --simulate`
-- `tanny check --depth`
-- `tanny check --itf`
-- `tanny check --seed`
 - `tanny check --trace`
 - `tanny check --inductive`
 - `tanny check --timeout`
@@ -1034,9 +1036,8 @@ operators are added. `--help` marks each with `[experimental]`. These are:
 - `tanny mutate`
 - `tanny lsp`
 
-The MCP server's `simulate`, `depth`, `seed` and `trace` of its `check`
-tool, and its `mutate` tool, are as experimental as the flags and the
-command they run.
+The MCP server's `trace` of its `check` tool, and its `mutate` tool, are
+as experimental as the flag and the command they run.
 
 ## CI Integration
 
@@ -1054,7 +1055,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: soasme/tanny@v0.13.0
+      - uses: soasme/tanny@v0.14.0
         with:
           root: src/
           paths: specs/
@@ -1089,7 +1090,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0       # the base commit, for its worktree
-      - uses: soasme/tanny@v0.13.0
+      - uses: soasme/tanny@v0.14.0
         with:
           root: src/
           paths: specs/
@@ -1127,7 +1128,7 @@ Add Tanny to `.pre-commit-config.yaml`. The hook lives in [tanny-pre-commit](htt
 ```yaml
 repos:
   - repo: https://github.com/soasme/tanny-pre-commit
-    rev: v0.13.0
+    rev: v0.14.0
     hooks:
       - id: tanny
         args: [--root, src/]

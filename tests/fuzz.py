@@ -216,6 +216,40 @@ def matrix(args) -> int:
     return judged(args, [(f"matrix-{i}", f"# {name}\n{src}") for i, (name, src) in enumerate(m.cases())])
 
 
+def shared(exe: str, case: tuple[str, str]) -> tuple[str, str]:
+    """A sharing case's name and how tanny's verdict compares with Python's."""
+    import sharing as s
+
+    name, src = case
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "case.py"
+        path.write_text(src)
+        got = tanny(exe, path, "model")
+        try:
+            real = s.python(src)
+        except Exception as e:  # a case Python cannot run either
+            real = type(e).__name__
+    if got["verdict"] == "ERROR":
+        return name, f"refused: {got['kind']}"
+    return name, f"agree: {real}" if got["verdict"] == real else f"DIFF tanny {got['verdict']}, Python {real}"
+
+
+def sharing(args) -> int:
+    import concurrent.futures
+    import itertools
+
+    import sharing as s
+
+    cases = list(s.cases())
+    with concurrent.futures.ProcessPoolExecutor() as pool:
+        results = list(pool.map(shared, itertools.repeat(args.tanny), cases, chunksize=4))
+    differ = [(n, w) for n, w in results if w.startswith("DIFF")]
+    if args.verbose:
+        for n, w in differ:
+            print(f"{w}: {n}")
+    return report(Counter(w for _, w in results), len(cases), len(differ))
+
+
 def models(path: Path) -> list[str]:
     """The names a file binds to a ``Model(...)``."""
     import ast
@@ -393,8 +427,19 @@ def crashes(exe: str, original: Path, text: str) -> tuple[str | None, Counter[st
     tally: Counter[str] = Counter()
     with tempfile.TemporaryDirectory() as tmp:
         path = staged(Path(tmp), original, text)
+
+        def check(*flags: str) -> subprocess.CompletedProcess[str]:
+            command = [exe, "check", "--json", "--memory", "2G", *flags, str(path)]
+            return subprocess.run(command, capture_output=True, text=True, timeout=TIMEOUT, cwd=path.parent)
+
         try:
-            run = subprocess.run([exe, "check", "--json", str(path)], capture_output=True, text=True, timeout=TIMEOUT, cwd=path.parent)
+            try:
+                run = check()
+            except subprocess.TimeoutExpired:
+                # a mutant may have lost its bound: a number of random
+                # behaviors, unlike every state, ends all the same
+                run = check("--simulate", "100", "--seed", "1")
+                tally["no verdict in time, simulated"] += 1
         except subprocess.TimeoutExpired:
             if original not in ENDLESS:
                 ENDLESS[original] = not finishes(exe, staged(Path(tmp) / "original", original, original.read_text()))
@@ -549,7 +594,7 @@ def tlc(args) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=["diff", "frontend", "crash", "replay", "matrix", "tlc"])
+    parser.add_argument("mode", choices=["diff", "frontend", "crash", "replay", "matrix", "sharing", "tlc"])
     parser.add_argument("tanny")
     parser.add_argument("files", nargs="*")
     parser.add_argument("--runs", type=int, default=200)
@@ -558,7 +603,7 @@ def main() -> int:
     parser.add_argument("--tlc", help="TLC's command line, for tlc")
     args = parser.parse_args()
     args.tanny = str(Path(args.tanny).resolve())
-    return {"diff": diff, "frontend": frontend, "crash": crash, "replay": replay, "matrix": matrix, "tlc": tlc}[args.mode](args)
+    return {"diff": diff, "frontend": frontend, "crash": crash, "replay": replay, "matrix": matrix, "sharing": sharing, "tlc": tlc}[args.mode](args)
 
 
 if __name__ == "__main__":

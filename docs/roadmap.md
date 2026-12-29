@@ -38,7 +38,10 @@ Properties a plain program can state without Temporal Typing:
 For Python:
 
 - classes and objects, dataclasses, enums, optionals and typed dicts
-- lists, dicts and sets shared between names and changed in place
+- lists, dicts and sets shared between names and changed in place, which are
+  refused until a specification says how sharing is modelled, within a step
+  and from one step to the next: temporal-typing's reference checker copies
+  each variable between steps, so it cannot judge the second
 - standard library calls: `str` and `list` methods, `math`
 - async functions, where every `await` is a point at which another call
   can run

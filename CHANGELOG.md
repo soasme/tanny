@@ -1,10 +1,28 @@
 # Changelog
 
-## Unreleased
+## 0.14.0
 
-- Move to Manyan 0.38.0, from 0.32.2, which splits the checker into a library and a command; Tanny uses the library. The verdicts and state counts of the pinned suite's examples and `tests/regress` are those of Tanny 0.13.0.
-- Fix a declaration in the TLA⁺ prelude of Temporal IR documents, TypeScript's among them, that SANY rejects, as Manyan 0.38.0 does.
+- Fixed: wrong `PASS` in Python when two names share a list, set or dict, as two attributes do, in Tanny 0.13.0. Such code is now `unsupported`: keeping a second reference to one that is changed in place, and changing what a loop iterates over. Store a copy, as `list(self.xs)`. Behaviour change: `x[k] += ...` of a list, set or dict is refused too, though Tanny 0.13.0 checked it rightly where nothing shares the item; write `x[k] = x[k] + ...`.
+- TypeScript files had the same fault, in the front-end of temporal-typing 0.13.0 ([temporal-typing#15](https://github.com/soasme/temporal-typing/issues/15)). It is fixed in temporal-typing 0.13.1: upgrade to it.
+- Move to Manyan 0.35.2, from 0.29.2 in Tanny 0.13.0. It links `manyan` and `manyan-sys` 0.35.2 exactly, and not a later one, as the libraries of 0.36.x and 0.38.0 check some models up to 6 times slower ([manyan#1697](https://github.com/soasme/manyan/issues/1697)). The verdicts and state counts of the pinned suite's examples and `tests/regress` are those of Tanny 0.13.0.
+- Fix a declaration in the TLA⁺ prelude of Temporal IR documents, TypeScript's among them, that SANY rejects.
+- `tanny check --simulate`, `--depth`, `--seed` and `--itf` are no longer experimental.
 - Add `tanny check --timeout` and `--memory`, experimental: a model stopped at a limit is `ERROR timeout` or `ERROR memory`, with no verdict.
+
+Release checks (GitHub Actions, ubuntu-latest):
+
+- `make check`: 494/494 verdicts as expected; 253 regression cases, 5751
+  matrix cases, 1581 shared-value cases, 300 random specifications and 66
+  front-end files agree with Python, 0 differ; 22/22 planted bugs found in
+  the TLA+ models.
+- `make fuzz RUNS=10000 SEED=20261302`: 10000 random specifications, 0
+  differ; 10000 mutants, no crash or internal error. 139 mutants had no
+  verdict in 60s and ended with `--simulate`, as one that lost a bound does.
+- `make coverage`: 90.82% of regions (floor 89%).
+- `make tla-oracle`: Manyan and TLC agree on MCByContract (128 states),
+  MCLowering (70545) and MCPy (7214); 22/22 planted bugs found.
+- `make bench-check`: 5 measured, 0 worse (two_phase 1.88 s, was 1.79 s;
+  counters 1.68 s, was 1.50 s).
 
 ## 0.13.0
 
