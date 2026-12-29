@@ -134,7 +134,9 @@ def differs(exe: str, path: Path) -> tuple[str | None, str]:
     verdict, kind = got["verdict"], got["kind"]
     tanny = verdict + (f" {kind}" if kind else "")
     if verdict == "ERROR":
-        return (None, tanny) if kind in REFUSALS else (f"{tanny}: {got['detail'][:600]}", tanny)
+        why = re.sub(r"^.*?\.py:\d+:(\d+:)? *", "", got["detail"].splitlines()[0])
+        why = re.sub(r"\b(xs|ys|zs|t|s|n|flag|who|act\d)\b", "_", why)
+        return (None, f"{tanny}: {why[:110]}") if kind in REFUSALS else (f"{tanny}: {got['detail'][:600]}", tanny)
     python = f"Python {ref}{f' {why}' if why else ''} at {n}"
     if ref != verdict:
         return f"{python}, Tanny {tanny}: {got['detail'][:600]}", tanny
@@ -205,7 +207,7 @@ def main() -> int:
     for path in models:
         expected = re.search(r"Expected:\s*\n\s*(.+)", path.read_text()).group(1).strip()
         why, got = differs(exe, path)
-        if why or got != expected:
+        if why or not got.startswith(expected):
             bad += 1
             print(f"{path.name}: expected {expected}. {why or 'Tanny says ' + got}")
     rng = random.Random(args.seed)
@@ -221,7 +223,7 @@ def main() -> int:
                 bad += 1
                 if bad <= 8:
                     print(f"--- random module {i}, seed {args.seed}: {why}\n{source}")
-    for k, n in sorted(tally.items(), key=lambda kv: -kv[1]):
+    for k, n in sorted(tally.items(), key=lambda kv: -kv[1])[:20]:
         print(f"{n:6d}  {k}")
     print(f"{len(models)} models, {args.runs} random modules, {bad} differ")
     # a run that only refuses or only passes would say nothing
