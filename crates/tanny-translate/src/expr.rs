@@ -35,8 +35,12 @@ pub(crate) struct Cx<'a> {
     /// The locals that hold a value nothing else holds, on every path here:
     /// only these may change in place (checker.md §4.3).
     pub fresh: Vec<String>,
-    /// Whether the body changes something in place anywhere.
-    pub mutates: bool,
+    /// The state variables this body changes in place, and those any
+    /// action of the specification does.
+    pub changes_here: Vec<String>,
+    pub changes_ever: Vec<String>,
+    /// Those whose items any action changes in place.
+    pub changes_items: Vec<String>,
     pub primed: bool,
     /// Where only constants and constant operators may stand (`Assume`).
     pub constant: bool,

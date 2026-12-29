@@ -884,9 +884,8 @@ the check; its message has no `<file>:<line>`.
 
 Python shares a list, set or dict between the names that hold it, and Tanny
 copies values, so code where the difference could show is `unsupported`:
-storing one into the state or a container while something else holds it,
-keeping a reference to one in a body that changes something in place, and
-changing what a loop iterates over. Store a copy, as `list(self.xs)`.
+keeping a second reference to one that is later changed in place, and changing
+what a loop iterates over. Store a copy, as `list(self.xs)`.
 
 ## Diagnostics
 

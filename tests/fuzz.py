@@ -216,6 +216,12 @@ def matrix(args) -> int:
     return judged(args, [(f"matrix-{i}", f"# {name}\n{src}") for i, (name, src) in enumerate(m.cases())])
 
 
+def sharing(args) -> int:
+    import sharing as s
+
+    return judged(args, [(f"sharing-{i}", f"# {name}\n{src}") for i, (name, src) in enumerate(s.cases())])
+
+
 def models(path: Path) -> list[str]:
     """The names a file binds to a ``Model(...)``."""
     import ast
@@ -549,7 +555,7 @@ def tlc(args) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=["diff", "frontend", "crash", "replay", "matrix", "tlc"])
+    parser.add_argument("mode", choices=["diff", "frontend", "crash", "replay", "matrix", "sharing", "tlc"])
     parser.add_argument("tanny")
     parser.add_argument("files", nargs="*")
     parser.add_argument("--runs", type=int, default=200)
@@ -558,7 +564,7 @@ def main() -> int:
     parser.add_argument("--tlc", help="TLC's command line, for tlc")
     args = parser.parse_args()
     args.tanny = str(Path(args.tanny).resolve())
-    return {"diff": diff, "frontend": frontend, "crash": crash, "replay": replay, "matrix": matrix, "tlc": tlc}[args.mode](args)
+    return {"diff": diff, "frontend": frontend, "crash": crash, "replay": replay, "matrix": matrix, "sharing": sharing, "tlc": tlc}[args.mode](args)
 
 
 if __name__ == "__main__":
