@@ -427,8 +427,19 @@ def crashes(exe: str, original: Path, text: str) -> tuple[str | None, Counter[st
     tally: Counter[str] = Counter()
     with tempfile.TemporaryDirectory() as tmp:
         path = staged(Path(tmp), original, text)
+
+        def check(*flags: str) -> subprocess.CompletedProcess[str]:
+            command = [exe, "check", "--json", "--memory", "2G", *flags, str(path)]
+            return subprocess.run(command, capture_output=True, text=True, timeout=TIMEOUT, cwd=path.parent)
+
         try:
-            run = subprocess.run([exe, "check", "--json", str(path)], capture_output=True, text=True, timeout=TIMEOUT, cwd=path.parent)
+            try:
+                run = check()
+            except subprocess.TimeoutExpired:
+                # a mutant may have lost its bound: a number of random
+                # behaviors, unlike every state, ends all the same
+                run = check("--simulate", "100", "--seed", "1")
+                tally["no verdict in time, simulated"] += 1
         except subprocess.TimeoutExpired:
             if original not in ENDLESS:
                 ENDLESS[original] = not finishes(exe, staged(Path(tmp) / "original", original, original.read_text()))
