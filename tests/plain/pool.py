@@ -1,3 +1,9 @@
+"""Three takers of two things: a guard returns early, so a call is no step.
+
+Expected:
+    PASS
+"""
+
 from typing import Literal
 
 free = 2
