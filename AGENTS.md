@@ -60,12 +60,12 @@ by the task and do not require repeated confirmation.
 ## Release
 
 1. `make check` passes.
-2. `make fuzz RUNS=10000 SEED=<new>`: 0 differ, no crash or internal error
-   that is not a timeout of a mutant built to be large.
-   `make coverage` passes its floor.
+2. The release gates pass in CI: `gh workflow run bench.yml --ref BRANCH -f
+   seed=<new>`. Its jobs are steps 3 and 4, and:
+   `make fuzz RUNS=10000`: 0 differ, no crash or internal error that is not a
+   timeout of a mutant built to be large. `make coverage` passes its floor.
 3. `make tla-oracle`: Manyan and TLC agree, every mutant is found.
-4. `make bench-check`, which times Tanny beside the last release: 0 worse, run
-   in CI (`gh workflow run bench.yml --ref BRANCH`). A
+4. `make bench-check`, which times Tanny beside the last release: 0 worse. A
    slower release, or new specs in `bench/`, is the maintainer's call; then
    `make bench` and commit the report.
 5. A command or flag three releases old drops `[experimental]`, in its
