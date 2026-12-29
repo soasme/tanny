@@ -2,8 +2,8 @@
 
 ## Unreleased
 
-- Move to Manyan 0.38.0, from 0.32.2, which splits the checker into a library and a command; Tanny uses the library. The verdicts and state counts of the eight examples in `tests/temporal-typing/examples` are the same as with 0.32.2.
-- Fix the Temporal IR translation of a fold, whose TLA⁺ SANY rejects: Manyan 0.38.0 rejects it too, and every check of a model that declared it, as `tests/ir/door.json`, was `ERROR internal`.
+- Move to Manyan 0.38.0, from 0.32.2, which splits the checker into a library and a command; Tanny uses the library. The verdicts and state counts of the pinned suite's examples and `tests/regress` are those of Tanny 0.13.0.
+- Fix a declaration in the TLA⁺ prelude of Temporal IR documents, TypeScript's among them, that SANY rejects, as Manyan 0.38.0 does.
 - Add `tanny check --timeout` and `--memory`, experimental: a model stopped at a limit is `ERROR timeout` or `ERROR memory`, with no verdict.
 
 ## 0.13.0

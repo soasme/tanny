@@ -546,3 +546,19 @@ fn a_model_that_names_what_its_specification_has_not_is_refused_not_passed() {
     assert_eq!(code, Some(2), "{text}");
     assert!(text.contains("missing field `invariants`"), "{text}");
 }
+
+#[test]
+fn a_fold_takes_the_elements_in_order_from_the_left() {
+    // 123 only from 0, over 1, 2, 3 in turn: else `tick` breaks `small`
+    let (_dir, path) = with_tick(|x| {
+        let op = |op: &str, args: serde_json::Value| serde_json::json!({"k": "op", "op": op, "args": args});
+        let lit = |v: i64| serde_json::json!({"k": "lit", "v": v});
+        let param = |name: &str| serde_json::json!({"k": "local", "name": name});
+        let step = serde_json::json!({"k": "fn", "params": ["a", "e"], "body": op("int.add", serde_json::json!([op("int.mul", serde_json::json!([param("a"), lit(10)])), param("e")]))});
+        let fold = op("seq.fold", serde_json::json!([op("seq.range", serde_json::json!([lit(1), lit(4)])), lit(0), step]));
+        serde_json::json!({"k": "if", "cond": op("eq", serde_json::json!([fold, lit(123)])), "then": x, "else": lit(100)})
+    });
+    let (code, text) = check(&path, &["-m", "ok"]);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(text.contains("PASS hour_clock.ts::ok  12 states"), "{text}");
+}
