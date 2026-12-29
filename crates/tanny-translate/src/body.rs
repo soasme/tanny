@@ -4,6 +4,7 @@
 //! Each statement maps the record to the next; a loop is a recursive
 //! operator.
 
+use ruff_python_ast::visitor::{Visitor, walk_expr};
 use ruff_python_ast::{self as ast, Expr, Stmt};
 use ruff_text_size::Ranged;
 use tanny_frontend::Type;
@@ -69,7 +70,7 @@ fn is_fresh(value: &Expr) -> bool {
         Expr::Subscript(s) => matches!(&*s.slice, Expr::Slice(_)),
         Expr::Call(c) => match &*c.func {
             Expr::Name(n) => ["list", "tuple", "set", "frozenset", "dict", "sorted"].contains(&n.id.as_str()),
-            Expr::Attribute(a) => a.attr.id.as_str() == "copy",
+            Expr::Attribute(a) => a.attr.id.as_str() == "copy" && !own_call(value),
             _ => false,
         },
         _ => false,
@@ -149,40 +150,53 @@ fn own_call(e: &Expr) -> bool {
         if matches!(&*a.value, Expr::Name(n) if n.id.as_str() == "self")))
 }
 
-/// The names, and `self.x`, whose values what `e` gives may be or hold.
+/// The names, and `self.x`, whose values what `e` gives may be or hold: all
+/// it mentions, except where it is known to copy them.
 fn held(e: &Expr) -> Vec<String> {
     let all = |xs: &[Expr]| xs.iter().flat_map(held).collect::<Vec<_>>();
-    let of = |g: &[ast::Comprehension]| g.iter().flat_map(|c| held(&c.iter)).collect::<Vec<_>>();
+    let copies = |xs: &[Expr]| xs.iter().flat_map(copied).collect::<Vec<_>>();
     match e {
+        Expr::NumberLiteral(_) | Expr::StringLiteral(_) | Expr::BooleanLiteral(_) | Expr::NoneLiteral(_) | Expr::Compare(_) => Vec::new(),
+        Expr::Name(n) => vec![n.id.to_string()],
+        Expr::Attribute(a) if matches!(&*a.value, Expr::Name(n) if n.id.as_str() == "self") => vec![format!("self.{}", a.attr.id)],
+        // a slice is a copy
+        Expr::Subscript(s) if matches!(&*s.slice, Expr::Slice(_)) => copied(&s.value),
+        Expr::Subscript(s) => held(&s.value),
         Expr::List(l) => all(&l.elts),
         Expr::Set(l) => all(&l.elts),
         Expr::Tuple(l) => all(&l.elts),
-        Expr::Dict(d) => d.items.iter().flat_map(|i| held(&i.value)).collect(),
-        Expr::ListComp(c) => [held(&c.elt), of(&c.generators)].concat(),
-        Expr::SetComp(c) => [held(&c.elt), of(&c.generators)].concat(),
-        Expr::DictComp(c) => [held(&c.value), of(&c.generators)].concat(),
         Expr::If(i) => [held(&i.body), held(&i.orelse)].concat(),
         Expr::BoolOp(b) => all(&b.values),
         Expr::BinOp(b) => [copied(&b.left), copied(&b.right)].concat(),
-        Expr::Named(n) => held(&n.value),
-        Expr::Starred(x) => held(&x.value),
-        // a slice is a copy
-        Expr::Subscript(s) if matches!(&*s.slice, Expr::Slice(_)) => copied(&s.value),
-        Expr::Call(_) if own_call(e) => vec!["self".to_string()],
+        _ if own_call(e) => vec!["self".to_string()],
         Expr::Call(c) => match &*c.func {
-            Expr::Name(n) if ["len", "sum", "min", "max", "any", "all", "abs", "int", "bool", "str", "range"].contains(&n.id.as_str()) => {
-                Vec::new()
-            }
-            Expr::Name(n) if ["list", "tuple", "set", "frozenset", "dict", "sorted"].contains(&n.id.as_str()) => {
-                c.arguments.args.iter().flat_map(copied).collect()
-            }
+            Expr::Name(n) if ["len", "sum", "any", "all", "abs", "int", "bool", "str", "range"].contains(&n.id.as_str()) => Vec::new(),
+            Expr::Name(n) if ["list", "tuple", "set", "frozenset", "dict", "sorted"].contains(&n.id.as_str()) => copies(&c.arguments.args),
             Expr::Attribute(a) if a.attr.id.as_str() == "copy" => copied(&a.value),
-            Expr::Attribute(a) if combined(e) => [copied(&a.value), c.arguments.args.iter().flat_map(copied).collect()].concat(),
-            Expr::Attribute(a) => [held(&a.value), all(&c.arguments.args)].concat(),
-            _ => all(&c.arguments.args),
+            Expr::Attribute(a) if combined(e) => [copied(&a.value), copies(&c.arguments.args)].concat(),
+            _ => mentioned(e),
         },
-        e => root(e).into_iter().collect(),
+        e => mentioned(e),
     }
+}
+
+/// Every name, and `self.x`, anywhere in `e`.
+fn mentioned(e: &Expr) -> Vec<String> {
+    struct Names(Vec<String>);
+    impl<'a> Visitor<'a> for Names {
+        fn visit_expr(&mut self, e: &'a Expr) {
+            match e {
+                Expr::Name(n) => self.0.push(n.id.to_string()),
+                Expr::Attribute(a) if matches!(&*a.value, Expr::Name(n) if n.id.as_str() == "self") => {
+                    self.0.push(format!("self.{}", a.attr.id))
+                }
+                e => walk_expr(self, e),
+            }
+        }
+    }
+    let mut names = Names(Vec::new());
+    names.visit_expr(e);
+    names.0
 }
 
 /// What `value`, of type `ty`, holds is held where it is stored too: no
@@ -615,12 +629,17 @@ impl<'p> T<'p> {
             // unpacked: each target keeps an element
             Expr::Tuple(t) => {
                 let Some(x) = elem(ty) else { return Ok(()) };
-                match value {
-                    Expr::Tuple(v) if v.elts.len() == t.elts.len() => {
-                        t.elts.iter().zip(&v.elts).try_for_each(|(t, v)| self.kept(cx, t, v, &x))
-                    }
-                    _ => t.elts.iter().try_for_each(|t| self.kept(cx, t, value, &x)),
+                let values: Vec<&Expr> = match value {
+                    Expr::Tuple(v) if v.elts.len() == t.elts.len() => v.elts.iter().collect(),
+                    _ => vec![value; t.elts.len()],
+                };
+                // one target after another: a value one keeps, the next shares
+                let mut cx = cx.clone();
+                for (t, v) in t.elts.iter().zip(values) {
+                    self.kept(&cx, t, v, &x)?;
+                    share(&mut cx, v, &x);
                 }
+                Ok(())
             }
             Expr::Subscript(s) => self.keeps(cx, &self.place(cx, &s.value)?, true, value, ty),
             target => self.keeps(cx, &self.place(cx, target)?, false, value, ty),
@@ -807,10 +826,14 @@ impl<'p> T<'p> {
                     }
                     (_, m) => return Err(self.unsupported(cx, s, format!("method {m} is not supported in a body"))),
                 };
-                if let (Some(v), Some(x)) = (&added, c.arguments.args.first()) {
-                    // extend and update add what the argument holds
-                    let held = matches!(a.attr.id.as_str(), "extend" | "update");
-                    if !held || mutable(v) {
+                if let Some(x) = c.arguments.args.first() {
+                    // extend and update add what the argument holds, not it:
+                    // nothing is shared where that cannot change
+                    let kept = match a.attr.id.as_str() {
+                        "extend" | "update" => Some(self.expr(cx, x)?.1).filter(nested),
+                        _ => added.clone(),
+                    };
+                    if let Some(v) = &kept {
                         self.keeps(cx, &place, true, x, v)?;
                         share(cx, x, v);
                     }

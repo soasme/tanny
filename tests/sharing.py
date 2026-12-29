@@ -5,11 +5,14 @@ must agree with Python or be refused.
     python3 tests/sharing.py            # count the cases
     python3 tests/sharing.py NAME       # print one
 
-`fuzz.py sharing` judges each as `diff` does.
+`fuzz.py sharing` judges each by `python`: the actions run in turn on one
+object. The reference cannot judge these, as it copies each field of the
+state between steps.
 """
 
 from __future__ import annotations
 
+import re
 import sys
 from collections.abc import Iterator
 
@@ -63,9 +66,45 @@ FIELDS = ("field", "annotated field", "tuple fields", "swapped fields", "item of
           "through a local")
 
 
+def dicts(steps: list[list[str]]) -> str:
+    """As `spec`, with a dict of lists and a set to hold."""
+    return spec(steps).replace("    n: State[int]\n", "    n: State[int]\n    d: State[dict[int, list[int]]]\n    "
+                               "e: State[dict[int, int]]\n    u: State[set[int]]\n    v: State[set[int]]\n").replace(
+        "s.n == 0))", "s.n == 0 and s.d == {} and s.e == {0: 0} and s.u == {1} and s.v == set()))")
+
+
+# holding through extend, update and an indexed display: the statements, what
+# names it then, and what it holds
+MORE = {
+    "extended": (["self.rows.extend([{s}])"], "self.rows[0]"),
+    "extended local": (["g = []", "g.extend([{s}])"], "g[0]"),
+    "extended tuple": (["self.rows.extend(({s}, [0]))"], "self.rows[0]"),
+    "updated": (["self.d.update({{1: {s}}})"], "self.d[1]"),
+    "updated local": (["g = {{}}", "g.update({{1: {s}}})"], "g[1]"),
+    "stored in dict": (["self.d[1] = {s}"], "self.d[1]"),
+    "indexed": (["h = [{s}, [0]][0]"], "h"),
+    "indexed dict": (["h = {{1: {s}}}[1]"], "h"),
+    "indexed field": (["self.ys = [{s}][0]"], "self.ys"),
+    "both fields": (["self.ys, self.rows = {s}, [{s}]"], "self.ys"),
+    "twice": (["self.xs, self.ys = {s}, {s}"], "self.ys"),
+    "got": (["h = {{1: {s}}}.get(1, [0])"], "h"),
+}
+# a dict or set held twice: the statements, the change to the first, and the
+# read of the second
+OTHER = {
+    "dict": (["g = self.e"], "self.e[0] = 9", "g == {0: 0}"),
+    "dict field": (["g = self.e", "self.d = {}"], "del self.e[0]", "g == {0: 0}"),
+    "local dict": (["z = {0: 0}", "self.e = z"], "self.e.pop(0)", "z == {0: 0}"),
+    "set": (["g = self.u"], "self.u.add(9)", "g == {1}"),
+    "set field": (["self.v = self.u"], "self.u.discard(1)", "self.v == {1}"),
+    "local set": (["z = {1}", "self.u = z"], "self.u.update({9})", "z == {1}"),
+}
+
+
 def spec(steps: list[list[str]], rows: str = "[]") -> str:
     body = "".join(
-        f"        {'if' if i == 0 else 'elif'} self.n == {i}:\n" + "".join(f"            {x}\n" for x in [*lines, f"self.n = {i + 1}"])
+        f"    def step{i}(self) -> Annotated[None, Action()]:\n        if self.n == {i}:\n"
+        + "".join(f"            {x}\n" for x in [*lines, f"self.n = {i + 1}"])
         for i, lines in enumerate(steps)
     )
     return f"""from typing import Annotated
@@ -90,7 +129,6 @@ class S:
     def get(self) -> Pure[list[int]]:
         return self.xs
 
-    def step(self) -> Annotated[None, Action()]:
 {body}
 
 model = Model(S, check_deadlock=False)
@@ -107,7 +145,18 @@ def cases() -> Iterator[tuple[str, str]]:
         rows = "self.rows" if how == "name" else "list(self.rows)"
         for change, c in ITEMS.items():
             yield f"nested, row of {how}, item {change}", spec([[f"for {loop} in {rows}:", "    pass", c, f"assert {loop} == [1]"]], "[[1]]")
+    for how, (hold, change, read) in OTHER.items():
+        yield f"{how}, same step", dicts([[*hold, change, f"assert {read}"]])
+        if not how.startswith("local") and "field" in how:
+            yield f"{how}, next step", dicts([hold[1:] or hold, [change, f"assert {read}"]])
     for source, (s, made) in SOURCES.items():
+        for how, (hold, h) in MORE.items():
+            held = [made, *[x.format(s=s) for x in hold]]
+            for change, c in CHANGES.items():
+                then = [c.format(x=GIVES.get(s, s)), f"assert {h} == [1]"]
+                yield f"{source}, {how}, {change} the source", dicts([held + then])
+                if h.startswith("self.") and source == "state":
+                    yield f"{source}, {how}, {change} the source, next step", dicts([held, then])
         for how, (hold, h) in HOLDS.items():
             held = [made, *[x.format(s=s) for x in hold]]
             for change, c in CHANGES.items():
@@ -128,6 +177,21 @@ def cases() -> Iterator[tuple[str, str]]:
                     [[made, "t = 0", f"for v in {it}:", "    t += 1", "    if t < 3:", "        " + c.format(x=x), "assert t == 1"]])
             yield f"{source}, held by a later turn, {change}", spec(
                 [[made, "h = [1]", "for i in (0, 1):", "    " + c.format(x=x), f"    h = {s}", "assert h == [1]"]])
+
+def python(src: str) -> str:
+    """PASS, or FAIL where an assertion of the case fails in Python."""
+    names: dict[str, object] = {}
+    exec(src, names)
+    obj = object.__new__(names["S"])
+    rows = [[1]] if "s.rows == [[1]]" in src else []
+    obj.__dict__.update(xs=[1], ys=[], rows=rows, other=[], n=0, d={}, e={0: 0}, u={1}, v=set())
+    try:
+        for i in range(len(re.findall(r"def step\d", src))):
+            getattr(obj, f"step{i}")()
+    except AssertionError:
+        return "FAIL"
+    return "PASS"
+
 
 if __name__ == "__main__":
     all_cases = dict(cases())

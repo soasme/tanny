@@ -216,10 +216,38 @@ def matrix(args) -> int:
     return judged(args, [(f"matrix-{i}", f"# {name}\n{src}") for i, (name, src) in enumerate(m.cases())])
 
 
-def sharing(args) -> int:
+def shared(exe: str, case: tuple[str, str]) -> tuple[str, str]:
+    """A sharing case's name and how tanny's verdict compares with Python's."""
     import sharing as s
 
-    return judged(args, [(f"sharing-{i}", f"# {name}\n{src}") for i, (name, src) in enumerate(s.cases())])
+    name, src = case
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "case.py"
+        path.write_text(src)
+        got = tanny(exe, path, "model")
+        try:
+            real = s.python(src)
+        except Exception as e:  # a case Python cannot run either
+            real = type(e).__name__
+    if got["verdict"] == "ERROR":
+        return name, f"refused: {got['kind']}"
+    return name, f"agree: {real}" if got["verdict"] == real else f"DIFF tanny {got['verdict']}, Python {real}"
+
+
+def sharing(args) -> int:
+    import concurrent.futures
+    import itertools
+
+    import sharing as s
+
+    cases = list(s.cases())
+    with concurrent.futures.ProcessPoolExecutor() as pool:
+        results = list(pool.map(shared, itertools.repeat(args.tanny), cases, chunksize=4))
+    differ = [(n, w) for n, w in results if w.startswith("DIFF")]
+    if args.verbose:
+        for n, w in differ:
+            print(f"{w}: {n}")
+    return report(Counter(w for _, w in results), len(cases), len(differ))
 
 
 def models(path: Path) -> list[str]:
