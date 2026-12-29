@@ -61,6 +61,7 @@ guards:
 fuzz: release
 	$(PY) tests/fuzz.py diff $(TANNY) --runs $(RUNS) --seed $(SEED) -v
 	$(PY) tests/fuzz.py crash $(TANNY) --runs $(RUNS) --seed $(SEED) -v
+	$(PY) tests/plain_reference.py $(TANNY) --runs $(RUNS) --seed $(SEED)
 
 # which of tanny's code conformance, the oracle, the front-end's mutants,
 # the IR documents, random TypeScript specifications (node) and the tests
@@ -77,6 +78,7 @@ coverage:
 	$(PY) tests/fuzz.py matrix $(COV)/release/tanny > /dev/null; \
 	$(PY) tests/fuzz.py diff $(COV)/release/tanny --runs $(RUNS) --seed $(SEED); \
 	$(PY) tests/fuzz.py frontend $(COV)/release/tanny --runs $(RUNS) --seed $(SEED) > /dev/null || true; \
+	$(PY) tests/plain_reference.py $(COV)/release/tanny --runs $(RUNS) --seed $(SEED); \
 	$(COV)/release/tanny mcp < tests/mcp/session.jsonl > /dev/null; \
 	for f in tests/ir/*.json; do $(COV)/release/tanny check $$f; $(COV)/release/tanny translate --json $$f; \
 	  for m in $$($(COV)/release/tanny translate --json $$f | python3 -c 'import json, sys; print(*(m["model"] for m in json.load(sys.stdin)["models"]))'); do \

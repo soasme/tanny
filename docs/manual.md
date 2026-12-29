@@ -404,8 +404,9 @@ def take():
 ```
 
 The module's values that can change are the state, and its public functions
-that use them, or that can fail and that no other function calls, are the
-actions. Tanny checks every state the calls reach, in any order, from the
+are the actions: every one, whether it uses the state or not. One that uses
+none and whose hints give no values to call it with is not checked, and the
+verdict warns `not-checked`. Tanny checks every state the calls reach, in any order, from the
 values the module binds. A call that changes nothing is not a step. A
 reachable `assert` that fails, or a `raise`, is `FAIL assertion`, with the
 calls that lead to it. Deadlock is not checked.
@@ -416,7 +417,7 @@ calls that lead to it. Deadlock is not checked.
   an `Enum`, and unions of them with `None`.
 - A module binds names to values written out, defines functions and `Enum`
   classes, and imports. Anything else it runs at import is `unsupported`, as
-  are module objects, decorators, a function that assigns a state name without
+  are imports of your own modules, module objects, decorators, a function that assigns a state name without
   `global`, and one that reaches names by `globals()`, `exec` or `setattr`.
 - A list, set or dict that two names share is refused, as everywhere.
 
@@ -965,6 +966,7 @@ Diagnostics are reported either as an `ERROR` verdict's `kind` or in a verdict's
 | `symmetry-dropped` | A `Symmetry` declaration was ignored because symmetry reduction is unsound for the model (for example, when checking temporal properties). |
 | `never-taken` | A `PASS` whose model has an action no reachable state enables; the detail names it. |
 | `never-run` | A `PASS` whose model has a line of an action's body that no reachable state runs; the detail and `checked.unreached` name it. |
+| `not-checked` | With `check --plain`, a public function that was not called: it uses no state, and its hints give no values. |
 | `unread-body` | An action calls a function of another module by its contract, trusted, as Tanny cannot translate its body; `checked.trusted` names it. |
 
 ## JSON Output

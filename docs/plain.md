@@ -44,7 +44,7 @@ one at a time, in any order, with any arguments of their domains, forever.
 | State | Each module-level name bound once to a value written out, that a function rebinds under `global`, changes in place, or uses while it is a value that can change. |
 | Constant | A module-level value that cannot change and that nothing rebinds. |
 | Initial state | The values the module binds, one state. |
-| Action | A public module-level function that uses the state, or that can fail and that no other function calls. A name starting with `_` is a helper, which may not use state. |
+| Action | Every public module-level function. One that uses no state and whose hints give no values to call it with is not checked, with the warning `not-checked`. A name starting with `_` is a helper, which may not use state. |
 | Parameters | Every value of the hint: `bool`, `Literal[...]`, an `Enum`, and unions of them with `None`. Another type, `int` among them, is `ERROR missing-domain`. |
 | Types | From the initial value; a hint, `owner: str \| None = None`, says more. A `None`, or an empty collection, with no hint is an error. |
 | Step | What a call does. A call that changes no state is not a step: the early return of a guard. |
@@ -77,7 +77,8 @@ and keeping their place in the source.
 The reading fails closed. What the module runs at import that it does not
 cover, a call, a loop, a second binding of a name, a decorator, a class
 other than an `Enum`, is `ERROR unsupported`, as is a function that reaches
-names by `globals()`, `exec` or `setattr`, or assigns a module's name
+names by `globals()`, `exec` or `setattr`, or imports a module of the
+user's own, or assigns a module's name
 without `global`: a `PASS` is only of code Tanny read.
 
 ## How it is tested

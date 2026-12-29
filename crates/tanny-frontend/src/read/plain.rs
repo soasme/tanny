@@ -26,8 +26,6 @@ struct Uses {
     inner: BTreeSet<String>,
     /// What it does that no reading of the module's names covers.
     hidden: Vec<(TextRange, &'static str)>,
-    /// Whether it asserts or raises.
-    fails: bool,
 }
 
 /// The builtins that reach a module's names by no name of them.
@@ -76,7 +74,6 @@ impl<'a> Visitor<'a> for Uses {
             Stmt::AnnAssign(a) => self.target(&a.target),
             Stmt::Delete(d) => d.targets.iter().for_each(|t| self.target(t)),
             Stmt::For(f) => self.target(&f.target),
-            Stmt::Assert(_) | Stmt::Raise(_) => self.fails = true,
             Stmt::FunctionDef(_) | Stmt::ClassDef(_) => self.hidden.push((s.range(), "define functions and classes in the module")),
             Stmt::Import(_) | Stmt::ImportFrom(_) => self.hidden.push((s.range(), "import at the top of the module")),
             Stmt::Nonlocal(_) | Stmt::With(_) | Stmt::Try(_) => self.hidden.push((s.range(), "this statement is not supported")),
@@ -196,7 +193,7 @@ fn written(e: &Expr, whole: bool, enums: &BTreeSet<String>) -> bool {
 
 /// Whether a class is an `Enum` of values written out, which runs nothing
 /// else at import.
-fn is_enum(c: &ast::StmtClassDef) -> bool {
+fn is_enum(c: &ast::StmtClassDef, enums: &BTreeSet<String>) -> bool {
     let base = |e: &Expr| {
         let name = match e {
             Expr::Name(n) => n.id.as_str(),
@@ -207,7 +204,8 @@ fn is_enum(c: &ast::StmtClassDef) -> bool {
     };
     let member = |s: &Stmt| match s {
         Stmt::Assign(a) => {
-            inert(&a.value) || matches!(&*a.value, Expr::Call(c) if matches!(&*c.func, Expr::Name(n) if n.id.as_str() == "auto"))
+            written(&a.value, true, enums)
+                || matches!(&*a.value, Expr::Call(c) if matches!(&*c.func, Expr::Name(n) if n.id.as_str() == "auto"))
         }
         Stmt::Pass(_) => true,
         Stmt::Expr(e) => e.value.is_string_literal_expr(),
@@ -241,6 +239,25 @@ fn type_of(v: &Value) -> Option<Type> {
 }
 
 impl Reader {
+    /// Whether an import names a module of the user's own.
+    fn own_import(&self, file: usize, i: &ast::StmtImportFrom) -> bool {
+        let module = i.module.as_ref().map_or("", |m| m.id.as_str());
+        let found = |m: &str| self.find_module(file, m, i.level).is_some();
+        i.level > 0 || found(module) || i.names.iter().any(|a| found(&format!("{module}.{}", a.name.id)))
+    }
+
+    /// Whether every parameter's hint gives the values to call with.
+    fn callable(&mut self, file: usize, d: &ast::StmtFunctionDef) -> bool {
+        let ps = &d.parameters;
+        !d.is_async
+            && ps.vararg.is_none()
+            && ps.kwarg.is_none()
+            && ps.iter_non_variadic_params().all(|p| {
+                let ty = p.parameter.annotation.as_deref().and_then(|a| self.ty(file, a).ok());
+                p.default.is_none() && ty.is_some_and(|t| type_domain(&t, &[], &mut Vec::new()).is_ok_and(|v| !v.is_empty()))
+            })
+    }
+
     /// The specification and model a file without Temporal Typing is.
     pub(super) fn plain(&mut self, file: usize) {
         let module = self.files[file].module.clone();
@@ -257,6 +274,7 @@ impl Reader {
         // every binding, to refuse a second of a name
         let mut binds: Vec<(String, TextRange)> = Vec::new();
         let unread = "what this runs at import is not read";
+        let own = "a module of your own is not read yet: write what this file uses in it";
         for s in docstring_dropped(&body) {
             match s {
                 Stmt::Assign(a) => match &a.targets[..] {
@@ -277,20 +295,24 @@ impl Reader {
                 Stmt::FunctionDef(d) => {
                     binds.push((d.name.id.to_string(), d.name.range));
                     let mut defaults = d.parameters.iter_non_variadic_params().filter_map(|p| p.default.as_deref());
-                    if !d.decorator_list.is_empty() || !defaults.all(inert) {
-                        let message = format!("{}: {unread}: a decorator or a default that calls", d.name.id);
+                    if !d.decorator_list.is_empty() || !defaults.all(|e| written(e, true, &enums)) {
+                        let message = format!("{}: {unread}: a decorator or a default that is not a value written out", d.name.id);
                         refusals.push((d.name.range, "unsupported", message));
                     }
                     defs.push(d);
                 }
                 Stmt::ClassDef(c) => {
                     binds.push((c.name.id.to_string(), c.name.range));
-                    if is_enum(c) {
+                    if is_enum(c, &enums) {
                         enums.insert(c.name.id.to_string());
                     } else {
                         refusals.push((c.name.range, "unsupported", format!("{}: only an Enum class is read", c.name.id)));
                     }
                 }
+                Stmt::Import(i) if i.names.iter().any(|a| self.find_module(file, &a.name.id, 0).is_some()) => {
+                    refusals.push((i.range, "unsupported", own.into()));
+                }
+                Stmt::ImportFrom(i) if self.own_import(file, i) => refusals.push((i.range, "unsupported", own.into())),
                 Stmt::Import(i) => binds.extend(i.names.iter().map(|a| {
                     let name = a.asname.as_ref().map_or_else(|| a.name.id.split('.').next().unwrap_or_default(), |n| n.id.as_str());
                     (name.to_string(), a.range)
@@ -325,7 +347,7 @@ impl Reader {
                 let message = format!("{} assigns {n}, the module's name, without global {n}", d.name.id);
                 refusals.push((d.name.range, "unsupported", message));
             }
-            for n in u.assigned.iter().chain(&u.changed) {
+            for n in u.assigned.iter().chain(&u.changed).chain(&u.global) {
                 if local(d, u, n) {
                     continue;
                 }
@@ -381,26 +403,33 @@ impl Reader {
             }
         }
 
-        // an action uses the state, or can fail and no function calls it; a
-        // helper, named with `_`, does neither alone
+        // every public function is an action; a helper, named with `_`, is not,
+        // and may not use state
         let mut actions: BTreeSet<String> = BTreeSet::new();
+        let mut stateful: BTreeSet<String> = BTreeSet::new();
         for (d, u) in &uses {
-            let used: Vec<&String> = state.iter().filter(|n| u.named.contains(*n) && !local(d, u, n)).collect();
+            let used = state.iter().find(|n| u.named.contains(*n) && !local(d, u, n));
             let name = d.name.id.to_string();
-            let called = uses.iter().any(|(_, other)| other.named.contains(&name));
-            if d.name.id.starts_with('_') {
-                if let Some(n) = used.first() {
+            if name.starts_with('_') {
+                if let Some(n) = used {
                     let message = format!("{name} is a helper that uses {n}: only an action may");
                     refusals.push((d.name.range, "unsupported", message));
                 }
-            } else if !used.is_empty() || (u.fails && !called) {
+            } else if used.is_some() {
+                stateful.insert(name.clone());
                 actions.insert(name);
+            } else if self.callable(file, d) {
+                actions.insert(name);
+            } else {
+                let message = format!("{name} is not checked: it uses no state, and its hints give no values to call it with");
+                let at = self.loc(file, d.name.range.start());
+                self.warn("not-checked", at, message, unit.clone());
             }
         }
         let mut domains = Vec::new();
         for (d, u) in &uses {
             let action = d.name.id.to_string();
-            if let Some(called) = actions.iter().find(|a| u.named.contains(*a)) {
+            if let Some(called) = stateful.iter().find(|a| u.named.contains(*a)) {
                 let message = format!("{action} calls {called}, an action: move what they share to a helper");
                 refusals.push((d.name.range, "unsupported", message));
             }

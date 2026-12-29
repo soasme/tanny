@@ -14,6 +14,7 @@ code.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import copy
 import enum
 import inspect
@@ -29,7 +30,7 @@ import typing
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-REFUSALS = {"unsupported", "missing-domain", "no-actions", "unknown-name", "bad-arity", "bad-write", "level-error"}
+REFUSALS = {"timeout", "memory", "unsupported", "missing-domain", "no-actions", "unknown-name", "bad-arity", "bad-write", "level-error"}
 MAX_STATES = 2000
 
 
@@ -108,7 +109,7 @@ def explore(source: str) -> tuple[str, str | None, int]:
                 k = key(after)
                 if k != before and k not in seen:
                     if len(seen) == MAX_STATES:
-                        return "ERROR", "endless", MAX_STATES
+                        return "ERROR", "endless", len(values)
                     seen.add(k)
                     values.add(key(after, False))
                     after_level.append(copy.deepcopy(after))
@@ -122,9 +123,15 @@ def differs(exe: str, path: Path) -> tuple[str | None, str]:
         ref, why, n = explore(path.read_text())
     except Exception as e:
         ref, why, n = "ERROR", repr(e), 0
-    if why == "endless":  # there is no verdict to compare
-        return None, "endless"
-    run = subprocess.run([exe, "check", "--plain", "--json", "--memory", "1G", str(path)], capture_output=True, text=True, timeout=60)
+    endless = why == "endless"
+    command = [exe, "check", "--plain", "--json", "--memory", "1G", "--timeout", "2" if endless else "30", str(path)]
+    run = subprocess.run(command, capture_output=True, text=True, timeout=90)
+    if endless:
+        # no verdict to compare, but a PASS on fewer states than CPython
+        # had counted when it stopped is a write Tanny missed
+        verdicts = json.loads(run.stdout)["verdicts"] if run.stdout.strip() else []
+        passed = [v for v in verdicts if v["verdict"] == "PASS" and int(v["detail"].split(" states")[0]) < n]
+        return (f"Python had {n} states and more, Tanny {passed[0]['detail']}" if passed else None), "endless"
     if run.returncode not in (0, 1, 2) or not run.stdout.strip():
         return f"exit {run.returncode}: {run.stderr[-1500:]}", "CRASH"
     report = json.loads(run.stdout)
@@ -150,7 +157,7 @@ def differs(exe: str, path: Path) -> tuple[str | None, str]:
 VALUES = {"n": "0", "flag": "False", "xs": "[]", "ys": "[0]", "s": "set()", "who": "None"}
 HINTS = {"xs": "list[int]", "s": "set[int]", "who": "int | None"}
 STEPS = {
-    "n": ["n += 1", "n -= 1", "n = k", "n = len(xs)", "n = len(s)"],
+    "n": ["n += 1", "n -= 1", "n = k", "n = twice(k)", "n = len(xs)", "n = len(s)"],
     "flag": ["flag = not flag", "flag = k == 1"],
     "xs": ["xs.append(k)", "xs.pop()", "xs = []", "xs = list(ys)", "xs[0] = k"],
     "ys": ["ys.append(k)", "ys = [k]", "ys = xs + [k]"],
@@ -158,7 +165,7 @@ STEPS = {
     "who": ["who = k", "who = None"],
 }
 # what shares a value, chosen rarely: Tanny mostly refuses it
-SHARING = ["xs = ys", "ys = xs", "_add(xs, k)", "zs = xs\n    zs.append(k)", "t = s\n    t.add(k)"]
+SHARING = ["xs = ys", "ys = xs", "_add(xs, k)", "n = _size()", "zs = xs\n    zs.append(k)", "t = s\n    t.add(k)"]
 GUARDS = ["n >= 2", "n < 0", "flag", "not flag", "len(xs) >= 2", "len(ys) >= 2", "k in s", "who is None", "who == k", "not xs", "len(s) >= 2"]
 CHECKS = ["n <= 1", "n >= 0", "len(xs) <= 1", "len(ys) <= 2", "len(s) <= 1", "xs != ys", "who != 1", "n != 2 or flag"]
 HAZARDS = ["zs = xs", "xs.append(0)", "s.add(1)", "for i in (1,):\n    n = i", "if True:\n    flag = True", "del flag", "n = 1", "zs = ys"]
@@ -179,6 +186,11 @@ def module_of(rng: random.Random) -> str:
     out = head + ["", ""]
     if "xs" in names:
         out += ["def _add(into, k):", "    into.append(k)", "", ""]
+        out += ["def _size(into=xs):", "    return len(into)", "", ""]
+    if "n" in names:
+        out += ["def twice(k: Literal[0, 1]):", "    return k + k", "", ""]
+    if rng.random() < 0.04:
+        out += ["def quot(k: Literal[0, 1]):", "    return 2 // k", "", ""]
     for i in range(rng.randint(1, 3)):
         guards = [g for g in GUARDS if ok(g)]
         steps = [s for n in names for s in STEPS[n] if ok(s)]
@@ -216,11 +228,13 @@ def main() -> int:
     rng = random.Random(args.seed)
     tally: dict[str, int] = {}
     with tempfile.TemporaryDirectory() as tmp:
-        for i in range(args.runs):
-            source = module_of(rng)
-            path = Path(tmp) / "model.py"
+        sources = [module_of(rng) for _ in range(args.runs)]
+        paths = [Path(tmp) / str(i) / "model.py" for i in range(args.runs)]
+        for path, source in zip(paths, sources):
+            path.parent.mkdir()
             path.write_text(source)
-            why, got = differs(exe, path)
+        results = concurrent.futures.ProcessPoolExecutor().map(differs, [exe] * args.runs, paths, chunksize=4)
+        for i, (source, (why, got)) in enumerate(zip(sources, results)):
             tally[got] = tally.get(got, 0) + 1
             if why:
                 bad += 1
