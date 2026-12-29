@@ -199,12 +199,28 @@ fn mentioned(e: &Expr) -> Vec<String> {
     names.0
 }
 
+/// As `held`, the names whose own values are held twice once `e` is stored:
+/// an element read from one is held, but not the value it was read from,
+/// which keeps its place alone, as nothing changes an item through it.
+fn stored(e: &Expr) -> Vec<String> {
+    let all = |xs: &[Expr]| xs.iter().flat_map(stored).collect::<Vec<_>>();
+    match e {
+        Expr::Subscript(s) if !matches!(&*s.slice, Expr::Slice(_)) && root(&s.value).is_some() => Vec::new(),
+        Expr::List(l) => all(&l.elts),
+        Expr::Set(l) => all(&l.elts),
+        Expr::Tuple(l) => all(&l.elts),
+        Expr::If(i) => [stored(&i.body), stored(&i.orelse)].concat(),
+        Expr::BoolOp(b) => all(&b.values),
+        _ => held(e),
+    }
+}
+
 /// What `value`, of type `ty`, holds is held where it is stored too: no
 /// local of those is alone with its value any more.
 fn share(cx: &mut Cx, value: &Expr, ty: &Type) {
     if !unshared(value, ty) {
-        let held = held(value);
-        cx.fresh.retain(|f| !held.contains(f));
+        let stored = stored(value);
+        cx.fresh.retain(|f| !stored.contains(f));
     }
 }
 
@@ -282,8 +298,8 @@ fn made_shared(body: &[Stmt], out: &mut Vec<String>) {
     }
     for s in body {
         match s {
-            Stmt::Assign(a) => out.extend(held(&a.value)),
-            Stmt::AnnAssign(a) => out.extend(a.value.as_deref().map(held).unwrap_or_default()),
+            Stmt::Assign(a) => out.extend(stored(&a.value)),
+            Stmt::AnnAssign(a) => out.extend(a.value.as_deref().map(stored).unwrap_or_default()),
             Stmt::For(f) => out.extend(copied(&f.iter)),
             _ => {}
         }
@@ -292,7 +308,7 @@ fn made_shared(body: &[Stmt], out: &mut Vec<String>) {
                 if let Expr::Call(c) = &*e.value {
                     // extend and update add what the argument holds, not it
                     let copies = matches!(&*c.func, Expr::Attribute(a) if ["extend", "update"].contains(&a.attr.id.as_str()));
-                    out.extend(c.arguments.args.iter().flat_map(if copies { copied } else { held }));
+                    out.extend(c.arguments.args.iter().flat_map(if copies { copied } else { stored }));
                 }
             }
             Stmt::Assign(a) => match a.targets.as_slice() {
