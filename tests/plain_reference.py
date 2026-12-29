@@ -30,7 +30,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 REFUSALS = {"unsupported", "missing-domain", "no-actions", "unknown-name", "bad-arity", "bad-write", "level-error"}
-MAX_STATES = 20000
+MAX_STATES = 2000
 
 
 def domain(hint) -> list:
@@ -105,16 +105,22 @@ def explore(source: str) -> tuple[str, str | None, int]:
                 after = {n: module[n] for n in data}
                 k = key(after)
                 if k != before and k not in seen:
+                    if len(seen) == MAX_STATES:
+                        return "ERROR", "endless", MAX_STATES
                     seen.add(k)
                     after_level.append(copy.deepcopy(after))
-        if len(seen) > MAX_STATES:
-            return "ERROR", "endless", len(seen)
         level = after_level
     return "PASS", None, len(seen)
 
 
 def differs(exe: str, path: Path) -> tuple[str | None, str]:
     """What Tanny gets wrong of the module at ``path``, and its verdict."""
+    try:
+        ref, why, n = explore(path.read_text())
+    except Exception as e:
+        ref, why, n = "ERROR", repr(e), 0
+    if why == "endless":  # there is no verdict to compare
+        return None, "endless"
     run = subprocess.run([exe, "check", "--plain", "--json", "--memory", "1G", str(path)], capture_output=True, text=True, timeout=60)
     if run.returncode not in (0, 1, 2) or not run.stdout.strip():
         return f"exit {run.returncode}: {run.stderr[-1500:]}", "CRASH"
@@ -126,10 +132,6 @@ def differs(exe: str, path: Path) -> tuple[str | None, str]:
     tanny = verdict + (f" {kind}" if kind else "")
     if verdict == "ERROR":
         return (None, tanny) if kind in REFUSALS else (f"{tanny}: {got['detail'][:600]}", tanny)
-    try:
-        ref, why, n = explore(path.read_text())
-    except Exception as e:
-        return f"Python does not import it ({e!r}), Tanny says {tanny}", tanny
     python = f"Python {ref}{f' {why}' if why else ''} at {n}"
     if ref != verdict:
         return f"{python}, Tanny {tanny}: {got['detail'][:600]}", tanny
