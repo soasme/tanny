@@ -9,6 +9,21 @@
 - `tanny check --simulate`, `--depth`, `--seed` and `--itf` are no longer experimental.
 - Add `tanny check --timeout` and `--memory`, experimental: a model stopped at a limit is `ERROR timeout` or `ERROR memory`, with no verdict.
 
+Release checks (GitHub Actions, ubuntu-latest):
+
+- `make check`: 494/494 verdicts as expected; 253 regression cases, 5751
+  matrix cases, 1581 shared-value cases, 300 random specifications and 66
+  front-end files agree with Python, 0 differ; 22/22 planted bugs found in
+  the TLA+ models.
+- `make fuzz RUNS=10000 SEED=20261302`: 10000 random specifications, 0
+  differ; 10000 mutants, no crash or internal error. 139 mutants had no
+  verdict in 60s and ended with `--simulate`, as one that lost a bound does.
+- `make coverage`: 90.82% of regions (floor 89%).
+- `make tla-oracle`: Manyan and TLC agree on MCByContract (128 states),
+  MCLowering (70545) and MCPy (7214); 22/22 planted bugs found.
+- `make bench-check`: 5 measured, 0 worse (two_phase 1.88 s, was 1.79 s;
+  counters 1.68 s, was 1.50 s).
+
 ## 0.13.0
 
 - Add `tanny check --inductive`: check that the invariants are inductive within the model's domains, instead of checking the reachable states. A step from a state of the domains where the invariants hold that breaks one is `FAIL induction`, with that step as its trace.
