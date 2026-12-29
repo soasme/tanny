@@ -24,12 +24,22 @@ struct Uses {
     changed: BTreeSet<String>,
     /// Names bound by a comprehension or a lambda.
     inner: BTreeSet<String>,
+    /// What it does that no reading of the module's names covers.
+    hidden: Vec<(TextRange, &'static str)>,
+    /// Whether it asserts or raises.
+    fails: bool,
 }
+
+/// The builtins that reach a module's names by no name of them.
+const REACHING: &[&str] = &["globals", "exec", "eval", "setattr", "delattr", "vars", "locals", "__import__"];
 
 impl Uses {
     fn of(d: &ast::StmtFunctionDef) -> Uses {
         let mut uses = Uses::default();
         uses.visit_body(&d.body);
+        if d.parameters.iter().any(|p| p.name().as_str() == "self") || uses.assigned.contains("self") || uses.named.contains("self") {
+            uses.hidden.push((d.name.range, "name it other than self"));
+        }
         uses
     }
 
@@ -66,6 +76,10 @@ impl<'a> Visitor<'a> for Uses {
             Stmt::AnnAssign(a) => self.target(&a.target),
             Stmt::Delete(d) => d.targets.iter().for_each(|t| self.target(t)),
             Stmt::For(f) => self.target(&f.target),
+            Stmt::Assert(_) | Stmt::Raise(_) => self.fails = true,
+            Stmt::FunctionDef(_) | Stmt::ClassDef(_) => self.hidden.push((s.range(), "define functions and classes in the module")),
+            Stmt::Import(_) | Stmt::ImportFrom(_) => self.hidden.push((s.range(), "import at the top of the module")),
+            Stmt::Nonlocal(_) | Stmt::With(_) | Stmt::Try(_) => self.hidden.push((s.range(), "this statement is not supported")),
             _ => {}
         }
         walk_stmt(self, s);
@@ -74,6 +88,9 @@ impl<'a> Visitor<'a> for Uses {
     fn visit_expr(&mut self, e: &'a Expr) {
         match e {
             Expr::Name(n) => {
+                if REACHING.contains(&n.id.as_str()) {
+                    self.hidden.push((n.range, "it reaches names by no name of them"));
+                }
                 self.named.insert(n.id.to_string());
             }
             Expr::Call(c) => {
@@ -135,20 +152,66 @@ impl Transformer for AsMethod<'_> {
     }
 }
 
-/// Whether an expression makes a value nothing else holds.
-fn fresh(e: &Expr) -> bool {
+/// Whether evaluating an expression runs nothing that could change a value:
+/// no call but of an empty collection.
+fn inert(e: &Expr) -> bool {
+    struct Calls(bool);
+    impl<'a> Visitor<'a> for Calls {
+        fn visit_expr(&mut self, e: &'a Expr) {
+            match e {
+                Expr::Call(c) if empty(c) => {}
+                Expr::Call(_) | Expr::Named(_) | Expr::Await(_) | Expr::Yield(_) | Expr::YieldFrom(_) => self.0 = true,
+                _ => walk_expr(self, e),
+            }
+        }
+    }
+    let mut calls = Calls(false);
+    calls.visit_expr(e);
+    !calls.0
+}
+
+/// `set()`, `list()`, `dict()` and `frozenset()`.
+fn empty(c: &ast::ExprCall) -> bool {
+    c.arguments.is_empty() && matches!(&*c.func, Expr::Name(n) if matches!(n.id.as_str(), "set" | "list" | "dict" | "frozenset"))
+}
+
+/// Whether a value is written out, so that nothing else holds it; `whole`
+/// where nothing can change it either. `enums` are the module's.
+fn written(e: &Expr, whole: bool, enums: &BTreeSet<String>) -> bool {
+    let all = |xs: &[Expr]| xs.iter().all(|x| written(x, whole, enums));
     match e {
         Expr::NumberLiteral(_) | Expr::BooleanLiteral(_) | Expr::NoneLiteral(_) | Expr::StringLiteral(_) => true,
-        Expr::UnaryOp(u) => fresh(&u.operand),
-        Expr::Tuple(t) => t.elts.iter().all(fresh),
-        Expr::List(l) => l.elts.iter().all(fresh),
-        Expr::Set(s) => s.elts.iter().all(fresh),
-        Expr::Dict(d) => d.items.iter().all(|i| i.key.as_ref().is_some_and(fresh) && fresh(&i.value)),
-        Expr::Call(c) => {
-            c.arguments.is_empty() && matches!(&*c.func, Expr::Name(n) if matches!(n.id.as_str(), "set" | "list" | "dict" | "frozenset"))
+        Expr::UnaryOp(u) => written(&u.operand, whole, enums),
+        Expr::Tuple(t) => all(&t.elts),
+        Expr::Attribute(a) => matches!(&*a.value, Expr::Name(n) if enums.contains(n.id.as_str())),
+        Expr::List(l) => !whole && all(&l.elts),
+        Expr::Set(s) => !whole && all(&s.elts),
+        Expr::Dict(d) => {
+            !whole && d.items.iter().all(|i| i.key.as_ref().is_some_and(|k| written(k, true, enums)) && written(&i.value, false, enums))
         }
+        Expr::Call(c) => empty(c) && (!whole || matches!(&*c.func, Expr::Name(n) if n.id.as_str() == "frozenset")),
         _ => false,
     }
+}
+
+/// Whether a class is an `Enum` of values written out, which runs nothing
+/// else at import.
+fn is_enum(c: &ast::StmtClassDef) -> bool {
+    let base = |e: &Expr| {
+        let name = match e {
+            Expr::Name(n) => n.id.as_str(),
+            Expr::Attribute(a) => a.attr.id.as_str(),
+            _ => return false,
+        };
+        matches!(name, "Enum" | "IntEnum" | "StrEnum")
+    };
+    let member = |s: &Stmt| match s {
+        Stmt::Assign(a) => inert(&a.value) || matches!(&*a.value, Expr::Call(c) if matches!(&*c.func, Expr::Name(n) if n.id.as_str() == "auto")),
+        Stmt::Pass(_) => true,
+        Stmt::Expr(e) => e.value.is_string_literal_expr(),
+        _ => false,
+    };
+    c.decorator_list.is_empty() && !c.bases().is_empty() && c.bases().iter().all(base) && c.keywords().is_empty() && c.body.iter().all(member)
 }
 
 /// The type a value shows, where it shows one: not of `None` or an empty
@@ -182,26 +245,63 @@ impl Reader {
         let mut refusals: Vec<(TextRange, &str, String)> = Vec::new();
 
         // the names the module binds, each with its annotation and value
-        let mut bound: Vec<(String, Option<&Expr>, Option<&Expr>, TextRange)> = Vec::new();
+        let mut bound: Vec<(String, Option<&Expr>, &Expr, TextRange)> = Vec::new();
         let mut defs: Vec<&ast::StmtFunctionDef> = Vec::new();
+        let mut enums: BTreeSet<String> = BTreeSet::new();
+        // every binding, to refuse a second of a name
+        let mut binds: Vec<(String, TextRange)> = Vec::new();
+        let unread = "what this runs at import is not read";
         for s in docstring_dropped(&body) {
             match s {
                 Stmt::Assign(a) => match &a.targets[..] {
-                    [Expr::Name(n)] => bound.push((n.id.to_string(), None, Some(&*a.value), a.range)),
-                    _ => refusals.push((a.range, "unsupported", "bind one name a statement".into())),
+                    [Expr::Name(n)] if inert(&a.value) => {
+                        binds.push((n.id.to_string(), a.range));
+                        bound.push((n.id.to_string(), None, &*a.value, a.range));
+                    }
+                    _ => refusals.push((a.range, "unsupported", format!("{unread}: bind one name to a value written out"))),
                 },
-                Stmt::AnnAssign(a) => {
-                    if let (Expr::Name(n), Some(v)) = (&*a.target, a.value.as_deref()) {
-                        bound.push((n.id.to_string(), Some(&*a.annotation), Some(v), a.range));
+                Stmt::AnnAssign(a) => match (&*a.target, a.value.as_deref()) {
+                    (_, None) => {}
+                    (Expr::Name(n), Some(v)) if inert(v) => {
+                        binds.push((n.id.to_string(), a.range));
+                        bound.push((n.id.to_string(), Some(&*a.annotation), v, a.range));
+                    }
+                    _ => refusals.push((a.range, "unsupported", format!("{unread}: bind one name to a value written out"))),
+                },
+                Stmt::FunctionDef(d) => {
+                    binds.push((d.name.id.to_string(), d.name.range));
+                    let defaults = d.parameters.iter_non_variadic_params().filter_map(|p| p.default.as_deref());
+                    if !d.decorator_list.is_empty() || !defaults.clone().all(inert) {
+                        let message = format!("{}: {unread}: a decorator or a default that calls", d.name.id);
+                        refusals.push((d.name.range, "unsupported", message));
+                    }
+                    defs.push(d);
+                }
+                Stmt::ClassDef(c) => {
+                    binds.push((c.name.id.to_string(), c.name.range));
+                    if is_enum(c) {
+                        enums.insert(c.name.id.to_string());
+                    } else {
+                        refusals.push((c.name.range, "unsupported", format!("{}: only an Enum class is read", c.name.id)));
                     }
                 }
-                Stmt::AugAssign(a) => refusals.push((a.range, "unsupported", "a name is bound once".into())),
-                Stmt::FunctionDef(d) => defs.push(d),
-                Stmt::Import(_) | Stmt::ImportFrom(_) | Stmt::ClassDef(_) | Stmt::Pass(_) => {}
-                Stmt::If(i) if is_main(&i.test) => {}
-                Stmt::Expr(e) if matches!(&*e.value, Expr::StringLiteral(_)) => {}
-                // every other statement is refused as what runs at import
-                _ => {}
+                Stmt::Import(i) => binds.extend(i.names.iter().map(|a| {
+                    let name = a.asname.as_ref().map_or_else(|| a.name.id.split('.').next().unwrap_or_default(), |n| n.id.as_str());
+                    (name.to_string(), a.range)
+                })),
+                Stmt::ImportFrom(i) => {
+                    binds.extend(i.names.iter().map(|a| (a.asname.as_ref().unwrap_or(&a.name).id.to_string(), a.range)))
+                }
+                Stmt::Pass(_) => {}
+                Stmt::If(i) if is_main(&i.test) && i.elif_else_clauses.is_empty() => {}
+                Stmt::Expr(e) if e.value.is_string_literal_expr() => {}
+                other => refusals.push((other.range(), "unsupported", unread.into())),
+            }
+        }
+        let mut seen = BTreeSet::new();
+        for (n, range) in &binds {
+            if !seen.insert(n) || n == "*" {
+                refusals.push((*range, "unsupported", format!("{n} is bound again: a module's names are bound once")));
             }
         }
         let names: BTreeSet<String> = bound.iter().map(|b| b.0.clone()).collect();
@@ -213,6 +313,14 @@ impl Reader {
         };
         let mut state = BTreeSet::new();
         for (d, u) in &uses {
+            for (range, why) in &u.hidden {
+                refusals.push((*range, "unsupported", format!("{}: {why}", d.name.id)));
+            }
+            let param = |n: &str| d.parameters.iter().any(|p| p.name().as_str() == n);
+            for n in u.assigned.iter().filter(|n| names.contains(*n) && !u.global.contains(*n) && !param(n)) {
+                let message = format!("{} assigns {n}, the module's name, without global {n}", d.name.id);
+                refusals.push((d.name.range, "unsupported", message));
+            }
             for n in u.assigned.iter().chain(&u.changed) {
                 if local(d, u, n) {
                     continue;
@@ -222,6 +330,12 @@ impl Reader {
                 } else {
                     let message = format!("{} changes {n}, which this module does not bind to a value", d.name.id);
                     refusals.push((d.name.range, "unsupported", message));
+                }
+            }
+            // a value that can change is state, however it is reached
+            for (n, _, value, _) in &bound {
+                if u.named.contains(n) && !local(d, u, n) && !written(value, true, &enums) {
+                    state.insert(n.clone());
                 }
             }
         }
@@ -241,13 +355,9 @@ impl Reader {
             loc: loc.clone(),
         };
         for var in &state {
-            let of: Vec<_> = bound.iter().filter(|b| &b.0 == var).collect();
-            let (_, annotation, value, range) = of[0];
-            let value = value.expect("bound to a value");
-            if of.len() > 1 {
-                refusals.push((of[1].3, "unsupported", format!("{var} is bound again: a state variable is bound once")));
-            }
-            if !fresh(value) {
+            let Some((_, annotation, value, range)) = bound.iter().find(|b| &b.0 == var) else { continue };
+            let value = *value;
+            if !written(value, false, &enums) {
                 let message = format!("{var} is state: its initial value is written out, as 0, [] or set()");
                 refusals.push((value.range(), "unsupported", message));
                 continue;
@@ -267,18 +377,20 @@ impl Reader {
             }
         }
 
-        // an action uses the state; a helper does not
+        // an action uses the state, or can fail and no function calls it; a
+        // helper, named with `_`, does neither alone
         let mut actions: BTreeSet<String> = BTreeSet::new();
         for (d, u) in &uses {
             let used: Vec<&String> = state.iter().filter(|n| u.named.contains(*n) && !local(d, u, n)).collect();
-            if used.is_empty() {
-                continue;
-            }
+            let name = d.name.id.to_string();
+            let called = uses.iter().any(|(_, other)| other.named.contains(&name));
             if d.name.id.starts_with('_') {
-                let message = format!("{} is a helper that uses {}: only an action may", d.name.id, used[0]);
-                refusals.push((d.name.range, "unsupported", message));
-            } else {
-                actions.insert(d.name.id.to_string());
+                if let Some(n) = used.first() {
+                    let message = format!("{name} is a helper that uses {n}: only an action may");
+                    refusals.push((d.name.range, "unsupported", message));
+                }
+            } else if !used.is_empty() || (u.fails && !called) {
+                actions.insert(name);
             }
         }
         let mut domains = Vec::new();
@@ -355,8 +467,6 @@ impl Reader {
         if spec.actions.is_empty() && refusals.is_empty() {
             refusals.push((Default::default(), "no-actions", format!("{name} has no function that uses a variable it changes")));
         }
-        // a function read as one called: what it lacks as such, an action need not have
-        self.program.diagnostics.retain(|d| !d.unit.as_ref().is_some_and(|u| actions.iter().any(|a| u == &format!("{module}.{a}"))));
         for (range, code, message) in refusals {
             let at = self.loc(file, range.start());
             self.diag(code, at, message, unit.clone());
