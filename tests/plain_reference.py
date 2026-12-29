@@ -48,9 +48,9 @@ def domain(hint) -> list:
     raise LookupError(hint)
 
 
-def encode(v, seen: dict[int, int]):
-    """A value as a key: which names share a list, set or dict is part of it."""
-    if isinstance(v, (list, set, dict)):
+def encode(v, seen: dict[int, int] | None):
+    """A value as a key; with ``seen``, which names share a list, set or dict is part of it."""
+    if seen is not None and isinstance(v, (list, set, dict)):
         if id(v) in seen:
             return ("ref", seen[id(v)])
         seen[id(v)] = len(seen)
@@ -63,8 +63,8 @@ def encode(v, seen: dict[int, int]):
     return (type(v).__name__, v)
 
 
-def key(state: dict):
-    seen: dict[int, int] = {}
+def key(state: dict, sharing: bool = True):
+    seen: dict[int, int] | None = {} if sharing else None
     return tuple((n, encode(v, seen)) for n, v in state.items())
 
 
@@ -88,6 +88,8 @@ def explore(source: str) -> tuple[str, str | None, int]:
         calls += [(f, args) for args in itertools.product(*values)]
     initial = copy.deepcopy({n: module[n] for n in data})
     seen = {key(initial)}
+    # what is counted: sharing changes what a later step does, not the values
+    values = {key(initial, False)}
     level, depth = [initial], 0
     while level:
         after_level = []
@@ -108,9 +110,10 @@ def explore(source: str) -> tuple[str, str | None, int]:
                     if len(seen) == MAX_STATES:
                         return "ERROR", "endless", MAX_STATES
                     seen.add(k)
+                    values.add(key(after, False))
                     after_level.append(copy.deepcopy(after))
         level = after_level
-    return "PASS", None, len(seen)
+    return "PASS", None, len(values)
 
 
 def differs(exe: str, path: Path) -> tuple[str | None, str]:
