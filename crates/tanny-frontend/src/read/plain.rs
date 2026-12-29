@@ -206,12 +206,18 @@ fn is_enum(c: &ast::StmtClassDef) -> bool {
         matches!(name, "Enum" | "IntEnum" | "StrEnum")
     };
     let member = |s: &Stmt| match s {
-        Stmt::Assign(a) => inert(&a.value) || matches!(&*a.value, Expr::Call(c) if matches!(&*c.func, Expr::Name(n) if n.id.as_str() == "auto")),
+        Stmt::Assign(a) => {
+            inert(&a.value) || matches!(&*a.value, Expr::Call(c) if matches!(&*c.func, Expr::Name(n) if n.id.as_str() == "auto"))
+        }
         Stmt::Pass(_) => true,
         Stmt::Expr(e) => e.value.is_string_literal_expr(),
         _ => false,
     };
-    c.decorator_list.is_empty() && !c.bases().is_empty() && c.bases().iter().all(base) && c.keywords().is_empty() && c.body.iter().all(member)
+    c.decorator_list.is_empty()
+        && !c.bases().is_empty()
+        && c.bases().iter().all(base)
+        && c.keywords().is_empty()
+        && c.body.iter().all(member)
 }
 
 /// The type a value shows, where it shows one: not of `None` or an empty
@@ -289,9 +295,7 @@ impl Reader {
                     let name = a.asname.as_ref().map_or_else(|| a.name.id.split('.').next().unwrap_or_default(), |n| n.id.as_str());
                     (name.to_string(), a.range)
                 })),
-                Stmt::ImportFrom(i) => {
-                    binds.extend(i.names.iter().map(|a| (a.asname.as_ref().unwrap_or(&a.name).id.to_string(), a.range)))
-                }
+                Stmt::ImportFrom(i) => binds.extend(i.names.iter().map(|a| (a.asname.as_ref().unwrap_or(&a.name).id.to_string(), a.range))),
                 Stmt::Pass(_) => {}
                 Stmt::If(i) if is_main(&i.test) && i.elif_else_clauses.is_empty() => {}
                 Stmt::Expr(e) if e.value.is_string_literal_expr() => {}
@@ -448,8 +452,7 @@ impl Reader {
             let locals: BTreeSet<String> = state.iter().filter(|n| !local(d, u, n)).cloned().collect();
             let mut body = d.body.to_vec();
             AsMethod { state: &locals }.visit_body(&mut body);
-            let writes: Vec<String> =
-                locals.iter().filter(|n| u.assigned.contains(*n) || u.changed.contains(*n)).cloned().collect();
+            let writes: Vec<String> = locals.iter().filter(|n| u.assigned.contains(*n) || u.changed.contains(*n)).cloned().collect();
             spec.actions.push(Action {
                 name: action,
                 params,
