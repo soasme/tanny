@@ -276,8 +276,8 @@ impl Reader {
                 },
                 Stmt::FunctionDef(d) => {
                     binds.push((d.name.id.to_string(), d.name.range));
-                    let defaults = d.parameters.iter_non_variadic_params().filter_map(|p| p.default.as_deref());
-                    if !d.decorator_list.is_empty() || !defaults.clone().all(inert) {
+                    let mut defaults = d.parameters.iter_non_variadic_params().filter_map(|p| p.default.as_deref());
+                    if !d.decorator_list.is_empty() || !defaults.all(inert) {
                         let message = format!("{}: {unread}: a decorator or a default that calls", d.name.id);
                         refusals.push((d.name.range, "unsupported", message));
                     }
