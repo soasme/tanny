@@ -45,7 +45,7 @@ one at a time, in any order, with any arguments of their domains, forever.
 | Constant | A module-level value that cannot change and that nothing rebinds. |
 | Initial state | The values the module binds, one state. |
 | Action | Every public module-level function. One that uses no state and whose hints give no values to call it with is not checked, with the warning `not-checked`. A name starting with `_` is a helper, which may not use state. |
-| Parameters | Every value of the hint: `bool`, `Literal[...]`, an `Enum`, and unions of them with `None`. Another type, `int` among them, is `ERROR missing-domain`. |
+| Parameters | Every value of the hint: `bool`, `Literal[...]`, and unions of them with `None`. Another type, `int` among them, is `ERROR missing-domain`. |
 | Types | From the initial value; a hint, `owner: str \| None = None`, says more. A `None`, or an empty collection, with no hint is an error. |
 | Step | What a call does. A call that changes no state is not a step: the early return of a guard. |
 | Failure | A reachable call that fails an `assert` or raises: `FAIL assertion`, with the calls that lead to it. |
@@ -60,8 +60,8 @@ that rejects a call returns early or lets its caller see the exception. A
 module that rejects by raising gets a `FAIL`, never a `PASS` of a program
 other than the one written.
 
-Module objects, as `bank = Bank()`, are not read yet: a class other than an
-`Enum` is `ERROR unsupported`.
+Classes, so `Enum`s and module objects as `bank = Bank()`, are not read yet:
+a class is `ERROR unsupported`.
 
 `--plain` is asked for, not guessed: a module with no `Model(...)` is
 checked today as having nothing to check, and helper modules are many.
@@ -75,8 +75,7 @@ method whose body is the function's, its names of state read as `self.name`
 and keeping their place in the source.
 
 The reading fails closed. What the module runs at import that it does not
-cover, a call, a loop, a second binding of a name, a decorator, a class
-other than an `Enum`, is `ERROR unsupported`, as is a function that reaches
+cover, a call, a loop, a second binding of a name, a decorator, a class, is `ERROR unsupported`, as is a function that reaches
 names by `globals()`, `exec` or `setattr`, or imports a module of the
 user's own, or assigns a module's name
 without `global`: a `PASS` is only of code Tanny read.

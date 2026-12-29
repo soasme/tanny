@@ -173,49 +173,19 @@ fn empty(c: &ast::ExprCall) -> bool {
 }
 
 /// Whether a value is written out, so that nothing else holds it; `whole`
-/// where nothing can change it either. `enums` are the module's.
-fn written(e: &Expr, whole: bool, enums: &BTreeSet<String>) -> bool {
-    let all = |xs: &[Expr]| xs.iter().all(|x| written(x, whole, enums));
+/// where nothing can change it either.
+fn written(e: &Expr, whole: bool) -> bool {
+    let all = |xs: &[Expr]| xs.iter().all(|x| written(x, whole));
     match e {
         Expr::NumberLiteral(_) | Expr::BooleanLiteral(_) | Expr::NoneLiteral(_) | Expr::StringLiteral(_) => true,
-        Expr::UnaryOp(u) => written(&u.operand, whole, enums),
+        Expr::UnaryOp(u) => written(&u.operand, whole),
         Expr::Tuple(t) => all(&t.elts),
-        Expr::Attribute(a) => matches!(&*a.value, Expr::Name(n) if enums.contains(n.id.as_str())),
         Expr::List(l) => !whole && all(&l.elts),
         Expr::Set(s) => !whole && all(&s.elts),
-        Expr::Dict(d) => {
-            !whole && d.items.iter().all(|i| i.key.as_ref().is_some_and(|k| written(k, true, enums)) && written(&i.value, false, enums))
-        }
+        Expr::Dict(d) => !whole && d.items.iter().all(|i| i.key.as_ref().is_some_and(|k| written(k, true)) && written(&i.value, false)),
         Expr::Call(c) => empty(c) && (!whole || matches!(&*c.func, Expr::Name(n) if n.id.as_str() == "frozenset")),
         _ => false,
     }
-}
-
-/// Whether a class is an `Enum` of values written out, which runs nothing
-/// else at import.
-fn is_enum(c: &ast::StmtClassDef, enums: &BTreeSet<String>) -> bool {
-    let base = |e: &Expr| {
-        let name = match e {
-            Expr::Name(n) => n.id.as_str(),
-            Expr::Attribute(a) => a.attr.id.as_str(),
-            _ => return false,
-        };
-        matches!(name, "Enum" | "IntEnum" | "StrEnum")
-    };
-    let member = |s: &Stmt| match s {
-        Stmt::Assign(a) => {
-            written(&a.value, true, enums)
-                || matches!(&*a.value, Expr::Call(c) if matches!(&*c.func, Expr::Name(n) if n.id.as_str() == "auto"))
-        }
-        Stmt::Pass(_) => true,
-        Stmt::Expr(e) => e.value.is_string_literal_expr(),
-        _ => false,
-    };
-    c.decorator_list.is_empty()
-        && !c.bases().is_empty()
-        && c.bases().iter().all(base)
-        && c.keywords().is_empty()
-        && c.body.iter().all(member)
 }
 
 /// The type a value shows, where it shows one: not of `None` or an empty
@@ -280,7 +250,6 @@ impl Reader {
         // the names the module binds, each with its annotation and value
         let mut bound: Vec<(String, Option<&Expr>, &Expr, TextRange)> = Vec::new();
         let mut defs: Vec<&ast::StmtFunctionDef> = Vec::new();
-        let mut enums: BTreeSet<String> = BTreeSet::new();
         // every binding, to refuse a second of a name
         let mut binds: Vec<(String, TextRange)> = Vec::new();
         let unread = "what this runs at import is not read";
@@ -305,7 +274,7 @@ impl Reader {
                 Stmt::FunctionDef(d) => {
                     binds.push((d.name.id.to_string(), d.name.range));
                     let mut defaults = d.parameters.iter_non_variadic_params().filter_map(|p| p.default.as_deref());
-                    if !d.decorator_list.is_empty() || !defaults.all(|e| written(e, true, &enums)) {
+                    if !d.decorator_list.is_empty() || !defaults.all(|e| written(e, true)) {
                         let message = format!("{}: {unread}: a decorator or a default that is not a value written out", d.name.id);
                         refusals.push((d.name.range, "unsupported", message));
                     }
@@ -313,11 +282,7 @@ impl Reader {
                 }
                 Stmt::ClassDef(c) => {
                     binds.push((c.name.id.to_string(), c.name.range));
-                    if is_enum(c, &enums) {
-                        enums.insert(c.name.id.to_string());
-                    } else {
-                        refusals.push((c.name.range, "unsupported", format!("{}: only an Enum class is read", c.name.id)));
-                    }
+                    refusals.push((c.name.range, "unsupported", format!("{}: classes are not read yet", c.name.id)));
                 }
                 Stmt::Import(i) if i.names.iter().any(|a| self.find_module(file, &a.name.id, 0).is_some()) => {
                     refusals.push((i.range, "unsupported", own.into()));
@@ -370,7 +335,7 @@ impl Reader {
             }
             // a value that can change is state, however it is reached
             for (n, _, value, _) in &bound {
-                if u.named.contains(n) && !local(d, u, n) && !written(value, true, &enums) {
+                if u.named.contains(n) && !local(d, u, n) && !written(value, true) {
                     state.insert(n.clone());
                 }
             }
@@ -393,7 +358,7 @@ impl Reader {
         for var in &state {
             let Some((_, annotation, value, range)) = bound.iter().find(|b| &b.0 == var) else { continue };
             let value = *value;
-            if !written(value, false, &enums) {
+            if !written(value, false) {
                 let message = format!("{var} is state: its initial value is written out, as 0, [] or set()");
                 refusals.push((value.range(), "unsupported", message));
                 continue;
@@ -401,11 +366,6 @@ impl Reader {
             let computed = self.value(file, value);
             let ty = match annotation {
                 Some(a) => self.ty(file, a),
-                // `Light.RED` is a Light
-                None if matches!(value, Expr::Attribute(_)) => match value {
-                    Expr::Attribute(a) => self.ty(file, &a.value),
-                    _ => unreachable!(),
-                },
                 None => computed.as_ref().ok().and_then(type_of).ok_or_else(|| "say its type, as x: int | None = None".into()),
             };
             match (ty, computed) {

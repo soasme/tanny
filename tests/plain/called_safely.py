@@ -9,7 +9,7 @@ from typing import Literal
 other = 0
 
 
-def inverse(k: Literal[0, 1]):
+def inverse(k: Literal[0, 1]) -> int:
     return 10 // k
 
 

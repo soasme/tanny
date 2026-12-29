@@ -416,9 +416,8 @@ calls that lead to it. Deadlock is not checked.
 - A helper a function calls has a type hint on each parameter and on what it
   returns.
 - An action's parameters take every value of their hint: `bool`, `Literal`,
-  an `Enum`, and unions of them with `None`.
-- A module binds names to values written out, defines functions and `Enum`
-  classes, and imports. Anything else it runs at import is `unsupported`, as
+  and unions of them with `None`.
+- A module binds names to values written out, defines functions, and imports. Anything else it runs at import is `unsupported`, as
   are imports of your own modules, module objects, decorators, a function that assigns a state name without
   `global`, and one that reaches names by `globals()`, `exec` or `setattr`.
 - A list, set or dict that two names share is refused, as everywhere.

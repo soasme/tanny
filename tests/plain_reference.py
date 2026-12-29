@@ -187,9 +187,9 @@ def module_of(rng: random.Random) -> str:
     if "xs" in names:
         out += ["def _add(into, k):", "    into.append(k)", "", ""]
     if "n" in names:
-        out += ["def twice(k: Literal[0, 1]):", "    return k + k", "", ""]
+        out += ["def twice(k: Literal[0, 1]) -> int:", "    return k + k", "", ""]
     if rng.random() < 0.04:
-        out += ["def quot(k: Literal[0, 1]):", "    return 2 // k", "", ""]
+        out += ["def quot(k: Literal[0, 1]) -> int:", "    return 2 // k", "", ""]
     for i in range(rng.randint(1, 3)):
         guards = [g for g in GUARDS if ok(g)]
         steps = [s for n in names for s in STEPS[n] if ok(s)]
