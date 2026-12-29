@@ -64,7 +64,8 @@ by the task and do not require repeated confirmation.
    that is not a timeout of a mutant built to be large.
    `make coverage` passes its floor.
 3. `make tla-oracle`: Manyan and TLC agree, every mutant is found.
-4. `make bench-check`, which times Tanny beside the last release: 0 worse. A
+4. `make bench-check`, which times Tanny beside the last release: 0 worse, run
+   in CI (`gh workflow run bench.yml --ref BRANCH`). A
    slower release, or new specs in `bench/`, is the maintainer's call; then
    `make bench` and commit the report.
 5. A command or flag three releases old drops `[experimental]`, in its
