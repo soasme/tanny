@@ -885,7 +885,8 @@ the check; its message has no `<file>:<line>`.
 Python shares a list, set or dict between the names that hold it, and Tanny
 copies values, so code where the difference could show is `unsupported`:
 keeping a second reference to one that is later changed in place, and changing
-what a loop iterates over. Store a copy, as `list(self.xs)`.
+what a loop iterates over. An item is never changed in place: write
+`x[k] = x[k] + ys` for `x[k] += ys`. Store a copy, as `list(self.xs)`.
 
 ## Diagnostics
 

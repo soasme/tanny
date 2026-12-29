@@ -113,7 +113,7 @@ fn unshared(value: &Expr, t: &Type) -> bool {
         Expr::DictComp(c) => item(&c.value),
         Expr::If(i) => unshared(&i.body, t) && unshared(&i.orelse, t),
         Expr::Named(_) => false,
-        value => !nested(t) && (is_fresh(value) || combined(value)),
+        value => !nested(t) && !own_call(value) && (is_fresh(value) || combined(value)),
     }
 }
 
@@ -127,6 +127,26 @@ fn combined(e: &Expr) -> bool {
 /// items nothing changes through it.
 fn copied(e: &Expr) -> Vec<String> {
     if root(e).is_some() { Vec::new() } else { held(e) }
+}
+
+/// Whether what `name` names, as `held` gives it, is a value of one of the
+/// variables in `changed`. `self` alone, or a property or method of it, may
+/// give any of them.
+fn reaches(spec: Option<&tanny_frontend::Spec>, name: &str, changed: &[String]) -> bool {
+    let Some(spec) = spec else { return false };
+    let attr = match name.strip_prefix("self.") {
+        Some(a) => a,
+        None if name == "self" => "",
+        None => return false,
+    };
+    let data = spec.variables.iter().any(|v| v.name == attr) || spec.constants.iter().any(|c| c.name == attr);
+    if data { changed.iter().any(|c| c == attr) } else { !changed.is_empty() }
+}
+
+/// Whether `e` calls a method of `self`.
+fn own_call(e: &Expr) -> bool {
+    matches!(e, Expr::Call(c) if matches!(&*c.func, Expr::Attribute(a)
+        if matches!(&*a.value, Expr::Name(n) if n.id.as_str() == "self")))
 }
 
 /// The names, and `self.x`, whose values what `e` gives may be or hold.
@@ -146,6 +166,9 @@ fn held(e: &Expr) -> Vec<String> {
         Expr::BinOp(b) => [copied(&b.left), copied(&b.right)].concat(),
         Expr::Named(n) => held(&n.value),
         Expr::Starred(x) => held(&x.value),
+        // a slice is a copy
+        Expr::Subscript(s) if matches!(&*s.slice, Expr::Slice(_)) => copied(&s.value),
+        Expr::Call(_) if own_call(e) => vec!["self".to_string()],
         Expr::Call(c) => match &*c.func {
             Expr::Name(n) if ["len", "sum", "min", "max", "any", "all", "abs", "int", "bool", "str", "range"].contains(&n.id.as_str()) => {
                 Vec::new()
@@ -169,26 +192,6 @@ fn share(cx: &mut Cx, value: &Expr, ty: &Type) {
         let held = held(value);
         cx.fresh.retain(|f| !held.contains(f));
     }
-}
-
-/// The variables of `spec` whose items `body` changes in place, as
-/// `self.x[k] += v` does a list.
-fn changed_items(spec: &tanny_frontend::Spec, body: &[Stmt]) -> Vec<String> {
-    let mut out = Vec::new();
-    for s in body {
-        match s {
-            Stmt::AugAssign(a) if a.target.is_subscript_expr() => out.extend(changed_fields(spec, std::slice::from_ref(s))),
-            Stmt::For(f) => out.extend(changed_items(spec, &f.body)),
-            Stmt::While(w) => out.extend(changed_items(spec, &w.body)),
-            Stmt::If(i) => {
-                out.extend(changed_items(spec, &i.body));
-                i.elif_else_clauses.iter().for_each(|c| out.extend(changed_items(spec, &c.body)));
-            }
-            _ => {}
-        }
-    }
-    out.retain(|n| spec.variables.iter().any(|v| &v.name == n && nested(&v.ty)));
-    out
 }
 
 /// The variables of `spec` whose values `body` changes in place.
@@ -250,23 +253,6 @@ fn root(e: &Expr) -> Option<String> {
         Expr::Attribute(a) => root(&a.value),
         Expr::Subscript(s) => root(&s.value),
         _ => None,
-    }
-}
-
-/// What a loop's iterable reads as it goes: `xs` of `xs`, `xs.items()` or
-/// `enumerate(xs)`. A copy, as `list(xs)`, is read once.
-fn iterated(e: &Expr) -> Vec<String> {
-    match e {
-        Expr::Call(c) => match &*c.func {
-            Expr::Attribute(a) if ["items", "keys", "values"].contains(&a.attr.id.as_str()) => iterated(&a.value),
-            Expr::Name(n) if ["enumerate", "zip", "reversed"].contains(&n.id.as_str()) => {
-                c.arguments.args.iter().flat_map(iterated).collect()
-            }
-            _ => Vec::new(),
-        },
-        // a slice is a copy
-        Expr::Subscript(s) if matches!(&*s.slice, Expr::Slice(_)) => Vec::new(),
-        e => root(e).into_iter().collect(),
     }
 }
 
@@ -389,17 +375,17 @@ impl<'p> T<'p> {
     /// any action's do.
     ///
     /// `item` is that `value` goes into the container `place` holds, through
-    /// which only `self.x[k] += v` changes it again.
+    /// which nothing changes it again.
     fn keeps(&self, cx: &Cx, place: &Place, item: bool, value: &Expr, ty: &Type) -> Result<()> {
         // `self.x = self.x` makes no second holder
         let same = !item && matches!(place, Place::State(f) if root(value).is_some_and(|v| v.strip_prefix("self.") == Some(f)));
         if same && value.is_attribute_expr() || unshared(value, ty) {
             return Ok(());
         }
-        let changed = |n: &str, by: &[String]| n.strip_prefix("self.").is_some_and(|n| by.iter().any(|c| c == n));
+        let changed = |n: &str, by: &[String]| reaches(cx.spec, n, by);
         let shows = match place {
             Place::Local(_) => held(value).iter().any(|n| changed(n, &cx.changes_here)),
-            Place::State(f) => match (value, !item || cx.changes_items.contains(f)) {
+            Place::State(f) => match (value, !item) {
                 // a local alone with its value, which holds nothing that changes
                 (Expr::Name(n), direct) if !nested(ty) && cx.fresh.iter().any(|x| x == n.id.as_str()) => {
                     direct && cx.changes_here.contains(f)
@@ -451,7 +437,6 @@ impl<'p> T<'p> {
             cx.changes_here = changed_fields(spec, body);
             let bodies = || spec.actions.iter().filter_map(|a| a.body.as_deref());
             cx.changes_ever = bodies().flat_map(|b| changed_fields(spec, b)).collect();
-            cx.changes_items = bodies().flat_map(|b| changed_items(spec, b)).collect();
         }
         self.block(cx, body, "st0")
     }
@@ -708,11 +693,10 @@ impl<'p> T<'p> {
                 });
                 let (value, ty) = self.expr(cx, &op)?;
                 if mutable(&ty) {
-                    // an item of a local may be held elsewhere too
-                    if let Expr::Subscript(sub) = &*a.target
-                        && let Place::Local(n) = self.place(cx, &sub.value)?
-                    {
-                        return Err(self.unsupported(cx, s, format!("{n}[...] is changed in place; assign it a copy with the change")));
+                    // items are never changed in place, so a copy of a
+                    // container may keep them
+                    if a.target.is_subscript_expr() {
+                        return Err(self.unsupported(cx, s, "an item is changed in place; assign it a new value, as xs[k] = xs[k] + ys"));
                     }
                     if let Expr::Name(_) | Expr::Attribute(_) = &*a.target {
                         let place = self.place(cx, &a.target)?;
@@ -928,14 +912,14 @@ impl<'p> T<'p> {
                 }
                 let (src, st) = self.expr(cx, &f.iter)?;
                 let changes = changed(&f.body);
-                let live = iterated(&f.iter);
-                if live.iter().any(|x| changes.contains(x)) {
+                let fields: Vec<String> = changes.iter().filter_map(|n| n.strip_prefix("self.")).map(String::from).collect();
+                if held(&f.iter).iter().any(|x| changes.contains(x) || reaches(cx.spec, x, &fields)) {
                     return Err(self.unsupported(cx, s, "the loop changes what it iterates over; iterate over a copy, as list(x)"));
                 }
                 let seq = self.as_seq(cx, &f.iter, &src, &st)?;
                 // the target keeps an element: of a display, a reference to
                 // what is written in it
-                if nested(&st) && live.is_empty() {
+                if nested(&st) && root(&f.iter).is_none() {
                     self.keeps(cx, &Place::Local(String::new()), false, &f.iter, &st)?;
                     share(cx, &f.iter, &st);
                 }

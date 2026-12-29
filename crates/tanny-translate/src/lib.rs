@@ -412,7 +412,6 @@ impl<'p> T<'p> {
             fresh: Vec::new(),
             changes_here: Vec::new(),
             changes_ever: Vec::new(),
-            changes_items: Vec::new(),
             primed: false,
             constant: false,
             fairness: false,

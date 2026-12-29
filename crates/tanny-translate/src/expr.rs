@@ -39,8 +39,6 @@ pub(crate) struct Cx<'a> {
     /// action of the specification does.
     pub changes_here: Vec<String>,
     pub changes_ever: Vec<String>,
-    /// Those whose items any action changes in place.
-    pub changes_items: Vec<String>,
     pub primed: bool,
     /// Where only constants and constant operators may stand (`Assume`).
     pub constant: bool,
