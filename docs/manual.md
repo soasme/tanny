@@ -386,6 +386,42 @@ refinements or `Cover`s, which are of behaviors, and the `PASS` says so
 to compare. The contract of a function calls are taken by is checked whole
 first, as without `--inductive`.
 
+#### Plain code
+
+`tanny check --plain FILE` checks a Python module that imports nothing from
+Temporal Typing, `[experimental]`:
+
+```python
+free = 2
+
+
+def take():
+    global free
+    if free == 0:
+        return
+    free -= 1
+    assert free >= 0
+```
+
+The module's values that can change are the state, and its public functions
+that use them, or that can fail and that no other function calls, are the
+actions. Tanny checks every state the calls reach, in any order, from the
+values the module binds. A call that changes nothing is not a step. A
+reachable `assert` that fails, or a `raise`, is `FAIL assertion`, with the
+calls that lead to it. Deadlock is not checked.
+
+- A state variable is bound once to a value written out, as `0`, `[]` or
+  `set()`. Its type is the value's, or its hint: `owner: str | None = None`.
+- An action's parameters take every value of their hint: `bool`, `Literal`,
+  an `Enum`, and unions of them with `None`.
+- A module binds names to values written out, defines functions and `Enum`
+  classes, and imports. Anything else it runs at import is `unsupported`, as
+  are module objects, decorators, a function that assigns a state name without
+  `global`, and one that reaches names by `globals()`, `exec` or `setattr`.
+- A list, set or dict that two names share is refused, as everywhere.
+
+[docs/plain.md](plain.md) gives the whole contract.
+
 ### `tanny translate`
 
 Emit the generated TLA⁺ modules and `Main.cfg` configuration for a single model:
@@ -1031,6 +1067,7 @@ operators are added. `--help` marks each with `[experimental]`. These are:
 
 - `tanny check --trace`
 - `tanny check --inductive`
+- `tanny check --plain`
 - `tanny check --timeout`
 - `tanny check --memory`
 - `tanny mutate`

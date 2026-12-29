@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Add `tanny check --plain`, experimental: check a Python module that imports nothing from Temporal Typing. Its values that can change are the state, its functions that use them the actions, and a reachable `assert` that fails, or a `raise`, is a `FAIL` with the calls that lead to it ([#33](https://github.com/soasme/tanny/issues/33)).
+
 ## 0.14.0
 
 - Fixed: wrong `PASS` in Python when two names share a list, set or dict, as two attributes do, in Tanny 0.13.0. Such code is now `unsupported`: keeping a second reference to one that is changed in place, and changing what a loop iterates over. Store a copy, as `list(self.xs)`. Behaviour change: `x[k] += ...` of a list, set or dict is refused too, though Tanny 0.13.0 checked it rightly where nothing shares the item; write `x[k] = x[k] + ...`.
