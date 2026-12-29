@@ -98,6 +98,8 @@ tanny check [OPTIONS] <PATHS>...
 | `--trace <FILE>` | *(none)* | Experimental. Check that a trace of the implementation, its states in `FILE`, is a behavior of each model, instead of checking the model: see [Trace validation](#trace-validation). Not with `--simulate`. |
 | `--strict` | `strict` of [`[tool.tanny]`](#configuration), else `false` | Where TLC's answer is not TLA⁺'s, check with TLA⁺'s: see [Strict answers](#strict-answers). |
 | `--inductive` | `false` | Experimental. Check that the invariants are inductive within the model's domains, instead of checking the reachable states: see [Inductive invariants](#inductive-invariants). Not with `--simulate` or `--trace`. |
+| `--timeout <SECONDS>` | *(none)* | Experimental. Stop each run of the checker after this many seconds: see [Time and memory limits](#time-and-memory-limits). |
+| `--memory <SIZE>` | *(none)* | Experimental. Stop each run of the checker when it holds this much memory, as `500M` or `2G`: see [Time and memory limits](#time-and-memory-limits). |
 
 Examples:
 
@@ -180,6 +182,21 @@ state N` is the trace's `loop`, `N - 1`.
 | a model value, `Proc('p1')` | its name, `"p1"` |
 | `None` | `{"tag": "None", "value": {}}`, as Quint's |
 | a value of a union type, `int \| None` | the value as its own type gives it |
+
+#### Time and memory limits
+
+`--timeout` and `--memory` bound a check that may be too large, as in CI:
+
+```sh
+tanny check --timeout 600 --memory 3G specs/
+```
+
+A model stopped at a limit has no verdict: `ERROR` with the kind `timeout`
+or `memory`, and exit code `2`. Each limit holds for one run of the checker,
+and a model may take more than one, as a function's contract and then the
+model that calls it. A size is bytes, or a whole number with `K`, `M` or
+`G`, of 1024. To look for a violation in a model too large to check whole,
+see [Simulation](#simulation).
 
 #### Simulation
 
@@ -862,6 +879,8 @@ same as `at`, of the verdict and of each step.
 ### `ERROR`
 
 The model could not be checked. The output shows `ERROR <file>::<model>  <kind>: <file>:<line>: <message>`.
+The kind `timeout` or `memory` means a [limit](#time-and-memory-limits) stopped
+the check; its message has no `<file>:<line>`.
 
 ## Diagnostics
 
@@ -1010,6 +1029,8 @@ operators are added. `--help` marks each with `[experimental]`. These are:
 - `tanny check --seed`
 - `tanny check --trace`
 - `tanny check --inductive`
+- `tanny check --timeout`
+- `tanny check --memory`
 - `tanny mutate`
 - `tanny lsp`
 

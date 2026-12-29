@@ -48,7 +48,3 @@ The same coverage for TypeScript.
 ## 5. Proofs
 
 Later, proofs through Manyan's Lean prover, with nothing outside Lean.
-
-## 6. Manyan 0.33.x
-
-Move to Manyan 0.33.x ([#24](https://github.com/soasme/tanny/issues/24)).

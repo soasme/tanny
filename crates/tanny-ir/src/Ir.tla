@@ -69,8 +69,11 @@ RECURSIVE IrSum(_)
 IrSum(s) == IF s = <<>> THEN 0 ELSE Head(s) + IrSum(Tail(s))
 IrSeqMin(s) == IF Len(s) = 0 THEN IrFail("min of an empty sequence") ELSE CHOOSE x \in IrElems(s) : \A y \in IrElems(s) : x <= y
 IrSeqMax(s) == IF Len(s) = 0 THEN IrFail("max of an empty sequence") ELSE CHOOSE x \in IrElems(s) : \A y \in IrElems(s) : x >= y
-RECURSIVE IrFold(_, _, _)
-IrFold(s, acc, F(_, _)) == IF s = <<>> THEN acc ELSE IrFold(Tail(s), F(acc, Head(s)), F)
+\* SANY takes no operator parameter under RECURSIVE: the recursion is inside
+IrFold(s, acc, F(_, _)) ==
+    LET RECURSIVE Go(_, _)
+        Go(t, a) == IF t = <<>> THEN a ELSE Go(Tail(t), F(a, Head(t)))
+    IN Go(s, acc)
 
 \* sets
 RECURSIVE IrSetSum(_)

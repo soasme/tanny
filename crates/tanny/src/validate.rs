@@ -6,11 +6,11 @@
 
 use std::path::Path;
 
-use manyan::{Options, Value as Tla};
+use manyan::{Options, Status, Value as Tla};
 use serde_json::{Map, Value as Json, json};
 use tanny_ir::ir::Value as Ir;
 
-use crate::check::{Job, TRACE, Verdict, domain, judge, run_with, steps, trace};
+use crate::check::{Job, TRACE, Verdict, domain, judge, limit, run_with, steps, trace};
 
 /// Each state of the trace: the index of each variable it names, in
 /// `Job::variables`, and its value.
@@ -48,7 +48,7 @@ pub(crate) fn validated(v: &mut Verdict, t: &Job, path: &Path) {
         .filter(|l| !["INVARIANT", "PROPERTY", "CONSTRAINT", "ACTION_CONSTRAINT", "SYMMETRY"].iter().any(|k| l.starts_with(k)))
         .map(|l| format!("{l}\n"))
         .collect();
-    let options = Options { check_deadlock: false, validate_trace: Some(itf), strict: t.strict, ..Options::default() };
+    let options = Options { check_deadlock: false, validate_trace: Some(itf), ..t.options() };
     let o = match run_with(&job, &options) {
         Ok(o) => o,
         Err(e) => {
@@ -57,6 +57,11 @@ pub(crate) fn validated(v: &mut Verdict, t: &Job, path: &Path) {
             return;
         }
     };
+    match o.status {
+        Status::Timeout => return limit(v, &o, "timeout"),
+        Status::Memory => return limit(v, &o, "memory"),
+        _ => {}
+    }
     let n = states.len();
     let shown = |i: usize| -> String {
         states[i].iter().map(|(j, x)| format!("{}={}", t.variables[*j].0, t.show.var(*j, x))).collect::<Vec<_>>().join(", ")
