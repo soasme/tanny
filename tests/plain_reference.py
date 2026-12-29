@@ -152,11 +152,13 @@ HINTS = {"xs": "list[int]", "s": "set[int]", "who": "int | None"}
 STEPS = {
     "n": ["n += 1", "n -= 1", "n = k", "n = len(xs)", "n = len(s)"],
     "flag": ["flag = not flag", "flag = k == 1"],
-    "xs": ["xs.append(k)", "xs.pop()", "xs = []", "xs = ys", "xs = list(ys)", "_add(xs, k)", "zs = xs\n    zs.append(k)", "xs[0] = k"],
-    "ys": ["ys.append(k)", "ys = [k]", "ys = xs", "ys.remove(k)", "ys = xs + [k]"],
-    "s": ["s.add(k)", "s.discard(k)", "s = set()", "t = s\n    t.add(k)", "s = {*s, k}"],
+    "xs": ["xs.append(k)", "xs.pop()", "xs = []", "xs = list(ys)", "xs[0] = k"],
+    "ys": ["ys.append(k)", "ys = [k]", "ys = xs + [k]"],
+    "s": ["s.add(k)", "s.discard(k)", "s = set()", "s = {*s, k}"],
     "who": ["who = k", "who = None"],
 }
+# what shares a value, chosen rarely: Tanny mostly refuses it
+SHARING = ["xs = ys", "ys = xs", "_add(xs, k)", "zs = xs\n    zs.append(k)", "t = s\n    t.add(k)"]
 GUARDS = ["n >= 2", "n < 0", "flag", "not flag", "len(xs) >= 2", "len(ys) >= 2", "k in s", "who is None", "who == k", "not xs", "len(s) >= 2"]
 CHECKS = ["n <= 1", "n >= 0", "len(xs) <= 1", "len(ys) <= 2", "len(s) <= 1", "xs != ys", "who != 1", "n != 2 or flag"]
 HAZARDS = ["zs = xs", "xs.append(0)", "s.add(1)", "for i in (1,):\n    n = i", "if True:\n    flag = True", "del flag", "n = 1", "zs = ys"]
@@ -172,24 +174,25 @@ def module_of(rng: random.Random) -> str:
     ok = lambda text: all(n in names for n in body_uses([text]))
     head = ["from typing import Literal", ""]
     head += [f"{n}: {HINTS[n]} = {VALUES[n]}" if n in HINTS else f"{n} = {VALUES[n]}" for n in names]
-    if rng.random() < 0.08 and (hazards := [h for h in HAZARDS if ok(h)]):
+    if rng.random() < 0.05 and (hazards := [h for h in HAZARDS if ok(h)]):
         head.append(rng.choice(hazards))
     out = head + ["", ""]
-    if any("_add" in s for n in names for s in STEPS[n]):
+    if "xs" in names:
         out += ["def _add(into, k):", "    into.append(k)", "", ""]
     for i in range(rng.randint(1, 3)):
         guards = [g for g in GUARDS if ok(g)]
         steps = [s for n in names for s in STEPS[n] if ok(s)]
+        shared = [s for s in SHARING if ok(s)]
         checks = [c for c in CHECKS if ok(c)]
         lines = []
         if guards and rng.random() < 0.9:
             lines += [f"if {rng.choice(guards)}:", "    " + rng.choice(["return", "return", "return", "raise ValueError"])]
-        lines += [rng.choice(steps) for _ in range(rng.randint(1, 3))]
+        lines += [rng.choice(shared if shared and rng.random() < 0.06 else steps) for _ in range(rng.randint(1, 3))]
         if checks and rng.random() < 0.35:
             lines.append(f"assert {rng.choice(checks)}")
         text = "\n    ".join(lines)
         written = [n for n in names if re.search(rf"(^|\n)\s*{n}\s*([-+]?=)[^=]", text)]
-        if written and rng.random() < 0.95:
+        if written and rng.random() < 0.98:
             text = f"global {', '.join(written)}\n    {text}"
         out += [f"def act{i}(k: Literal[0, 1]):", f"    {text}", "", ""]
     return "\n".join(out)
@@ -228,6 +231,8 @@ def main() -> int:
     print(f"{len(models)} models, {args.runs} random modules, {bad} differ")
     # a run that only refuses or only passes would say nothing
     few = [v for v in ("PASS", "FAIL") if sum(n for k, n in tally.items() if k.startswith(v)) < args.runs // 10]
+    if sum(n for k, n in tally.items() if k.startswith("ERROR")) > args.runs // 4:
+        few.append("real checks")
     if few:
         print(f"too few {' and '.join(few)}")
     return 1 if bad or few else 0
