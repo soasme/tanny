@@ -3,7 +3,7 @@
 ## 0.14.0
 
 - Fixed: wrong `PASS` in Python when two names share a list, set or dict, as two attributes do, in Tanny 0.13.0. Such code is now `unsupported`: keeping a second reference to one that is changed in place, and changing what a loop iterates over. Store a copy, as `list(self.xs)`. Behaviour change: `x[k] += ...` of a list, set or dict is refused too, though Tanny 0.13.0 checked it rightly where nothing shares the item; write `x[k] = x[k] + ...`.
-- Known issue: a TypeScript file checked with temporal-typing 0.13.0 has the same fault, in its front-end ([temporal-typing#15](https://github.com/soasme/temporal-typing/issues/15)).
+- TypeScript files had the same fault, in the front-end of temporal-typing 0.13.0 ([temporal-typing#15](https://github.com/soasme/temporal-typing/issues/15)). It is fixed in temporal-typing 0.13.1: upgrade to it.
 - Move to Manyan 0.35.2, from 0.29.2 in Tanny 0.13.0. It links `manyan` and `manyan-sys` 0.35.2 exactly, and not a later one, as the libraries of 0.36.x and 0.38.0 check some models up to 6 times slower ([manyan#1697](https://github.com/soasme/manyan/issues/1697)). The verdicts and state counts of the pinned suite's examples and `tests/regress` are those of Tanny 0.13.0.
 - Fix a declaration in the TLA⁺ prelude of Temporal IR documents, TypeScript's among them, that SANY rejects.
 - `tanny check --simulate`, `--depth`, `--seed` and `--itf` are no longer experimental.
