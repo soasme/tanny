@@ -238,6 +238,16 @@ fn type_of(v: &Value) -> Option<Type> {
     })
 }
 
+/// A parameter of integers or of strings written out is used as one in the
+/// body, as `k + 1`; its domain is still the values written.
+fn widened(ty: Type) -> Type {
+    match &ty {
+        Type::Literal(values) if values.iter().all(|v| matches!(v, Value::Int(_))) => Type::Int,
+        Type::Literal(values) if values.iter().all(|v| matches!(v, Value::Str(_))) => Type::Str,
+        _ => ty,
+    }
+}
+
 impl Reader {
     /// Whether an import names a module of the user's own.
     fn own_import(&self, file: usize, i: &ast::StmtImportFrom) -> bool {
@@ -391,6 +401,11 @@ impl Reader {
             let computed = self.value(file, value);
             let ty = match annotation {
                 Some(a) => self.ty(file, a),
+                // `Light.RED` is a Light
+                None if matches!(value, Expr::Attribute(_)) => match value {
+                    Expr::Attribute(a) => self.ty(file, &a.value),
+                    _ => unreachable!(),
+                },
                 None => computed.as_ref().ok().and_then(type_of).ok_or_else(|| "say its type, as x: int | None = None".into()),
             };
             match (ty, computed) {
@@ -472,7 +487,7 @@ impl Reader {
                     }
                 }
                 let written = self.files[file].source[ann.range()].to_string();
-                params.push(Param { name: param, ty, written });
+                params.push(Param { name: param, ty: widened(ty), written });
             }
             let returns = match d.returns.as_deref() {
                 Some(r) => self.ty(file, r).unwrap_or(Type::Var("_".into())),

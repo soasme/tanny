@@ -7,7 +7,7 @@ Expected:
 n = 0
 
 
-def _next(value):
+def _next(value: int) -> int:
     return (value + 1) % 3
 
 

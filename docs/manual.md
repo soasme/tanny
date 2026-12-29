@@ -413,6 +413,8 @@ calls that lead to it. Deadlock is not checked.
 
 - A state variable is bound once to a value written out, as `0`, `[]` or
   `set()`. Its type is the value's, or its hint: `owner: str | None = None`.
+- A helper a function calls has a type hint on each parameter and on what it
+  returns.
 - An action's parameters take every value of their hint: `bool`, `Literal`,
   an `Enum`, and unions of them with `None`.
 - A module binds names to values written out, defines functions and `Enum`

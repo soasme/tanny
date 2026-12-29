@@ -178,7 +178,7 @@ def body_uses(lines: list[str]) -> list[str]:
 
 def module_of(rng: random.Random) -> str:
     names = rng.sample(list(VALUES), rng.randint(2, 4))
-    ok = lambda text: all(n in names for n in body_uses([text]))
+    ok = lambda text: all(n in names for n in body_uses([text])) and ("_size" not in text or "xs" in names)
     head = ["from typing import Literal", ""]
     head += [f"{n}: {HINTS[n]} = {VALUES[n]}" if n in HINTS else f"{n} = {VALUES[n]}" for n in names]
     if rng.random() < 0.05 and (hazards := [h for h in HAZARDS if ok(h)]):
@@ -186,7 +186,6 @@ def module_of(rng: random.Random) -> str:
     out = head + ["", ""]
     if "xs" in names:
         out += ["def _add(into, k):", "    into.append(k)", "", ""]
-        out += ["def _size(into=xs):", "    return len(into)", "", ""]
     if "n" in names:
         out += ["def twice(k: Literal[0, 1]):", "    return k + k", "", ""]
     if rng.random() < 0.04:
@@ -207,6 +206,8 @@ def module_of(rng: random.Random) -> str:
         if written and rng.random() < 0.98:
             text = f"global {', '.join(written)}\n    {text}"
         out += [f"def act{i}(k: Literal[0, 1]):", f"    {text}", "", ""]
+    if "_size()" in "\n".join(out):
+        out[2 + len(head):2 + len(head)] = ["def _size(into=xs):", "    return len(into)", "", ""]
     return "\n".join(out)
 
 
