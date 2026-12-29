@@ -228,7 +228,7 @@ pub(crate) fn verdict(doc: &Document, model: &Model, search: &Search) -> Verdict
         let domains = c.domains.iter().filter(|(k, _)| k != "return").map(|(k, vs)| (format!("{}.{k}", f.name), vs.clone())).collect();
         let contract = Model { spec: None, contract: Some(f.qualname.clone()), domains, by_contract: Vec::new(), ..model.clone() };
         match translated(doc, &contract) {
-            Ok(t) => judged(&mut v, &job(doc, &contract, t, search.strict), &search.every()),
+            Ok(t) => judged(&mut v, &job(doc, &contract, t, &search.options), &search.every()),
             Err((code, detail)) => (v.kind, v.detail) = (Some(code), detail),
         }
         if v.verdict != "PASS" {
@@ -244,7 +244,7 @@ pub(crate) fn verdict(doc: &Document, model: &Model, search: &Search) -> Verdict
             return v;
         }
     };
-    let mut job = job(doc, model, t, search.strict);
+    let mut job = job(doc, model, t, &search.options);
     job.by_contract =
         model.by_contract.iter().filter(|c| doc.function(&c.function).is_some_and(|f| !f.opaque)).map(|c| c.function.clone()).collect();
     judged(&mut v, &job, search);
@@ -252,7 +252,7 @@ pub(crate) fn verdict(doc: &Document, model: &Model, search: &Search) -> Verdict
 }
 
 /// What a check of the model runs, and how it shows what it finds.
-fn job(doc: &Document, model: &Model, t: tanny_ir::Translation, strict: bool) -> Job {
+fn job(doc: &Document, model: &Model, t: tanny_ir::Translation, options: &manyan::Options) -> Job {
     let show = IrShow {
         language: doc.language,
         types: t.variables.iter().map(|(_, _, ty)| ty.clone()).collect(),
@@ -274,7 +274,7 @@ fn job(doc: &Document, model: &Model, t: tanny_ir::Translation, strict: bool) ->
         modules: t.modules,
         cfg: t.cfg,
         check_deadlock: t.check_deadlock,
-        strict,
+        options: options.clone(),
         obligations: t.obligations,
         actions: t.actions,
         prelude: ("Ir", tanny_ir::PRELUDE),

@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::rc::Rc;
+use std::time::Duration;
 
 use manyan::{Options, Status, Value as Tla};
 use serde::{Deserialize, Serialize};
@@ -185,8 +186,9 @@ pub struct Search {
     pub simulate: Option<manyan::Simulate>,
     pub trace: Option<PathBuf>,
     pub inductive: bool,
-    /// Where TLC's answer is not TLA⁺'s, TLA⁺'s: Manyan's `-strict`.
-    pub strict: bool,
+    /// What every Manyan run of a check takes: `strict`, `timeout` and
+    /// `memory`.
+    pub options: Options,
 }
 
 impl Search {
@@ -216,14 +218,22 @@ impl Search {
     }
 
     /// Whether Manyan answers as TLA⁺ defines, where `strict`.
-    pub fn strictly(self, strict: bool) -> Search {
-        Search { strict, ..self }
+    pub fn strictly(mut self, strict: bool) -> Search {
+        self.options.strict = strict;
+        self
+    }
+
+    /// Where each run of Manyan stops: after `seconds`, or holding `bytes`.
+    pub fn limited(mut self, seconds: Option<u64>, bytes: Option<u64>) -> Search {
+        self.options.timeout = seconds.map(Duration::from_secs);
+        self.options.memory = bytes;
+        self
     }
 
     /// Every state: a function's contract is checked so, simulating,
     /// validating a trace, checking induction or not.
     pub(crate) fn every(&self) -> Search {
-        Search { workers: self.workers, strict: self.strict, ..Search::default() }
+        Search { workers: self.workers, options: self.options.clone(), ..Search::default() }
     }
 }
 
@@ -260,7 +270,8 @@ pub fn check(args: &CheckArgs) -> ExitCode {
     let search = Search::simulating(args.workers, args.simulate, args.depth, args.seed)
         .validating(args.trace.clone())
         .inducting(args.inductive)
-        .strictly(args.strict);
+        .strictly(args.strict)
+        .limited(args.timeout, args.memory);
     let report = check_report(&args.paths, &args.root, &args.model, &search, |v| {
         if !args.json && !(args.quiet && v.verdict == "PASS") {
             println!("{}", v.line());
@@ -426,7 +437,7 @@ pub(crate) fn verdict(program: &Program, model: &Model, search: &Search) -> Verd
     for q in &model.by_contract {
         let contract = Model { unit: Some(tanny_frontend::Unit::Contract(q.clone())), by_contract: Vec::new(), ..model.clone() };
         match tanny_translate::translate(program, &contract) {
-            Ok(t) => judged(&mut v, &Job::python(t, program, &contract, search.strict), &search.every()),
+            Ok(t) => judged(&mut v, &Job::python(t, program, &contract, &search.options), &search.every()),
             Err(tanny_translate::Error::User { code, loc, message }) => {
                 v.kind = Some(code.into());
                 v.detail = format!("{}:{}: {message}", relative(&loc.path), loc.line);
@@ -438,7 +449,7 @@ pub(crate) fn verdict(program: &Program, model: &Model, search: &Search) -> Verd
         (v.verdict, v.detail, v.checked) = ("ERROR", String::new(), None);
         v.warnings.retain(|w| !["never-taken", "never-run"].contains(&w.as_str()));
     }
-    let mut job = Job::python(t, program, model, search.strict);
+    let mut job = Job::python(t, program, model, &search.options);
     job.by_contract = model.by_contract.clone();
     job.marked = tanny_translate::translate_marked(program, model)
         .ok()
@@ -454,8 +465,8 @@ pub(crate) struct Job {
     pub modules: Vec<(String, String)>,
     pub cfg: String,
     pub check_deadlock: bool,
-    /// Whether Manyan answers as TLA⁺ defines (`--strict`), not as TLC does.
-    pub strict: bool,
+    /// The search's `Search::options`.
+    pub options: Options,
     pub obligations: Vec<(String, Obligation)>,
     /// Each action's operator name and source name.
     pub actions: Vec<(String, String)>,
@@ -591,7 +602,7 @@ fn fits(ty: &Type, v: &tanny_ir::ir::Value) -> bool {
 }
 
 impl Job {
-    fn python(t: Translation, program: &Program, model: &Model, strict: bool) -> Job {
+    fn python(t: Translation, program: &Program, model: &Model, options: &Options) -> Job {
         let spec = match &model.unit {
             Some(tanny_frontend::Unit::Spec(q)) => program.spec(q),
             _ => None,
@@ -605,7 +616,7 @@ impl Job {
             modules: t.modules.clone(),
             cfg: t.cfg.clone(),
             check_deadlock: t.check_deadlock,
-            strict,
+            options: options.clone(),
             obligations: t.obligations.clone(),
             actions: t.actions.clone(),
             prelude: ("Py", PRELUDE),
@@ -635,6 +646,13 @@ impl Job {
     }
 }
 
+impl Job {
+    /// Manyan's options for a run of this job.
+    pub(crate) fn options(&self) -> Options {
+        Options { check_deadlock: self.check_deadlock, ..self.options.clone() }
+    }
+}
+
 /// Run the job and give the verdict it finds.
 pub(crate) fn judged(v: &mut Verdict, t: &Job, search: &Search) {
     if let Some(sim) = &search.simulate {
@@ -649,7 +667,13 @@ pub(crate) fn judged(v: &mut Verdict, t: &Job, search: &Search) {
     let workers = search.workers;
     // the run that marks what it reaches: a Cover is checked only there
     let (outcome, seen) = match taken_job(t).map(|job| run(&job, workers)) {
-        Some(Ok(o)) if !t.covers.is_empty() || matches!(o.status, Status::Ok | Status::Safety | Status::Liveness | Status::Deadlock) => {
+        Some(Ok(o))
+            if !t.covers.is_empty()
+                || matches!(
+                    o.status,
+                    Status::Ok | Status::Safety | Status::Liveness | Status::Deadlock | Status::Timeout | Status::Memory
+                ) =>
+        {
             let seen = (printed(&o.output, "tanny-taken"), printed(&o.output, "tanny-run"), printed(&o.output, "tanny-cover"));
             (Ok(o), Some(seen))
         }
@@ -842,7 +866,7 @@ fn inductive(v: &mut Verdict, t: &Job, workers: u32) {
 fn simulated(v: &mut Verdict, t: &Job, sim: &manyan::Simulate) {
     let mut job = t.clone();
     job.cfg = t.cfg.lines().filter(|l| !l.starts_with("PROPERTY")).map(|l| format!("{l}\n")).collect();
-    let options = Options { check_deadlock: t.check_deadlock, simulate: Some(sim.clone()), strict: t.strict, ..Options::default() };
+    let options = Options { simulate: Some(sim.clone()), ..t.options() };
     match run_with(&job, &options) {
         Ok(o) => judge(v, &job, &o),
         Err(e) => {
@@ -874,7 +898,7 @@ fn simulated(v: &mut Verdict, t: &Job, sim: &manyan::Simulate) {
 }
 
 fn run(t: &Job, workers: u32) -> Result<manyan::Outcome, String> {
-    run_with(t, &Options { check_deadlock: t.check_deadlock, workers, strict: t.strict, ..Options::default() })
+    run_with(t, &Options { workers, ..t.options() })
 }
 
 pub(crate) fn run_with(t: &Job, options: &Options) -> Result<manyan::Outcome, String> {
@@ -1165,6 +1189,8 @@ pub(crate) fn judge(v: &mut Verdict, t: &Job, o: &manyan::Outcome) {
             }
         }
         Status::Deadlock => fail(v, "deadlock", String::new(), "no action is enabled".into()),
+        Status::Timeout => limit(v, o, "timeout"),
+        Status::Memory => limit(v, o, "memory"),
         _ => match (undetermined(t, &o.output), unstarted(t, &o.output)) {
             (Some(vars), _) => undetermined_error(v, t, o, &vars),
             (None, Some(x)) => {
@@ -1254,6 +1280,13 @@ fn tagged(v: &mut Verdict, m: &[String]) {
     let detail = m.get(2).cloned().unwrap_or_default();
     v.name = Some(m.get(1).cloned().unwrap_or_default());
     v.detail = if m[0] == "assertion" { format!("assert at line {detail}") } else { detail };
+}
+
+/// A run stopped at `--timeout` or `--memory`: no verdict.
+pub(crate) fn limit(v: &mut Verdict, o: &manyan::Outcome, kind: &str) {
+    v.verdict = "ERROR";
+    v.kind = Some(kind.into());
+    v.detail = o.error.clone().unwrap_or_default().trim().to_string();
 }
 
 /// Manyan's error: an integer past its bound, or a translation it refused.

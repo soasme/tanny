@@ -123,6 +123,25 @@ pub struct CheckArgs {
     /// semantics Manyan ships decides it: integers go on past 2**31 - 1, to 480 bits.
     #[arg(long)]
     pub strict: bool,
+    /// [experimental] Stop each run of the checker after this many seconds,
+    /// with ERROR timeout.
+    #[arg(long, value_name = "SECONDS", value_parser = clap::value_parser!(u64).range(1..))]
+    pub timeout: Option<u64>,
+    /// [experimental] Stop each run of the checker when it holds this much
+    /// memory, as 500M or 2G, with ERROR memory.
+    #[arg(long, value_name = "SIZE", value_parser = size)]
+    pub memory: Option<u64>,
+}
+
+/// A size in bytes: a whole number with K, M or G, of 1024, or bytes.
+fn size(text: &str) -> Result<u64, String> {
+    let (digits, unit) = match text.char_indices().last() {
+        Some((i, 'K' | 'k')) => (&text[..i], 1 << 10),
+        Some((i, 'M' | 'm')) => (&text[..i], 1 << 20),
+        Some((i, 'G' | 'g')) => (&text[..i], 1 << 30),
+        _ => (text, 1),
+    };
+    digits.parse().ok().and_then(|n: u64| n.checked_mul(unit)).filter(|&n| n > 0).ok_or_else(|| "a size is as 500M or 2G".into())
 }
 
 #[derive(Debug, Args)]
