@@ -35,6 +35,8 @@ pub(crate) struct Cx<'a> {
     /// The locals that hold a value nothing else holds, on every path here:
     /// only these may change in place (checker.md §4.3).
     pub fresh: Vec<String>,
+    /// Whether the body changes something in place anywhere.
+    pub mutates: bool,
     pub primed: bool,
     /// Where only constants and constant operators may stand (`Assume`).
     pub constant: bool,

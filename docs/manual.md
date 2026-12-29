@@ -882,6 +882,12 @@ The model could not be checked. The output shows `ERROR <file>::<model>  <kind>:
 The kind `timeout` or `memory` means a [limit](#time-and-memory-limits) stopped
 the check; its message has no `<file>:<line>`.
 
+Python shares a list, set or dict between the names that hold it, and Tanny
+copies values, so code where the difference could show is `unsupported`:
+storing one into the state or a container while something else holds it,
+keeping a reference to one in a body that changes something in place, and
+changing what a loop iterates over. Store a copy, as `list(self.xs)`.
+
 ## Diagnostics
 
 Diagnostics are reported either as an `ERROR` verdict's `kind` or in a verdict's `warnings` list.
