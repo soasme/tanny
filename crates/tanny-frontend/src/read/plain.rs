@@ -471,6 +471,11 @@ impl Reader {
                 loc: self.loc(file, d.name.range.start()),
             });
         }
+        // and so are those of the functions an action calls
+        let prefix = format!("{module}.");
+        for f in self.program.functions.iter_mut().filter(|f| f.qualname.starts_with(&prefix)) {
+            f.params.iter_mut().for_each(|p| p.ty = widened(p.ty.clone()));
+        }
         if spec.actions.is_empty() && refusals.is_empty() {
             refusals.push((Default::default(), "no-actions", format!("{name} has no function that uses a variable it changes")));
         }
