@@ -2,8 +2,8 @@
 
 ## 0.14.0
 
-- Move to Manyan 0.38.0, from 0.32.2, which splits the checker into a library and a command; Tanny uses the library. The verdicts and state counts of the pinned suite's examples and `tests/regress` are those of Tanny 0.13.0.
-- Fix a declaration in the TLA⁺ prelude of Temporal IR documents, TypeScript's among them, that SANY rejects, as Manyan 0.38.0 does.
+- Move to Manyan 0.35.2, from 0.29.2 in Tanny 0.13.0. Not a later one, as from 0.36.0 its library checks some models up to 6 times slower ([manyan#1697](https://github.com/soasme/manyan/issues/1697)). The verdicts and state counts of the pinned suite's examples and `tests/regress` are those of Tanny 0.13.0.
+- Fix a declaration in the TLA⁺ prelude of Temporal IR documents, TypeScript's among them, that SANY rejects.
 - `tanny check --simulate`, `--depth`, `--seed` and `--itf` are no longer experimental.
 - Add `tanny check --timeout` and `--memory`, experimental: a model stopped at a limit is `ERROR timeout` or `ERROR memory`, with no verdict.
 
