@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: wrong `PASS` when two names share a list, set or dict, as two attributes do; such code is now refused, as is `x[k] += ...` of a list, set or dict. This covers Python; the TypeScript front-end has its own case, [temporal-typing#15](https://github.com/soasme/temporal-typing/issues/15). Refuse, as `unsupported`, a list, set or dict that Python would share where Tanny copies it: stored into the state or a container while something else holds it, kept in a local of a body that changes it in place, or changed by the loop that iterates over it. `self.ys = self.xs; self.ys.append(1)`, and others like it, gave a wrong `PASS` in Tanny 0.13.0. Store a copy, as `list(self.xs)`.
 - Move to Manyan 0.38.0, from 0.32.2, which splits the checker into a library and a command; Tanny uses the library. The verdicts and state counts of the pinned suite's examples and `tests/regress` are those of Tanny 0.13.0.
 - Fix a declaration in the TLA⁺ prelude of Temporal IR documents, TypeScript's among them, that SANY rejects, as Manyan 0.38.0 does.
 - Add `tanny check --timeout` and `--memory`, experimental: a model stopped at a limit is `ERROR timeout` or `ERROR memory`, with no verdict.

@@ -410,6 +410,8 @@ impl<'p> T<'p> {
             locals: Vec::new(),
             assigned: Vec::new(),
             fresh: Vec::new(),
+            changes_here: Vec::new(),
+            changes_ever: Vec::new(),
             primed: false,
             constant: false,
             fairness: false,

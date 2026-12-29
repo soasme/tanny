@@ -47,6 +47,7 @@ conformance: release
 oracle: release
 	$(PY) tests/fuzz.py replay $(TANNY) tests/regress/*.py
 	$(PY) tests/fuzz.py matrix $(TANNY)
+	$(PY) tests/fuzz.py sharing $(TANNY)
 	$(PY) tests/fuzz.py diff $(TANNY) --runs $(RUNS) --seed $(SEED)
 	$(PY) tests/fuzz.py frontend $(TANNY) --runs 0
 
