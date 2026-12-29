@@ -59,8 +59,11 @@ as a model checker branches.
 - `replay FILE...`: the same, for each model of saved files: what
   `make oracle` does for `tests/regress`.
 - `crash`: mutants of the suite's files; Tanny exits 0, 1 or 2 within 60s,
-  with no internal error. A mutant of a file that has no verdict in time
-  itself (alone, `duplicate/a` is an unbounded counter) is not counted.
+  with no internal error. A mutant with no verdict in time, as one that
+  lost its bound, is checked again with `--simulate 100`, which must end.
+  A mutant of a file that has no verdict in time itself (alone,
+  `duplicate/a` is an unbounded counter) is not counted. Each run holds at
+  most 2G, past which it is `ERROR memory`.
 - `frontend`: Tanny's front-end against Temporal Typing's, the reference
   of checker.md §1, model by model, as the checker acts: a model the
   reference refuses, Tanny refuses with one of its errors (line and code)
