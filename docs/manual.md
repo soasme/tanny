@@ -418,8 +418,8 @@ calls that lead to it. Deadlock is not checked.
 - An action's parameters take every value of their hint: `bool`, `Literal`,
   and unions of them with `None`.
 - A module binds names to values written out, defines functions, and imports. Anything else it runs at import is `unsupported`, as
-  are imports of your own modules, module objects, decorators, a function that assigns a state name without
-  `global`, and one that reaches names by `globals()`, `exec` or `setattr`.
+  are imports of your own modules, module objects, decorators, and a function
+  that reaches names by `globals()`, `exec` or `setattr`.
 - A list, set or dict that two names share is refused, as everywhere.
 
 [docs/plain.md](plain.md) gives the whole contract.

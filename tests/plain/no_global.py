@@ -1,7 +1,8 @@
-"""Assigned without global, the name is the function's own: Python raises.
+"""Assigned without global, the name is the function's own: reading it first
+is refused.
 
 Expected:
-    ERROR unsupported
+    ERROR unknown-name
 """
 
 other = 0

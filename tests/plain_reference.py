@@ -203,7 +203,10 @@ def module_of(rng: random.Random) -> str:
             lines.append(f"assert {rng.choice(checks)}")
         text = "\n    ".join(lines)
         written = [n for n in names if re.search(rf"(^|\n)\s*{n}\s*([-+]?=)[^=]", text)]
-        if written and rng.random() < 0.98:
+        # a name left out of `global` is the function's own
+        if written and rng.random() < 0.08:
+            written.remove(rng.choice(written))
+        if written:
             text = f"global {', '.join(written)}\n    {text}"
         out += [f"def act{i}(k: Literal[0, 1]):", f"    {text}", "", ""]
     if "_size()" in "\n".join(out):

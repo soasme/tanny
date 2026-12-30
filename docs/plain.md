@@ -77,8 +77,10 @@ and keeping their place in the source.
 The reading fails closed. What the module runs at import that it does not
 cover, a call, a loop, a second binding of a name, a decorator, a class, is `ERROR unsupported`, as is a function that reaches
 names by `globals()`, `exec` or `setattr`, or imports a module of the
-user's own, or assigns a module's name
-without `global`: a `PASS` is only of code Tanny read.
+user's own: a `PASS` is only of code Tanny read. A name a function
+assigns without `global` is that function's own, as Python has it, and
+reading it first is an error, as in Python: `FAIL runtime` where an
+earlier line may assign it, and `ERROR unknown-name` where none does.
 
 ## How it is tested
 
