@@ -20,7 +20,7 @@ Temporal Typing stays, as the richer way to write a specification.
 
 Properties a plain program can state without Temporal Typing:
 
-- `always`, over states (built) and over steps
+- `always`, over states and over steps (built)
 - `eventually`, `always_eventually`, `eventually_always`, `leads_to`
 - fairness: `fair` and `strong_fair`
 - state constraints, to bound the states explored

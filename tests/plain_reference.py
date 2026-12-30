@@ -33,6 +33,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 REFUSALS = {"timeout", "memory", "unsupported", "missing-domain", "no-actions", "unknown-name", "bad-arity", "bad-write", "level-error"}
 MAX_STATES = 2000
+# the failures of a property
+BROKEN = ("invariant", "action-invariant")
 
 
 def domain(hint) -> list:
@@ -70,9 +72,22 @@ def key(state: dict, sharing: bool = True):
     return tuple((n, encode(v, seen)) for n, v in state.items())
 
 
-def stated(source: str) -> dict[str, types.CodeType]:
+class Primed(ast.NodeTransformer):
+    """``prime(x)`` as ``x`` of the state after a step."""
+
+    found = False
+
+    def visit_Call(self, node: ast.Call) -> ast.AST:
+        match node:
+            case ast.Call(func=ast.Name(id="prime"), args=[ast.Name(id=x)], keywords=[]):
+                self.found = True
+                return ast.Subscript(ast.Name("__after__", ast.Load()), ast.Constant(x), ast.Load())
+        return self.generic_visit(node)
+
+
+def stated(source: str) -> dict[str, tuple[types.CodeType, bool]]:
     """The predicates of the `always` lines in the `if TYPE_CHECKING:` blocks,
-    which running the module never reaches."""
+    which running the module never reaches, and whether each is of steps."""
     found = {}
     for node in ast.parse(source).body:
         if not (isinstance(node, ast.If) and "TYPE_CHECKING" in ast.unparse(node.test)):
@@ -82,19 +97,25 @@ def stated(source: str) -> dict[str, types.CodeType]:
                 continue
             match line:
                 case ast.Assign(targets=[ast.Name(id=name)], value=ast.Call(func=ast.Name(id="always"), args=[predicate], keywords=[])):
-                    found[name] = compile(ast.Expression(predicate), "model.py", "eval")
+                    primed = Primed()
+                    tree = ast.fix_missing_locations(ast.Expression(primed.visit(predicate)))
+                    found[name] = compile(tree, "model.py", "eval"), primed.found
                 case _:
                     raise LookupError(f"not judged here: {ast.unparse(line)}")
     return found
 
 
-def broken(module: dict, properties: dict[str, types.CodeType], state: dict) -> str | None:
-    """The kind of failure ``state`` is, if it breaks a property."""
-    for predicate in properties.values():
+def broken(module: dict, properties: dict, state: dict, after: dict | None = None) -> str | None:
+    """The kind of failure ``state`` is, or the step from it to ``after``, if
+    it breaks a property."""
+    for predicate, of_steps in properties.values():
+        if of_steps != (after is not None):
+            continue
         module.update(copy.deepcopy(state))
+        module["__after__"] = copy.deepcopy(after)
         try:
             if not eval(predicate, module):
-                return "invariant"
+                return "action-invariant" if of_steps else "invariant"
         except AssertionError:
             return "assertion"
         except Exception:
@@ -102,9 +123,9 @@ def broken(module: dict, properties: dict[str, types.CodeType], state: dict) -> 
     return None
 
 
-def explore_state(initial: dict, apply, calls: list, check=lambda state: None) -> tuple[str, str | None, int]:
+def explore_state(initial: dict, apply, calls: list, check=lambda state, after=None: None) -> tuple[str, str | None, int]:
     """BFS over (snapshot -> after) with `apply(state, f, args)`; `check` says
-    what a state breaks."""
+    what a state or a step breaks."""
     seen = {key(initial)}
     # what is counted: sharing changes what a later step does, not the values
     values = {key(initial, False)}
@@ -124,6 +145,8 @@ def explore_state(initial: dict, apply, calls: list, check=lambda state: None) -
                 except Exception:
                     return "FAIL", "runtime", depth
                 k = key(after)
+                if k != before and (why := check(state, after)):
+                    return "FAIL", why, depth
                 if k != before and k not in seen:
                     if len(seen) == MAX_STATES:
                         return "ERROR", "endless", len(values)
@@ -183,7 +206,7 @@ def explore_all(source: str, model_name: str = "model") -> dict[str, tuple[str, 
             f(*args)
             return {n: module[n] for n in data}
 
-        out[model_name] = explore_state(initial, apply_mod, fn_calls, lambda s: broken(module, properties, s))
+        out[model_name] = explore_state(initial, apply_mod, fn_calls, lambda s, after=None: broken(module, properties, s, after))
 
     for cls in classes:
         obj = cls()
@@ -224,7 +247,7 @@ def differs(exe: str, path: Path) -> tuple[str | None, str]:
     for got in report["verdicts"]:
         verdict, kind = got["verdict"], got["kind"]
         tanny = verdict + (f" {kind}" if kind else "")
-        if kind == "invariant":
+        if kind in BROKEN:
             # which broke: a property the module states
             tanny += f" {got['name']}"
             if got["name"] not in stated(path.read_text()):
@@ -254,7 +277,7 @@ def differs(exe: str, path: Path) -> tuple[str | None, str]:
             return f"{got['model']}: {python} states, Tanny {got['detail']}", tanny
         # a trace lists the states reached: a call that fails reaches none, one
         # that breaks a property does
-        if ref == "FAIL" and len(got["trace"]) != n + (kind == "invariant"):
+        if ref == "FAIL" and len(got["trace"]) != n + (kind in BROKEN):
             return f"{got['model']}: {python} steps, Tanny {len(got['trace'])}: {got['trace']}", tanny
         summary = tanny
     return None, summary
@@ -287,6 +310,18 @@ PROPERTIES = CHECKS + [
     "not xs or xs[0] >= 0",
     "xs[0] >= 0",
     "n >= -2 and len(s) <= 2",
+]
+# and of every step
+STEP_PROPERTIES = [
+    "prime(n) >= n",
+    "prime(n) <= n + 1",
+    "prime(n) != n or n == 0",
+    "prime(flag) or not flag",
+    "len(prime(xs)) <= len(xs) + 1",
+    "len(prime(ys)) >= len(ys)",
+    "len(prime(s)) >= len(s)",
+    "prime(who) is None or who is None or prime(who) == who",
+    "prime(xs) != xs or prime(n) != n",
 ]
 HAZARDS = ["zs = xs", "xs.append(0)", "s.add(1)", "for i in (1,):\n    n = i", "if True:\n    flag = True", "del flag", "n = 1", "zs = ys"]
 
@@ -331,9 +366,15 @@ def module_of(rng: random.Random) -> str:
         out += [f"def act{i}(k: Literal[0, 1]):", f"    {text}", "", ""]
     if "_size()" in "\n".join(out):
         out[2 + len(head):2 + len(head)] = ["def _size(into=xs):", "    return len(into)", "", ""]
-    if rng.random() < 0.6 and (checks := [c for c in PROPERTIES if ok(c)]):
-        out += ["if TYPE_CHECKING:", "    from tanny import always", ""]
-        out += [f"    p{i} = always({c})" for i, c in enumerate(rng.sample(checks, min(len(checks), rng.randint(1, 2))))]
+    if rng.random() < 0.8:
+        # prime is of state: what some function writes
+        written = "\n".join(out)
+        state = {n for n in names if re.search(rf"global [^\n]*\b{n}\b|\b{n}(\.(append|add|pop|discard)\(|\[0\] =)", written)}
+        steps = [c for c in STEP_PROPERTIES if ok(c) and set(re.findall(r"prime\((\w+)\)", c)) <= state]
+        pools = [[c for c in PROPERTIES if ok(c)], steps]
+        checks = [rng.choice(rng.choice([p for p in pools if p])) for _ in range(rng.randint(1, 2))]
+        out += ["if TYPE_CHECKING:", "    from tanny import always, prime", ""]
+        out += [f"    p{i} = always({c})" for i, c in enumerate(checks)]
         out.append("")
     return "\n".join(out)
 
@@ -445,8 +486,8 @@ def main() -> int:
     few = [v for v in ("PASS", "FAIL") if sum(n for k, n in tally.items() if k.startswith(v)) < args.runs // 10]
     if sum(n for k, n in tally.items() if k.startswith("ERROR")) > args.runs // 4:
         few.append("real checks")
-    for v in ("PASS", "FAIL invariant"):
-        if sum(got.startswith(v) for got in with_property) < args.runs // 50:
+    for v, floor in (("PASS", 50), ("FAIL invariant", 100), ("FAIL action-invariant", 100)):
+        if sum(got.startswith(v) for got in with_property) < args.runs // floor:
             few.append(f"{v} with a property")
     if few:
         print(f"too few {' and '.join(few)}")

@@ -74,7 +74,8 @@ checked today as having nothing to check, and helper modules are many.
 
 ## Properties
 
-What must hold in every state is said in a block that never runs:
+What must hold in every state, or of every step, is said in a block that never
+runs:
 
 ```python
 from typing import TYPE_CHECKING
@@ -89,9 +90,18 @@ if TYPE_CHECKING:
 constants and helpers. A state reached where it fails is `FAIL invariant`,
 with the calls that lead there, none if it is the initial state. A predicate
 that calls an action, changes a value or binds a state's name inside it is
-refused, as is any other line in the block: nothing there is skipped. A
-type checker does not find `tanny` yet. Properties over steps and over time
-are [designed](plain-properties.md), not built.
+refused, as is any other line in the block: nothing there is skipped.
+
+With `prime` imported there too, `P` may read `prime(x)`, the value of the
+state variable `x` after a step:
+
+```python
+    by_one = always(prime(free) - free in (-1, 1))
+```
+
+It must hold of every step, or it is `FAIL action-invariant`; a call that
+changes nothing is no step. A type checker does not find `tanny` yet.
+Properties over time are [designed](plain-properties.md), not built.
 
 ## How it is checked
 
@@ -118,7 +128,7 @@ earlier line may assign it, and `ERROR unknown-name` where none does.
 `tests/plain_reference.py` imports the module in CPython and explores it:
 every public function with every argument, from a copy of the whole state,
 which keeps what two names share, and evaluates each property's predicate in
-each state. It reads none of the rules above. For each
+each state and step. It reads none of the rules above. For each
 model in `tests/plain/` and for random ones, Tanny's verdict, state count
 and shortest trace length must be CPython's, or Tanny's must be an `ERROR`
 that refuses the code. `make oracle` runs it.

@@ -1,7 +1,13 @@
 //! The properties a plain module states, in an `if TYPE_CHECKING:` block that
 //! never runs (docs/plain-properties.md).
 
+use std::cell::Cell;
+
 use super::*;
+
+/// `prime` as a predicate is read: a name no Python code can spell, so that
+/// only a predicate's `prime` is temporal_typing's.
+const PRIME: &str = "tanny.prime";
 
 /// What a block may import from `tanny`, and no predicate may call yet.
 const VOCABULARY: &[&str] = &["action_constraint", "always", "eventually", "fair", "leads_to", "prime", "state_constraint", "strong_fair"];
@@ -62,11 +68,14 @@ impl Reader {
                         refuse(format!("{name} is bound again: a property has a name of its own"));
                         continue;
                     }
-                    match predicate_of(predicate, module) {
-                        Ok(body) => {
+                    match predicate_of(predicate, module, imported.contains("prime")) {
+                        Ok((body, kind)) => {
                             let loc = self.loc(file, range.start());
+                            if kind == ClauseKind::ActionInvariant {
+                                self.program.lib.push((self.files[file].path.clone(), PRIME.into(), "prime".into()));
+                            }
                             let pred = Lambda { params: vec!["self".into()], body: Ok(body), loc, description: None };
-                            clauses.push(Clause { name: name.to_string(), kind: ClauseKind::Invariant, pred });
+                            clauses.push(Clause { name: name.to_string(), kind, pred });
                         }
                         Err(why) => refuse(format!("{name}: {why}")),
                     }
@@ -78,8 +87,32 @@ impl Reader {
     }
 }
 
-/// A predicate as a method's expression, when all it does is read.
-fn predicate_of(e: &Expr, module: &Module) -> Result<Expr, String> {
+/// Each `prime(x)` of a state variable's name as `PRIME`'s.
+struct Primes<'a> {
+    state: &'a BTreeSet<String>,
+    found: Cell<bool>,
+}
+
+impl Transformer for Primes<'_> {
+    fn visit_expr(&self, e: &mut Expr) {
+        if let Expr::Call(c) = e
+            && c.arguments.keywords.is_empty()
+            && let [Expr::Name(x)] = &*c.arguments.args
+            && self.state.contains(x.id.as_str())
+            && let Expr::Name(f) = &mut *c.func
+            && f.id.as_str() == "prime"
+        {
+            f.id = PRIME.into();
+            self.found.set(true);
+            return;
+        }
+        transform_expr(self, e);
+    }
+}
+
+/// A predicate as a method's expression, when all it does is read, and what it
+/// is of: every state, or with `prime`, every step.
+fn predicate_of(e: &Expr, module: &Module, prime: bool) -> Result<(Expr, ClauseKind), String> {
     let mut uses = Uses::default();
     uses.visit_expr(e);
     if let Some((_, why)) = uses.hidden.first() {
@@ -88,7 +121,7 @@ fn predicate_of(e: &Expr, module: &Module) -> Result<Expr, String> {
     if !uses.assigned.is_empty() || !uses.changed.is_empty() {
         return Err("a predicate changes nothing".into());
     }
-    if let Some(n) = uses.named.iter().find(|n| VOCABULARY.contains(&n.as_str())) {
+    if let Some(n) = uses.named.iter().find(|n| VOCABULARY.contains(&n.as_str()) && n.as_str() != "prime") {
         return Err(format!("{n} is not checked in a predicate yet"));
     }
     if let Some(n) = uses.named.iter().find(|n| module.actions.contains(*n)) {
@@ -105,6 +138,20 @@ fn predicate_of(e: &Expr, module: &Module) -> Result<Expr, String> {
         return Err(format!("it binds {n}, a state variable's name, inside it"));
     }
     let mut body = e.clone();
+    let mut kind = ClauseKind::Invariant;
+    if uses.named.contains("prime") {
+        if !prime || module.bound.contains("prime") || uses.inner.contains("prime") {
+            return Err("prime is the one imported from tanny, and no other".into());
+        }
+        let primes = Primes { state: module.state, found: Cell::new(false) };
+        primes.visit_expr(&mut body);
+        let mut left = Uses::default();
+        left.visit_expr(&body);
+        if left.named.contains("prime") || !primes.found.get() {
+            return Err("prime is of one state variable's name, as prime(x): what no function changes has no next value".into());
+        }
+        kind = ClauseKind::ActionInvariant;
+    }
     AsMethod { state: module.state }.visit_expr(&mut body);
-    Ok(body)
+    Ok((body, kind))
 }
