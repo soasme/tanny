@@ -341,6 +341,16 @@ impl Reader {
             }
         }
 
+        // a second name of a state's value changes with it, read or not
+        for (n, _, value, range) in &bound {
+            let mut named = Uses::default();
+            named.visit_expr(value);
+            if let Some(shared) = named.named.iter().find(|x| state.contains(*x)) {
+                let message = format!("{n} shares the value of {shared}: bind it a value written out");
+                refusals.push((*range, "unsupported", message));
+            }
+        }
+
         let mut spec = Spec {
             name: name.clone(),
             qualname: module.clone(),
