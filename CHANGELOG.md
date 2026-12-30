@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.15.0
 
 - Fixed: wrong `PASS`: a function, helper or `Pure` method with a keyword-only parameter, `def f(*, x)`, called as `f(1)`, a `TypeError` in Python, had `x` bound to 1. The call is now `unsupported`. **Check again** a module or specification that passed with such a call.
 - `tanny check --plain` checks a plain class, with no base but `object`, as a model of its own: what `__init__` sets is its state, its public methods its actions ([#33](https://github.com/soasme/tanny/issues/33)).
