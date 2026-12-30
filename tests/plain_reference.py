@@ -331,7 +331,7 @@ def module_of(rng: random.Random) -> str:
         out += [f"def act{i}(k: Literal[0, 1]):", f"    {text}", "", ""]
     if "_size()" in "\n".join(out):
         out[2 + len(head):2 + len(head)] = ["def _size(into=xs):", "    return len(into)", "", ""]
-    if rng.random() < 0.3 and (checks := [c for c in PROPERTIES if ok(c)]):
+    if rng.random() < 0.6 and (checks := [c for c in PROPERTIES if ok(c)]):
         out += ["if TYPE_CHECKING:", "    from tanny import always", ""]
         out += [f"    p{i} = always({c})" for i, c in enumerate(rng.sample(checks, min(len(checks), rng.randint(1, 2))))]
         out.append("")
