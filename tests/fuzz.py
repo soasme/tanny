@@ -50,8 +50,8 @@ import contextlib
 import json
 import os
 import random
-import resource
 import re
+import resource
 import subprocess
 import sys
 import tempfile
