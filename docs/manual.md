@@ -417,9 +417,15 @@ calls that lead to it. Deadlock is not checked.
   returns.
 - An action's parameters take every value of their hint: `bool`, `Literal`,
   and unions of them with `None`.
-- A module binds names to values written out, defines functions, and imports. Anything else it runs at import is `unsupported`, as
-  are imports of your own modules, module objects, decorators, and a function
-  that reaches names by `globals()`, `exec` or `setattr`.
+- A plain class (no base other than `object`) is checked as its own model:
+  attributes set in `__init__(self)` are state, immutable class attributes
+  are constants, public methods are actions, and private `_` methods are pure
+  helpers. Class methods may not touch module state.
+- A module binds names to values written out, defines functions and plain
+  classes, and imports. Anything else it runs at import is `unsupported`, as
+  are imports of your own modules, module objects, `Enum`, inheritance,
+  decorators, and a function that reaches names by `globals()`, `exec` or
+  `setattr`.
 - A list, set or dict that two names share is refused, as everywhere.
 
 [docs/plain.md](plain.md) gives the whole contract.

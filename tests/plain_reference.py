@@ -69,25 +69,8 @@ def key(state: dict, sharing: bool = True):
     return tuple((n, encode(v, seen)) for n, v in state.items())
 
 
-def explore(source: str) -> tuple[str, str | None, int]:
-    """The verdict, the failure's kind, and the states or the trace's steps."""
-    module: dict = {"__name__": "model"}
-    exec(compile(source, "model.py", "exec"), module)
-    data = [
-        n for n, v in module.items()
-        if not n.startswith("__") and not callable(v) and not isinstance(v, types.ModuleType) and typing.get_origin(v) is None
-    ]
-    calls = []
-    for name, f in list(module.items()):
-        if not inspect.isfunction(f) or f.__module__ != "model" or name.startswith("_"):
-            continue
-        hints = typing.get_type_hints(f)
-        try:
-            values = [domain(hints[p]) for p in inspect.signature(f).parameters]
-        except LookupError:
-            continue
-        calls += [(f, args) for args in itertools.product(*values)]
-    initial = copy.deepcopy({n: module[n] for n in data})
+def explore_state(initial: dict, apply, calls: list) -> tuple[str, str | None, int]:
+    """BFS over (snapshot -> after) with `apply(state, f, args)`."""
     seen = {key(initial)}
     # what is counted: sharing changes what a later step does, not the values
     values = {key(initial, False)}
@@ -98,14 +81,12 @@ def explore(source: str) -> tuple[str, str | None, int]:
         for state in level:
             before = key(state)
             for f, args in calls:
-                module.update(copy.deepcopy(state))
                 try:
-                    f(*args)
+                    after = apply(state, f, args)
                 except AssertionError:
                     return "FAIL", "assertion", depth
                 except Exception:
                     return "FAIL", "runtime", depth
-                after = {n: module[n] for n in data}
                 k = key(after)
                 if k != before and k not in seen:
                     if len(seen) == MAX_STATES:
@@ -117,41 +98,120 @@ def explore(source: str) -> tuple[str, str | None, int]:
     return "PASS", None, len(values)
 
 
+def method_calls(cls) -> list:
+    calls = []
+    for name, f in inspect.getmembers(cls, predicate=inspect.isfunction):
+        if name.startswith("_"):
+            continue
+        hints = typing.get_type_hints(f)
+        params = list(inspect.signature(f).parameters)[1:]
+        try:
+            values = [domain(hints[p]) for p in params]
+        except LookupError:
+            continue
+        calls += [(f, args) for args in itertools.product(*values)]
+    return calls
+
+
+def explore_all(source: str, model_name: str = "model") -> dict[str, tuple[str, str | None, int]]:
+    """Verdict, failure kind, and states or trace steps for each model in `source`."""
+    module: dict = {"__name__": "model"}
+    exec(compile(source, "model.py", "exec"), module)
+    data = [
+        n for n, v in module.items()
+        if not n.startswith("__") and not callable(v) and not isinstance(v, types.ModuleType) and typing.get_origin(v) is None
+    ]
+    classes = [v for n, v in module.items() if not n.startswith("__") and inspect.isclass(v) and v.__module__ == "model"]
+    fn_calls = []
+    for name, f in list(module.items()):
+        if not inspect.isfunction(f) or f.__module__ != "model" or name.startswith("_"):
+            continue
+        hints = typing.get_type_hints(f)
+        try:
+            values = [domain(hints[p]) for p in inspect.signature(f).parameters]
+        except LookupError:
+            continue
+        fn_calls += [(f, args) for args in itertools.product(*values)]
+
+    # as imported: exploring the module's functions changes it
+    imported = copy.deepcopy({n: module[n] for n in data})
+    out: dict[str, tuple[str, str | None, int]] = {}
+    if not classes or fn_calls:
+        initial = copy.deepcopy({n: module[n] for n in data})
+
+        def apply_mod(state, f, args):
+            module.update(copy.deepcopy(state))
+            f(*args)
+            return {n: module[n] for n in data}
+
+        out[model_name] = explore_state(initial, apply_mod, fn_calls)
+
+    for cls in classes:
+        obj = cls()
+        # snapshot module data alongside instance attrs so unguarded global writes show up
+        initial = copy.deepcopy({"__mod__": imported, "__self__": dict(obj.__dict__)})
+        calls = method_calls(cls)
+
+        def apply_cls(state, f, args, cls=cls):
+            snap = copy.deepcopy(state)
+            module.update(snap["__mod__"])
+            inst = cls.__new__(cls)
+            inst.__dict__.update(snap["__self__"])
+            f(inst, *args)
+            return {"__mod__": {n: module[n] for n in data}, "__self__": dict(inst.__dict__)}
+
+        out[cls.__name__] = explore_state(initial, apply_cls, calls)
+    return out
+
+
 def differs(exe: str, path: Path) -> tuple[str | None, str]:
     """What Tanny gets wrong of the module at ``path``, and its verdict."""
     try:
-        ref, why, n = explore(path.read_text())
+        refs = explore_all(path.read_text(), path.stem)
     except Exception as e:
-        ref, why, n = "ERROR", repr(e), 0
-    endless = why == "endless"
-    command = [exe, "check", "--plain", "--json", "--memory", "1G", "--timeout", "2" if endless else "30", str(path)]
-    run = subprocess.run(command, capture_output=True, text=True, timeout=90)
-    if endless:
-        # no verdict to compare, but a PASS on fewer states than CPython
-        # had counted when it stopped is a write Tanny missed
-        verdicts = json.loads(run.stdout)["verdicts"] if run.stdout.strip() else []
-        passed = [v for v in verdicts if v["verdict"] == "PASS" and int(v["detail"].split(" states")[0]) < n]
-        return (f"Python had {n} states and more, Tanny {passed[0]['detail']}" if passed else None), "endless"
+        refs = {path.stem: ("ERROR", repr(e), 0)}
+    endless = any(why == "endless" for _, why, _ in refs.values())
+    command = [exe, "check", "--plain", "--json", "--memory", "1G", "--timeout", "2" if endless else "15", str(path)]
+    try:
+        run = subprocess.run(command, capture_output=True, text=True, timeout=30)
+    except subprocess.TimeoutExpired:
+        return (None, "endless") if endless else ("timeout after 30s", "timeout")
     if run.returncode not in (0, 1, 2) or not run.stdout.strip():
         return f"exit {run.returncode}: {run.stderr[-1500:]}", "CRASH"
     report = json.loads(run.stdout)
     if not report["verdicts"]:
         return f"no verdict: {report}", "NONE"
-    got = report["verdicts"][0]
-    verdict, kind = got["verdict"], got["kind"]
-    tanny = verdict + (f" {kind}" if kind else "")
-    if verdict == "ERROR":
-        why = re.sub(r"^.*?\.py:\d+:(\d+:)? *", "", got["detail"].splitlines()[0])
-        why = re.sub(r"\b(xs|ys|zs|t|s|n|flag|who|act\d)\b", "_", why)
-        return (None, f"{tanny}: {why[:110]}") if kind in REFUSALS else (f"{tanny}: {got['detail'][:600]}", tanny)
-    python = f"Python {ref}{f' {why}' if why else ''} at {n}"
-    if ref != verdict:
-        return f"{python}, Tanny {tanny}: {got['detail'][:600]}", tanny
-    if ref == "PASS" and int(got["detail"].split(" states")[0]) != n:
-        return f"{python} states, Tanny {got['detail']}", tanny
-    if ref == "FAIL" and len(got["trace"]) != n:
-        return f"{python} steps, Tanny {len(got['trace'])}: {got['trace']}", tanny
-    return None, tanny
+    summary = ""
+    for got in report["verdicts"]:
+        verdict, kind = got["verdict"], got["kind"]
+        tanny = verdict + (f" {kind}" if kind else "")
+        if verdict == "ERROR":
+            if endless and kind == "timeout":
+                summary = "endless"
+                continue
+            why = re.sub(r"^.*?\.py:\d+:(\d+:)? *", "", got["detail"].splitlines()[0])
+            why = re.sub(r"\b(xs|ys|zs|t|s|n|flag|who|act\d)\b", "_", why)
+            summary = f"{tanny}: {why[:110]}"
+            if kind in REFUSALS:
+                continue
+            return f"{tanny}: {got['detail'][:600]}", tanny
+        if got["model"] not in refs:
+            return f"unexpected model {got['model']} (CPython had {list(refs)})", tanny
+        ref, why, n = refs[got["model"]]
+        if why == "endless":
+            if verdict == "PASS" and int(got["detail"].split(" states")[0]) < n:
+                return f"Python had {n} states and more, Tanny {got['detail']}", "endless"
+            summary = "endless"
+            continue
+        python = f"Python {ref}{f' {why}' if why else ''} at {n}"
+        if ref != verdict:
+            return f"{got['model']}: {python}, Tanny {tanny}: {got['detail'][:600]}", tanny
+        if ref == "PASS" and int(got["detail"].split(" states")[0]) != n:
+            return f"{got['model']}: {python} states, Tanny {got['detail']}", tanny
+        if ref == "FAIL" and len(got["trace"]) != n:
+            return f"{got['model']}: {python} steps, Tanny {len(got['trace'])}: {got['trace']}", tanny
+        summary = tanny
+    return None, summary
 
 
 VALUES = {"n": "0", "flag": "False", "xs": "[]", "ys": "[0]", "s": "set()", "who": "None"}
@@ -214,6 +274,75 @@ def module_of(rng: random.Random) -> str:
     return "\n".join(out)
 
 
+def class_of(rng: random.Random) -> str:
+    """A random plain class exercising __init__ state, class constants, helpers, and hazards."""
+    names = rng.sample(list(VALUES), rng.randint(2, 4))
+    ok = lambda text: all(n in names for n in body_uses([text]))
+    cls_steps = {
+        "n": ["self.n += 1", "self.n -= 1", "self.n = k", "self.n = self._twice(k)", "self.n = len(self.xs)", "self.n = len(self.s)"],
+        "flag": ["self.flag = not self.flag", "self.flag = k == 1"],
+        "xs": ["self.xs.append(k)", "self.xs.pop()", "self.xs.remove(k)", "self.xs = []", "self.xs = list(self.ys)", "self.xs[0] = k"],
+        "ys": ["self.ys.append(k)", "self.ys = [k]", "self.ys = self.xs + [k]"],
+        "s": ["self.s.add(k)", "self.s.discard(k)", "self.s = set()", "self.s = {*self.s, k}"],
+        "who": ["self.who = k", "self.who = None"],
+    }
+    if "n" in names and "xs" in names:
+        cls_steps["xs"].append("self.n = self.xs.pop()")
+    cls_sharing = [
+        "self.xs = self.ys",
+        "self.ys = self.xs",
+        "zs = self.xs\n        zs.append(k)",
+        "t = self.s\n        t.add(k)",
+        "other = self\n        other.n = k",
+        "self.extra = k",
+    ]
+    cls_guards = [
+        "self.n >= self.LIMIT", "self.n < 0", "self.flag", "not self.flag",
+        "len(self.xs) >= self.LIMIT", "len(self.ys) >= self.LIMIT", "k in self.s",
+        "self.who is None", "self.who == k", "not self.xs", "len(self.s) >= self.LIMIT",
+    ]
+    cls_checks = [
+        "self.n <= self.LIMIT", "self.n >= 0", "len(self.xs) <= self.LIMIT",
+        "len(self.ys) <= self.LIMIT", "len(self.s) <= self.LIMIT",
+        "self.xs != self.ys", "self.who != 1", "self.n != 2 or self.flag",
+    ]
+    lines = ["from typing import Literal", "", "class Box:"]
+    lines.append("    LIMIT = 2")
+    use_cls_hints = rng.random() < 0.5
+    if use_cls_hints:
+        for n in names:
+            if n in HINTS:
+                lines.append(f"    {n}: {HINTS[n]}")
+    if rng.random() < 0.02 and "xs" in names:
+        lines.append("    bad: list[int] = []")
+    lines.append("")
+    lines.append("    def __init__(self):")
+    for n in names:
+        if n in HINTS and not use_cls_hints:
+            lines.append(f"        self.{n}: {HINTS[n]} = {VALUES[n]}")
+        else:
+            lines.append(f"        self.{n} = {VALUES[n]}")
+    lines.append("")
+    if "n" in names:
+        lines += ["    def _twice(self, k: int) -> int:", "        return k + k", ""]
+    for i in range(rng.randint(1, 3)):
+        guards = [g for g in cls_guards if ok(g)]
+        steps = [s for n in names for s in cls_steps[n] if ok(s)]
+        shared = [s for s in cls_sharing if ok(s)]
+        checks = [c for c in cls_checks if ok(c)]
+        body = []
+        if guards and rng.random() < 0.9:
+            body += [f"if {rng.choice(guards)}:", "    " + rng.choice(["return", "return", "return", "raise ValueError"])]
+        body += [rng.choice(shared if shared and rng.random() < 0.03 else steps) for _ in range(rng.randint(1, 3))]
+        if checks and rng.random() < 0.35:
+            body.append(f"assert {rng.choice(checks)}")
+        if rng.random() < 0.015 and i > 0:
+            body.append("self.act0(k)")
+        text = "\n        ".join(body)
+        lines += [f"    def act{i}(self, k: Literal[0, 1]):", f"        {text}", ""]
+    return "\n".join(lines)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("tanny")
@@ -232,7 +361,7 @@ def main() -> int:
     rng = random.Random(args.seed)
     tally: dict[str, int] = {}
     with tempfile.TemporaryDirectory() as tmp:
-        sources = [module_of(rng) for _ in range(args.runs)]
+        sources = [class_of(rng) if rng.random() < 0.5 else module_of(rng) for _ in range(args.runs)]
         paths = [Path(tmp) / str(i) / "model.py" for i in range(args.runs)]
         for path, source in zip(paths, sources):
             path.parent.mkdir()

@@ -60,8 +60,15 @@ that rejects a call returns early or lets its caller see the exception. A
 module that rejects by raising gets a `FAIL`, never a `PASS` of a program
 other than the one written.
 
-Classes, so `Enum`s and module objects as `bank = Bank()`, are not read yet:
-a class is `ERROR unsupported`.
+Classes with no base other than `object` are checked the same way: each
+instance attribute assigned in `__init__(self)` is state (typed from its
+annotation in `__init__`, a bare class-body annotation, or its initial
+value), immutable class attributes are constants, public methods are actions,
+and private `_` methods are pure helpers. A class method may not touch module
+state, call another public method, use `self` except as `self.name`, or write
+an attribute `__init__` did not set. `Enum`s, inheritance, decorators, dunder
+methods other than `__init__`, and module objects as `bank = Bank()` are not
+read yet: each is `ERROR unsupported`.
 
 `--plain` is asked for, not guessed: a module with no `Model(...)` is
 checked today as having nothing to check, and helper modules are many.
@@ -77,7 +84,8 @@ and keeping their place in the source.
 Under `if TYPE_CHECKING:`, which is not run, only imports may stand.
 
 The reading fails closed. What the module runs at import that it does not
-cover, a call, a loop, a second binding of a name, a decorator, a class, is `ERROR unsupported`, as is a function that reaches
+cover, a call, a loop, a second binding of a name, a decorator, a base class,
+or a mutable class attribute, is `ERROR unsupported`, as is a function that reaches
 names by `globals()`, `exec` or `setattr`, or imports a module of the
 user's own: a `PASS` is only of code Tanny read. A name a function
 assigns without `global` is that function's own, as Python has it, and
