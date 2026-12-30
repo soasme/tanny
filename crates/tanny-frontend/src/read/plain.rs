@@ -149,6 +149,12 @@ impl Transformer for AsMethod<'_> {
     }
 }
 
+/// An `if TYPE_CHECKING:` that only imports what a type checker needs.
+pub(super) fn never_run(module: &[Stmt], i: &ast::StmtIf) -> bool {
+    let imports = |s: &Stmt| matches!(s, Stmt::Import(_) | Stmt::ImportFrom(_) | Stmt::Pass(_));
+    type_checking(module, &i.test) && i.elif_else_clauses.is_empty() && i.body.iter().all(imports)
+}
+
 /// Whether a test is `typing`'s `TYPE_CHECKING`, which is false when run.
 fn type_checking(module: &[Stmt], test: &Expr) -> bool {
     let typing = |m: &str| m == "typing" || m == "typing_extensions";
@@ -171,11 +177,6 @@ fn type_checking(module: &[Stmt], test: &Expr) -> bool {
         }
         _ => false,
     }
-}
-
-/// What may stand under `TYPE_CHECKING`: nothing tanny would have to read.
-fn unrun(s: &Stmt) -> bool {
-    matches!(s, Stmt::Import(_) | Stmt::ImportFrom(_) | Stmt::Pass(_))
 }
 
 /// Whether evaluating an expression runs nothing that could change a value:
@@ -324,8 +325,7 @@ impl Reader {
                 Stmt::ImportFrom(i) => binds.extend(i.names.iter().map(|a| (a.asname.as_ref().unwrap_or(&a.name).id.to_string(), a.range))),
                 Stmt::Pass(_) => {}
                 Stmt::If(i) if is_main(&i.test) && i.elif_else_clauses.is_empty() => {}
-                // never run, so it may import what only a type checker needs
-                Stmt::If(i) if type_checking(&body, &i.test) && i.elif_else_clauses.is_empty() && i.body.iter().all(unrun) => {}
+                Stmt::If(i) if never_run(&body, i) => {}
                 Stmt::Expr(e) if e.value.is_string_literal_expr() => {}
                 other => refusals.push((other.range(), "unsupported", unread.into())),
             }
