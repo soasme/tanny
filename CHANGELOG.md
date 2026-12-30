@@ -7,6 +7,22 @@
 - `tanny check --plain` checks a module's objects, `bank = Bank()` of a plain class it defines: their attributes are state, its functions call their methods, and properties read their fields ([#33](https://github.com/soasme/tanny/issues/33)).
 - `tanny check --plain` checks properties of the state, `name = always(P)` under `if TYPE_CHECKING:`, with `from tanny import always` there, and of every step where `P` reads `prime(x)`, and properties over time, `eventually` and `leads_to`, with `fair` and `strong_fair` ([#40](https://github.com/soasme/tanny/issues/40)).
 
+Release checks (GitHub Actions, ubuntu-latest):
+
+- `make check`: 503/503 verdicts as expected; 266 regression cases, 5751
+  matrix cases, 1581 shared-value cases, 300 random specifications, 66
+  front-end files, and 81 plain models with 1500 random modules agree with
+  Python, 0 differ; 23/23 planted bugs found in the TLA+ models.
+- `make fuzz RUNS=10000 SEED=31342`: 10000 random specifications, 0 differ;
+  10000 mutants, no crash or internal error (136 had no verdict in 60s and
+  ended with `--simulate`); 81 plain models and 10000 random modules, 0
+  differ.
+- `make coverage`: 90.87% of regions (floor 89%).
+- `make tla-oracle`: Manyan and TLC agree on MCByContract (128 states),
+  MCLowering (70545) and MCPy (7289); 23/23 planted bugs found.
+- `make bench-check`: 5 measured, 0 worse (two_phase 1.30 s, was 1.34 s;
+  counters 1.14 s, was 1.16 s).
+
 ## 0.14.2
 
 - Refuse `prime` and `unchanged` in a `Property`, as `Property(lambda s: unchanged(s.x))`, as `level-error`: it was `ERROR internal`. Use `ActionInvariant` for what every step keeps.
