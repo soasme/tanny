@@ -45,7 +45,12 @@ impl Block {
         }
         let func = ast::ExprName { id: spelled(name).into(), ctx: ast::ExprContext::Load, range, node_index: Default::default() };
         let arguments = ast::Arguments { args: args.into(), keywords: Default::default(), range, node_index: Default::default() };
-        Ok(Expr::Call(ast::ExprCall { func: Box::new(Expr::Name(func)), arguments, range, node_index: Default::default() }))
+        Ok(Expr::Call(ast::ExprCall {
+            func: Box::new(Expr::Name(func)),
+            arguments,
+            range_start: range.start(),
+            node_index: Default::default(),
+        }))
     }
 }
 
@@ -197,7 +202,12 @@ impl Reader {
             node_index: Default::default(),
         };
         let arguments = ast::Arguments { args: args.into(), keywords: Default::default(), range, node_index: Default::default() };
-        let call = ast::ExprCall { func: Box::new(Expr::Attribute(method)), arguments, range, node_index: Default::default() };
+        let call = ast::ExprCall {
+            func: Box::new(Expr::Attribute(method)),
+            arguments,
+            range_start: range.start(),
+            node_index: Default::default(),
+        };
         Ok((action, block.op(op, vec![Expr::Call(call)], range)?))
     }
 }
