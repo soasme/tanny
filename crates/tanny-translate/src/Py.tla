@@ -63,6 +63,9 @@ PyTimes(s, n) == Strict(n, IF Len(s) = 0 \/ n <= 0 THEN <<>>
                            ELSE [k \in 1..Len(s) * n |-> s[((k - 1) % Len(s)) + 1]])
 PyPop(s) == IF Len(s) = 0 THEN PyFail("pop from empty list") ELSE SubSeq(s, 1, Len(s) - 1)
 PyLast(s) == IF Len(s) = 0 THEN PyFail("pop from empty list") ELSE s[Len(s)]
+PySeqRemove(s, x) == IF PyIn(x, s) THEN LET k == CHOOSE k \in 1..Len(s) : s[k] = x /\ \A j \in 1..k - 1 : s[j] /= x
+                                        IN SubSeq(s, 1, k - 1) \o SubSeq(s, k + 1, Len(s))
+                     ELSE PyFail("list.remove(x): x not in list")
 PyReversed(s) == [k \in 1..Len(s) |-> s[Len(s) - k + 1]]
 PyEnumerate(s) == [k \in 1..Len(s) |-> <<k - 1, s[k]>>]
 PyZip(a, b) == [k \in 1..PyMin2(Len(a), Len(b)) |-> <<a[k], b[k]>>]

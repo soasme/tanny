@@ -244,10 +244,26 @@ fn changed(body: &[Stmt]) -> Vec<String> {
             };
             out.extend(targets.into_iter().filter(|t| t.is_subscript_expr()).filter_map(root));
         };
+        let popped = |v: &Expr, out: &mut Vec<String>| {
+            if let Expr::Call(c) = v
+                && let Expr::Attribute(a) = &*c.func
+                && a.attr.id.as_str() == "pop"
+            {
+                out.extend(root(&a.value));
+            }
+        };
         for s in body {
             match s {
-                Stmt::Assign(a) => a.targets.iter().for_each(|t| subscripted(t, out)),
-                Stmt::AnnAssign(a) => subscripted(&a.target, out),
+                Stmt::Assign(a) => {
+                    a.targets.iter().for_each(|t| subscripted(t, out));
+                    popped(&a.value, out);
+                }
+                Stmt::AnnAssign(a) => {
+                    subscripted(&a.target, out);
+                    if let Some(v) = &a.value {
+                        popped(v, out);
+                    }
+                }
                 Stmt::AugAssign(a) => out.extend(root(&a.target)),
                 Stmt::Delete(d) => d.targets.iter().for_each(|t| subscripted(t, out)),
                 Stmt::Expr(e) => {
@@ -662,6 +678,44 @@ impl<'p> T<'p> {
         }
     }
 
+    /// `target = src.pop(...)` for a simple name or attribute target.
+    fn assign_pop(&self, cx: &mut Cx, s: &Stmt, target: &Expr, value: &Expr, cur: &str) -> Option<Result<(String, bool)>> {
+        let Expr::Call(c) = value else { return None };
+        let Expr::Attribute(attr) = &*c.func else { return None };
+        if attr.attr.id.as_str() != "pop" || !c.arguments.keywords.is_empty() || !matches!(target, Expr::Name(_) | Expr::Attribute(_)) {
+            return None;
+        }
+        Some((|| {
+            let src = self.place(cx, &attr.value)?;
+            self.changes(cx, &src, s)?;
+            let (base, bt) = self.expr(cx, &attr.value)?;
+            let (val_expr, val_ty, next_src) = match bt.bare() {
+                Type::Seq { elem, list: true } if c.arguments.args.is_empty() => {
+                    (format!("PyLast({base})"), (**elem).clone(), format!("PyPop({base})"))
+                }
+                Type::Seq { list: true, .. } => return Err(self.unsupported(cx, s, "pop takes 0 arguments here")),
+                Type::Dict(k, v) if c.arguments.args.len() == 1 => {
+                    let (key, kt) = self.expr(cx, &c.arguments.args[0])?;
+                    self.key(cx, s, k, &kt)?;
+                    (format!("PyKey({base}, {key})"), (**v).clone(), format!("PyDel({base}, {key})"))
+                }
+                Type::Dict(..) => return Err(self.unsupported(cx, s, "pop takes 1 argument here")),
+                _ => return Err(self.unsupported(cx, s, "method pop is not supported here")),
+            };
+            self.kept(cx, target, value, &val_ty)?;
+            share(cx, value, &val_ty);
+            let dst = self.place(cx, target)?;
+            let out = if dst.field() == src.field() {
+                self.assign(cx, target, val_expr, val_ty, cur)?
+            } else {
+                let after_src = format!("[{cur} EXCEPT !.{} = {next_src}]", src.field());
+                self.assign(cx, target, val_expr, val_ty, &after_src)?
+            };
+            set_fresh(cx, target, false);
+            Ok((out, false))
+        })())
+    }
+
     /// A statement: the record it gives, and whether it may stop the body.
     fn stmt(&self, cx: &mut Cx, s: &Stmt, cur: &str) -> Result<(String, bool)> {
         let line = || self.program.locate(&cx.path, s.range().start().to_usize()).line;
@@ -697,6 +751,9 @@ impl<'p> T<'p> {
                     set_fresh(cx, target, false);
                     return Ok((format!("[{cur} EXCEPT {}]", ex.join(", ")), false));
                 }
+                if let Some(res) = self.assign_pop(cx, s, target, &a.value, cur) {
+                    return res;
+                }
                 let (value, ty) = self.expr(cx, &a.value)?;
                 self.kept(cx, target, &a.value, &ty)?;
                 share(cx, &a.value, &ty);
@@ -706,6 +763,9 @@ impl<'p> T<'p> {
             }
             Stmt::AnnAssign(a) => match &a.value {
                 Some(v) => {
+                    if let Some(res) = self.assign_pop(cx, s, &a.target, v, cur) {
+                        return res;
+                    }
                     let (value, ty) = self.expr(cx, v)?;
                     self.kept(cx, &a.target, v, &ty)?;
                     share(cx, v, &ty);
@@ -802,6 +862,11 @@ impl<'p> T<'p> {
                         format!("({base} \\o {})", self.as_seq(cx, &c.arguments.args[0], &t, &ty)?)
                     }
                     (Type::Seq { list: true, .. }, "pop") => format!("PyPop({base})"),
+                    (Type::Seq { elem, list: true }, "remove") => {
+                        let (v, vt) = arg(0)?;
+                        self.comparable(cx, s, elem, &vt)?;
+                        format!("PySeqRemove({base}, {v})")
+                    }
                     (Type::Seq { list: true, .. }, "clear") => "<<>>".into(),
                     (Type::Seq { list: true, .. }, "sort") => {
                         self.ordered(cx, s, &bt)?;
