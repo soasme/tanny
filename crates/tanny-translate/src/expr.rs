@@ -1026,6 +1026,9 @@ impl<'p> T<'p> {
                             message: format!("{name} takes {} arguments", op.params.len()),
                         });
                     }
+                    if op.keyword_only {
+                        return Err(self.unsupported(cx, e, format!("{name}: keyword-only parameters are not supported")));
+                    }
                     self.callable(cx, e, name, &op.body)?;
                     let mut parts = vec![self.state_record(cx)];
                     for x in args {
