@@ -88,9 +88,21 @@ parameters (annotated as `Color`, `Literal[Color.RED, ...]`, or unions with
 `None`), and `always(...)`/`prime(...)` properties, with `==`, `!=`, `is`,
 `is not`, `in`, and truthiness. Ordering (`<`, `<=`, `>`, `>=`), unknown
 members (`ERROR unknown-name`), bare enum names, and `IntEnum`, `StrEnum`,
-`Flag`, or `IntFlag` are refused. Inheritance, decorators, and dunder
-methods other than `__init__` on plain classes are not read yet: each is
-`ERROR unsupported`.
+`Flag`, or `IntFlag` are refused.
+
+`match`/`case` statements support value patterns (`==`, including `Enum`
+members and dotted constants), singleton patterns (`None`, `True`, `False`
+checked by identity), capture and wildcard patterns (`x`, `_`, `p as x`),
+OR patterns (`p1 | p2`, with or without bindings), sequence patterns
+(`[a, b]`, `(a, *rest)` matching lists and tuples, not strings), mapping
+patterns (`{"k": v, **rest}` matching dicts), guards (`case p if cond:`,
+with bindings persisting if the guard is false), and strict subject
+evaluation. Binding a `global` name in a pattern, class patterns
+(`case Cls(...):`), and bool/sequence/mapping patterns over unknown or
+mixed union types are `ERROR unsupported`.
+
+Inheritance, decorators, and dunder methods other than `__init__` on plain
+classes are not read yet: each is `ERROR unsupported`.
 
 `--plain` is asked for, not guessed: a module with no `Model(...)` is
 checked today as having nothing to check, and helper modules are many.

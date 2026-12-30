@@ -98,16 +98,16 @@ fn is_set(t: &Type) -> bool {
 fn is_dict(t: &Type) -> bool {
     matches!(t.bare(), Type::Dict(..))
 }
-fn is_bool(t: &Type) -> bool {
+pub(crate) fn is_bool(t: &Type) -> bool {
     matches!(t.bare(), Type::Bool)
 }
-fn is_int(t: &Type) -> bool {
+pub(crate) fn is_int(t: &Type) -> bool {
     matches!(t.bare(), Type::Int)
 }
 fn is_str(t: &Type) -> bool {
     matches!(t.bare(), Type::Str)
 }
-fn parts(t: &Type) -> Vec<Type> {
+pub(crate) fn parts(t: &Type) -> Vec<Type> {
     match t.bare() {
         Type::Union(ps) => ps.clone(),
         t => vec![t.clone()],
@@ -134,7 +134,7 @@ fn clash(a: &Type, b: &Type) -> bool {
 
 /// Whether Python hashes values of `t`, as a set's members and a dict's
 /// keys must be: a list, a set or a dict it does not.
-fn hashable(t: &Type) -> bool {
+pub(crate) fn hashable(t: &Type) -> bool {
     match t.bare() {
         Type::Seq { list: true, .. } | Type::Set { frozen: false, .. } | Type::Dict(..) | Type::Values(_) => false,
         Type::Seq { elem, .. } | Type::Set { elem, .. } => hashable(elem),
@@ -150,7 +150,7 @@ const LIB: [&str; 10] =
 /// A type checked loosely: `Any` reads as whatever is asked of it.
 pub(crate) const ANY: Type = Type::Union(Vec::new());
 
-fn any(t: &Type) -> bool {
+pub(crate) fn any(t: &Type) -> bool {
     matches!(t.bare(), Type::Union(ps) if ps.is_empty())
 }
 
@@ -176,7 +176,7 @@ fn value_type(v: &tanny_frontend::Value) -> Type {
     }
 }
 
-fn never_equal(a: &Type, b: &Type) -> bool {
+pub(crate) fn never_equal(a: &Type, b: &Type) -> bool {
     use Type::*;
     let enum_sort = |t: &Type| -> Option<String> {
         match t.bare() {
