@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `tanny check --plain` checks `@dataclass`: records as values, with `field(default=...)`, `default_factory` and `frozen=True`, and classes with methods as state and actions ([#64](https://github.com/soasme/tanny/issues/64)).
 - `tanny check --plain` checks `Enum` subclasses of the module: their members are values in state, parameters, objects and properties ([#33](https://github.com/soasme/tanny/issues/33)).
 
 ## 0.15.0
