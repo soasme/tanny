@@ -411,6 +411,10 @@ values the module binds. A call that changes nothing is not a step. A
 reachable `assert` that fails, or a `raise`, is `FAIL assertion`, with the
 calls that lead to it. Deadlock is not checked.
 
+`name = always(P)` in an `if TYPE_CHECKING:` block, with `from tanny import
+always` there, is a property every state reached must keep: `FAIL invariant`
+names the one that breaks. The block never runs.
+
 - A state variable is bound once to a value written out, as `0`, `[]` or
   `set()`. Its type is the value's, or its hint: `owner: str | None = None`.
 - A helper a function calls has a type hint on each parameter and on what it

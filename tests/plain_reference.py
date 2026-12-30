@@ -14,6 +14,7 @@ code.
 from __future__ import annotations
 
 import argparse
+import ast
 import concurrent.futures
 import copy
 import enum
@@ -69,12 +70,47 @@ def key(state: dict, sharing: bool = True):
     return tuple((n, encode(v, seen)) for n, v in state.items())
 
 
-def explore_state(initial: dict, apply, calls: list) -> tuple[str, str | None, int]:
-    """BFS over (snapshot -> after) with `apply(state, f, args)`."""
+def stated(source: str) -> dict[str, types.CodeType]:
+    """The predicates of the `always` lines in the `if TYPE_CHECKING:` blocks,
+    which running the module never reaches."""
+    found = {}
+    for node in ast.parse(source).body:
+        if not (isinstance(node, ast.If) and "TYPE_CHECKING" in ast.unparse(node.test)):
+            continue
+        for line in node.body:
+            if isinstance(line, (ast.Import, ast.ImportFrom, ast.Pass)):
+                continue
+            match line:
+                case ast.Assign(targets=[ast.Name(id=name)], value=ast.Call(func=ast.Name(id="always"), args=[predicate], keywords=[])):
+                    found[name] = compile(ast.Expression(predicate), "model.py", "eval")
+                case _:
+                    raise LookupError(f"not judged here: {ast.unparse(line)}")
+    return found
+
+
+def broken(module: dict, properties: dict[str, types.CodeType], state: dict) -> str | None:
+    """The kind of failure ``state`` is, if it breaks a property."""
+    for predicate in properties.values():
+        module.update(copy.deepcopy(state))
+        try:
+            if not eval(predicate, module):
+                return "invariant"
+        except AssertionError:
+            return "assertion"
+        except Exception:
+            return "runtime"
+    return None
+
+
+def explore_state(initial: dict, apply, calls: list, check=lambda state: None) -> tuple[str, str | None, int]:
+    """BFS over (snapshot -> after) with `apply(state, f, args)`; `check` says
+    what a state breaks."""
     seen = {key(initial)}
     # what is counted: sharing changes what a later step does, not the values
     values = {key(initial, False)}
     level, depth = [initial], 0
+    if why := check(initial):
+        return "FAIL", why, 0
     while level:
         after_level = []
         depth += 1
@@ -91,6 +127,8 @@ def explore_state(initial: dict, apply, calls: list) -> tuple[str, str | None, i
                 if k != before and k not in seen:
                     if len(seen) == MAX_STATES:
                         return "ERROR", "endless", len(values)
+                    if why := check(after):
+                        return "FAIL", why, depth
                     seen.add(k)
                     values.add(key(after, False))
                     after_level.append(copy.deepcopy(after))
@@ -117,6 +155,7 @@ def explore_all(source: str, model_name: str = "model") -> dict[str, tuple[str, 
     """Verdict, failure kind, and states or trace steps for each model in `source`."""
     module: dict = {"__name__": "model"}
     exec(compile(source, "model.py", "exec"), module)
+    properties = stated(source)
     data = [
         n for n, v in module.items()
         if not n.startswith("__") and not callable(v) and not isinstance(v, types.ModuleType) and typing.get_origin(v) is None
@@ -136,7 +175,7 @@ def explore_all(source: str, model_name: str = "model") -> dict[str, tuple[str, 
     # as imported: exploring the module's functions changes it
     imported = copy.deepcopy({n: module[n] for n in data})
     out: dict[str, tuple[str, str | None, int]] = {}
-    if not classes or fn_calls:
+    if not classes or fn_calls or properties:
         initial = copy.deepcopy({n: module[n] for n in data})
 
         def apply_mod(state, f, args):
@@ -144,7 +183,7 @@ def explore_all(source: str, model_name: str = "model") -> dict[str, tuple[str, 
             f(*args)
             return {n: module[n] for n in data}
 
-        out[model_name] = explore_state(initial, apply_mod, fn_calls)
+        out[model_name] = explore_state(initial, apply_mod, fn_calls, lambda s: broken(module, properties, s))
 
     for cls in classes:
         obj = cls()
@@ -185,6 +224,11 @@ def differs(exe: str, path: Path) -> tuple[str | None, str]:
     for got in report["verdicts"]:
         verdict, kind = got["verdict"], got["kind"]
         tanny = verdict + (f" {kind}" if kind else "")
+        if kind == "invariant":
+            # which broke: a property the module states
+            tanny += f" {got['name']}"
+            if got["name"] not in stated(path.read_text()):
+                return f"{tanny} is not stated: {got['detail'][:600]}", tanny
         if verdict == "ERROR":
             if endless and kind == "timeout":
                 summary = "endless"
@@ -208,7 +252,9 @@ def differs(exe: str, path: Path) -> tuple[str | None, str]:
             return f"{got['model']}: {python}, Tanny {tanny}: {got['detail'][:600]}", tanny
         if ref == "PASS" and int(got["detail"].split(" states")[0]) != n:
             return f"{got['model']}: {python} states, Tanny {got['detail']}", tanny
-        if ref == "FAIL" and len(got["trace"]) != n:
+        # a trace lists the states reached: a call that fails reaches none, one
+        # that breaks a property does
+        if ref == "FAIL" and len(got["trace"]) != n + (kind == "invariant"):
             return f"{got['model']}: {python} steps, Tanny {len(got['trace'])}: {got['trace']}", tanny
         summary = tanny
     return None, summary
@@ -228,6 +274,20 @@ STEPS = {
 SHARING = ["xs = ys", "ys = xs", "_add(xs, k)", "n = _size()", "zs = xs\n    zs.append(k)", "t = s\n    t.add(k)"]
 GUARDS = ["n >= 2", "n < 0", "flag", "not flag", "len(xs) >= 2", "len(ys) >= 2", "k in s", "who is None", "who == k", "not xs", "len(s) >= 2"]
 CHECKS = ["n <= 1", "n >= 0", "len(xs) <= 1", "len(ys) <= 2", "len(s) <= 1", "xs != ys", "who != 1", "n != 2 or flag"]
+# what `always` states, some of it reading what may fail
+PROPERTIES = CHECKS + [
+    "n <= 3",
+    "len(xs) <= 3",
+    "len(ys) <= 3",
+    "len(s) <= 2",
+    "who is None or who in {0, 1}",
+    "not flag or flag",
+    "all(x >= 0 for x in xs)",
+    "any(x == 0 for x in ys) or len(ys) < 3",
+    "not xs or xs[0] >= 0",
+    "xs[0] >= 0",
+    "n >= -2 and len(s) <= 2",
+]
 HAZARDS = ["zs = xs", "xs.append(0)", "s.add(1)", "for i in (1,):\n    n = i", "if True:\n    flag = True", "del flag", "n = 1", "zs = ys"]
 
 
@@ -239,7 +299,7 @@ def body_uses(lines: list[str]) -> list[str]:
 def module_of(rng: random.Random) -> str:
     names = rng.sample(list(VALUES), rng.randint(2, 4))
     ok = lambda text: all(n in names for n in body_uses([text])) and ("_size" not in text or "xs" in names)
-    head = ["from typing import Literal", ""]
+    head = ["from typing import TYPE_CHECKING, Literal", ""]
     head += [f"{n}: {HINTS[n]} = {VALUES[n]}" if n in HINTS else f"{n} = {VALUES[n]}" for n in names]
     if rng.random() < 0.05 and (hazards := [h for h in HAZARDS if ok(h)]):
         head.append(rng.choice(hazards))
@@ -271,6 +331,10 @@ def module_of(rng: random.Random) -> str:
         out += [f"def act{i}(k: Literal[0, 1]):", f"    {text}", "", ""]
     if "_size()" in "\n".join(out):
         out[2 + len(head):2 + len(head)] = ["def _size(into=xs):", "    return len(into)", "", ""]
+    if rng.random() < 0.3 and (checks := [c for c in PROPERTIES if ok(c)]):
+        out += ["if TYPE_CHECKING:", "    from tanny import always", ""]
+        out += [f"    p{i} = always({c})" for i, c in enumerate(rng.sample(checks, min(len(checks), rng.randint(1, 2))))]
+        out.append("")
     return "\n".join(out)
 
 
@@ -366,7 +430,7 @@ def main() -> int:
         for path, source in zip(paths, sources):
             path.parent.mkdir()
             path.write_text(source)
-        results = concurrent.futures.ProcessPoolExecutor().map(differs, [exe] * args.runs, paths, chunksize=4)
+        results = list(concurrent.futures.ProcessPoolExecutor().map(differs, [exe] * args.runs, paths, chunksize=4))
         for i, (source, (why, got)) in enumerate(zip(sources, results)):
             tally[got] = tally.get(got, 0) + 1
             if why:
@@ -376,10 +440,14 @@ def main() -> int:
     for k, n in sorted(tally.items(), key=lambda kv: -kv[1])[:20]:
         print(f"{n:6d}  {k}")
     print(f"{len(models)} models, {args.runs} random modules, {bad} differ")
+    with_property = [got for source, (_, got) in zip(sources, results) if "always(" in source]
     # a run that only refuses or only passes would say nothing
     few = [v for v in ("PASS", "FAIL") if sum(n for k, n in tally.items() if k.startswith(v)) < args.runs // 10]
     if sum(n for k, n in tally.items() if k.startswith("ERROR")) > args.runs // 4:
         few.append("real checks")
+    for v in ("PASS", "FAIL invariant"):
+        if sum(got.startswith(v) for got in with_property) < args.runs // 50:
+            few.append(f"{v} with a property")
     if few:
         print(f"too few {' and '.join(few)}")
     return 1 if bad or few else 0
