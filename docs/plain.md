@@ -50,9 +50,8 @@ one at a time, in any order, with any arguments of their domains, forever.
 | Step | What a call does. A call that changes no state is not a step: the early return of a guard. |
 | Failure | A reachable call that fails an `assert` or raises: `FAIL assertion`, with the calls that lead to it. |
 
-There is no other property to state: `always` and its kin are the
-[roadmap](roadmap.md)'s next item. Deadlock is not checked, as a program
-that has nothing left to do is not wrong.
+Deadlock is not checked, as a program that has nothing left to do is not
+wrong.
 
 A `raise` is a failure here, unlike in Temporal Typing, where it disables
 an action: a plain program's writes before a `raise` stay, and Python code
@@ -73,6 +72,27 @@ read yet: each is `ERROR unsupported`.
 `--plain` is asked for, not guessed: a module with no `Model(...)` is
 checked today as having nothing to check, and helper modules are many.
 
+## Properties
+
+What must hold in every state is said in a block that never runs:
+
+```python
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from tanny import always
+
+    never_over = always(free <= 2)
+```
+
+`P` of `name = always(P)` is an expression over the module's state,
+constants and helpers. A state reached where it fails is `FAIL invariant`,
+with the calls that lead there, none if it is the initial state. A predicate
+that calls an action, changes a value or binds a state's name inside it is
+refused, as is any other line in the block: nothing there is skipped. A
+type checker does not find `tanny` yet. Properties over steps and over time
+are [designed](plain-properties.md), not built.
+
 ## How it is checked
 
 A second reader in `tanny-frontend` fills the same `Spec` and `Model` that
@@ -81,7 +101,8 @@ are the ones there are. Each state variable is a field; each action is a
 method whose body is the function's, its names of state read as `self.name`
 and keeping their place in the source.
 
-Under `if TYPE_CHECKING:`, which is not run, only imports may stand.
+Under `if TYPE_CHECKING:`, which is not run, only imports may stand, or
+properties.
 
 The reading fails closed. What the module runs at import that it does not
 cover, a call, a loop, a second binding of a name, a decorator, a base class,
@@ -96,7 +117,8 @@ earlier line may assign it, and `ERROR unknown-name` where none does.
 
 `tests/plain_reference.py` imports the module in CPython and explores it:
 every public function with every argument, from a copy of the whole state,
-which keeps what two names share. It reads none of the rules above. For each
+which keeps what two names share, and evaluates each property's predicate in
+each state. It reads none of the rules above. For each
 model in `tests/plain/` and for random ones, Tanny's verdict, state count
 and shortest trace length must be CPython's, or Tanny's must be an `ERROR`
 that refuses the code. `make oracle` runs it.

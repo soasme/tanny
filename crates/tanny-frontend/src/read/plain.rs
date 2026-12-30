@@ -11,6 +11,8 @@ use ruff_text_size::{Ranged, TextRange};
 use super::{MUTATORS, Reader, docstring_dropped, is_main, type_domain};
 use crate::ir::*;
 
+mod properties;
+
 /// What a function does with names, not counting what it defines inside.
 #[derive(Default)]
 struct Uses {
@@ -311,10 +313,13 @@ impl Transformer for AsMethod<'_> {
     }
 }
 
-/// An `if TYPE_CHECKING:` that only imports what a type checker needs.
+/// An `if TYPE_CHECKING:` that only imports what a type checker needs, or
+/// states properties.
 pub(super) fn never_run(module: &[Stmt], i: &ast::StmtIf) -> bool {
     let imports = |s: &Stmt| matches!(s, Stmt::Import(_) | Stmt::ImportFrom(_) | Stmt::Pass(_));
-    type_checking(module, &i.test) && i.elif_else_clauses.is_empty() && i.body.iter().all(imports)
+    type_checking(module, &i.test)
+        && i.elif_else_clauses.is_empty()
+        && (i.body.iter().all(imports) || i.body.iter().any(properties::from_tanny))
 }
 
 /// Whether a test is `typing`'s `TYPE_CHECKING`, which is false when run.
@@ -898,6 +903,7 @@ impl Reader {
         let mut bound: Vec<(String, Option<&Expr>, &Expr, TextRange)> = Vec::new();
         let mut defs: Vec<&ast::StmtFunctionDef> = Vec::new();
         let mut classes: Vec<&ast::StmtClassDef> = Vec::new();
+        let mut blocks: Vec<&ast::StmtIf> = Vec::new();
         // every binding, to refuse a second of a name
         let mut binds: Vec<(String, TextRange)> = Vec::new();
         let unread = "what this runs at import is not read";
@@ -943,7 +949,11 @@ impl Reader {
                 Stmt::ImportFrom(i) => binds.extend(i.names.iter().map(|a| (a.asname.as_ref().unwrap_or(&a.name).id.to_string(), a.range))),
                 Stmt::Pass(_) => {}
                 Stmt::If(i) if is_main(&i.test) && i.elif_else_clauses.is_empty() => {}
-                Stmt::If(i) if never_run(&body, i) => {}
+                Stmt::If(i) if never_run(&body, i) => {
+                    if i.body.iter().any(properties::from_tanny) {
+                        blocks.push(i);
+                    }
+                }
                 Stmt::Expr(e) if e.value.is_string_literal_expr() => {}
                 other => refusals.push((other.range(), "unsupported", unread.into())),
             }
@@ -1102,8 +1112,15 @@ impl Reader {
         for f in self.program.functions.iter_mut().filter(|f| f.qualname.starts_with(&prefix)) {
             f.params.iter_mut().for_each(|p| p.ty = widened(p.ty.clone()));
         }
-        let has_module =
-            classes.is_empty() || !state.is_empty() || defs.iter().any(|d| !d.name.id.starts_with('_')) || !refusals.is_empty();
+        let taken = binds.iter().map(|b| b.0.as_str()).collect();
+        let classed = classes.iter().map(|c| c.name.id.as_str()).collect();
+        let against = properties::Module { bound: taken, state: &state, actions: &actions, classes: classed };
+        spec.clauses = self.properties(file, &blocks, &against, &mut refusals);
+        let has_module = classes.is_empty()
+            || !blocks.is_empty()
+            || !state.is_empty()
+            || defs.iter().any(|d| !d.name.id.starts_with('_'))
+            || !refusals.is_empty();
         // a class may call a module's helpers, so what is refused of the module
         // is refused of its classes too
         if !classes.is_empty() {
@@ -1131,7 +1148,7 @@ impl Reader {
             loc: loc.clone(),
             unit: Some(Unit::Spec(module.clone())),
             actions: spec.actions.iter().map(|a| a.name.clone()).collect(),
-            invariants: Vec::new(),
+            invariants: spec.clauses.iter().map(|c| c.name.clone()).collect(),
             properties: Vec::new(),
             constants: Vec::new(),
             symmetry: Vec::new(),
