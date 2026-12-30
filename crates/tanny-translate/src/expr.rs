@@ -122,6 +122,7 @@ fn clash(a: &Type, b: &Type) -> bool {
     parts(a).iter().any(|x| {
         parts(b).iter().any(|y| match (x.bare(), y.bare()) {
             (Type::None, _) | (_, Type::None) => false,
+            (Type::Enum(_), Type::Enum(_)) => false,
             (Type::Int, Type::Bool) | (Type::Bool, Type::Int) => true,
             (x, y) if never_equal(x, y) => true,
             (Type::Seq { elem: x, .. }, Type::Seq { elem: y, .. }) | (Type::Set { elem: x, .. }, Type::Set { elem: y, .. }) => clash(x, y),
@@ -164,6 +165,7 @@ fn value_type(v: &tanny_frontend::Value) -> Type {
         V::Str(_) => Type::Str,
         V::None => Type::None,
         V::Model { sort, .. } => Type::Model(sort.clone()),
+        V::Enum { sort, .. } => Type::Enum(sort.clone()),
         V::Tuple(xs) => Type::Seq { elem: Box::new(all(xs)), list: false },
         V::List(xs) => Type::Seq { elem: Box::new(all(xs)), list: true },
         V::Set(xs) => Type::Set { elem: Box::new(all(xs)), frozen: false },
@@ -176,6 +178,23 @@ fn value_type(v: &tanny_frontend::Value) -> Type {
 
 fn never_equal(a: &Type, b: &Type) -> bool {
     use Type::*;
+    let enum_sort = |t: &Type| -> Option<String> {
+        match t.bare() {
+            Enum(s) => Some(s.clone()),
+            Literal(vs) => match vs.first() {
+                Some(tanny_frontend::Value::Enum { sort, .. })
+                    if vs.iter().all(|v| matches!(v, tanny_frontend::Value::Enum { sort: s, .. } if s == sort)) =>
+                {
+                    Some(sort.clone())
+                }
+                _ => Option::None,
+            },
+            _ => Option::None,
+        }
+    };
+    if let (Some(x), Some(y)) = (enum_sort(a), enum_sort(b)) {
+        return x != y;
+    }
     let kind = |t: &Type| -> Option<u8> {
         match t.bare() {
             Int | Bool => Some(0),
@@ -186,7 +205,9 @@ fn never_equal(a: &Type, b: &Type) -> bool {
             Set { .. } => Some(3),
             Dict(..) => Some(4),
             None => Some(6),
-            Literal(vs) if vs.iter().all(|v| matches!(v, tanny_frontend::Value::Str(_))) => Some(1),
+            Enum(_) => Some(7),
+            Literal(vs) if !vs.is_empty() && vs.iter().all(|v| matches!(v, tanny_frontend::Value::Str(_))) => Some(1),
+            Literal(vs) if !vs.is_empty() && vs.iter().all(|v| matches!(v, tanny_frontend::Value::Enum { .. })) => Some(7),
             _ => Option::None,
         }
     };
@@ -589,9 +610,15 @@ impl<'p> T<'p> {
         }
         if !cx.assigned.iter().any(|a| a == n) {
             match self.program.global(&cx.path, n) {
-                Some(Ok(v)) => return Ok((crate::tla_value(v), value_type(v))),
+                Some(Ok(v)) => {
+                    crate::model_values_in(v, &mut self.model_values.borrow_mut());
+                    return Ok((crate::tla_value(v), value_type(v)));
+                }
                 Some(Err(why)) => return Err(self.unsupported(cx, e, format!("{n} is no value tanny computes: {why}"))),
                 None => {}
+            }
+            if self.program.enum_members(&cx.path, n).is_some() {
+                return Err(self.unsupported(cx, e, format!("{n} is an Enum; use {n}.MEMBER")));
             }
         }
         if self.program.lib(&cx.path, n).is_some() || tanny_frontend::GIVEN.contains(&n) {
@@ -617,6 +644,23 @@ impl<'p> T<'p> {
     }
 
     fn attribute(&self, cx: &Cx, e: &Expr, a: &ast::ExprAttribute) -> Result<(String, Type)> {
+        if let Expr::Name(n) = &*a.value
+            && !cx.bound.iter().any(|b| b.0 == n.id.as_str())
+            && !cx.assigned.iter().any(|l| l == n.id.as_str())
+            && let Some(members) = self.program.enum_members(&cx.path, n.id.as_str())
+        {
+            let m = a.attr.id.as_str();
+            return if members.iter().any(|x| x == m) {
+                self.model_values.borrow_mut().insert((n.id.to_string(), m.to_string()));
+                Ok((crate::model_value_name(&n.id, m), Type::Enum(n.id.to_string())))
+            } else {
+                Err(crate::Error::User {
+                    code: "unknown-name",
+                    loc: self.program.locate(&cx.path, e.range().start().to_usize()),
+                    message: format!("{} has no member {m}", n.id),
+                })
+            };
+        }
         if !self.is_state(cx, &a.value) {
             return Err(self.unsupported(cx, e, format!("attribute {} is not supported here", a.attr.id)));
         }
@@ -765,13 +809,19 @@ impl<'p> T<'p> {
     }
 
     fn compare1(&self, cx: &Cx, l: &Expr, op: CmpOp, r: &Expr) -> Result<String> {
-        // identity is equality only for the singletons
+        // identity is equality only for the singletons (None, True, False, Enum)
         let singleton = |e: &Expr| matches!(e, Expr::NoneLiteral(_) | Expr::BooleanLiteral(_));
-        if matches!(op, CmpOp::Is | CmpOp::IsNot) && !singleton(l) && !singleton(r) {
-            return Err(self.unsupported(cx, r, "is compares with None, True or False only; use =="));
-        }
         let (a, at) = self.expr(cx, l)?;
         let (b, bt) = self.expr(cx, r)?;
+        let is_enum_singleton = |t: &Type| {
+            let ps = parts(t);
+            !ps.is_empty()
+                && ps.iter().any(|p| matches!(p.bare(), Type::Enum(_)))
+                && ps.iter().all(|p| matches!(p.bare(), Type::Enum(_) | Type::None))
+        };
+        if matches!(op, CmpOp::Is | CmpOp::IsNot) && !singleton(l) && !singleton(r) && !is_enum_singleton(&at) && !is_enum_singleton(&bt) {
+            return Err(self.unsupported(cx, r, "is compares with None, True or False only; use =="));
+        }
         let scalars = (is_bool(&at) && is_int(&bt)) || (is_int(&at) && is_bool(&bt));
         let (a, b) = if scalars { (self.int(cx, l)?, self.int(cx, r)?) } else { (a, b) };
         if matches!(at.bare(), Type::Values(_)) || matches!(bt.bare(), Type::Values(_)) && !matches!(op, CmpOp::In | CmpOp::NotIn) {
@@ -1594,7 +1644,7 @@ fn a_value(ty: &Type) -> String {
         Type::Seq { .. } => "a tuple".into(),
         Type::Set { .. } => "a set".into(),
         Type::Dict(..) => "a dict".into(),
-        Type::Model(n) => format!("a {n}"),
+        Type::Model(n) | Type::Enum(n) => format!("a {n}"),
         _ => "a value of another type".into(),
     }
 }
@@ -1613,10 +1663,11 @@ fn truthy(t: &str, ty: &Type) -> Option<String> {
         Type::Set { .. } => format!("({t} # {{}})"),
         Type::Dict(..) | Type::Values(_) => format!("(DOMAIN {t} # {{}})"),
         Type::None => "FALSE".into(),
+        Type::Enum(_) => format!("Strict({t}, TRUE)"),
         Type::Str => format!("({t} # \"\")"),
         Type::Union(ps)
             if ps.iter().any(|p| matches!(p.bare(), Type::None))
-                && ps.iter().all(|p| matches!(p.bare(), Type::None | Type::Model(_) | Type::Var(_))) =>
+                && ps.iter().all(|p| matches!(p.bare(), Type::None | Type::Model(_) | Type::Enum(_) | Type::Var(_))) =>
         {
             format!("({t} # None)")
         }

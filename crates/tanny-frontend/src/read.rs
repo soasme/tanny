@@ -61,9 +61,12 @@ enum Sym {
     Lib(String),
     /// A member of `typing` or `typing_extensions`.
     Typing(String),
-    /// `temporal_typing`, `typing` or a module tanny reads, itself.
+    /// A member of `enum`.
+    Enum(String),
+    /// `temporal_typing`, `typing`, `enum` or a module tanny reads, itself.
     LibModule,
     TypingModule,
+    EnumModule,
     Module(usize),
     /// A class, function or assignment at module level: the file and
     /// statement.
@@ -308,6 +311,13 @@ impl Reader {
         // each file's module, which a contract of a function of a module not
         // read is found by, before a model reads one
         self.program.modules = self.files.iter().map(|f| (f.path.clone(), f.module.clone(), f.source.clone())).collect();
+        if self.plain {
+            for f in 0..self.files.len() {
+                if self.files[f].given {
+                    self.collect_plain_enums(f);
+                }
+            }
+        }
         for f in 0..self.files.len() {
             let mut globals: Vec<(PathBuf, String, Result<Value, String>)> = Vec::new();
             for s in &self.files[f].body {
@@ -570,6 +580,7 @@ impl Reader {
                             found = Some(match module {
                                 "temporal_typing" => Sym::LibModule,
                                 "typing" | "typing_extensions" => Sym::TypingModule,
+                                "enum" => Sym::EnumModule,
                                 _ => match self.find_module(file, module, 0).and_then(|p| self.file_of(&p)) {
                                     Some(f) => Sym::Module(f),
                                     None => Sym::Builtin(String::new()),
@@ -589,7 +600,8 @@ impl Reader {
                         found = Some(match module {
                             "temporal_typing" if imp.level == 0 => Sym::Lib(member),
                             "typing" | "typing_extensions" if imp.level == 0 => Sym::Typing(member),
-                            "__future__" | "dataclasses" | "enum" | "collections" | "abc" if imp.level == 0 => Sym::Builtin(member),
+                            "enum" if imp.level == 0 => Sym::Enum(member),
+                            "__future__" | "dataclasses" | "collections" | "abc" if imp.level == 0 => Sym::Builtin(member),
                             _ => match self.find_module(file, module, imp.level) {
                                 Some(path) => match self.file_of(&path) {
                                     Some(other) => match self.sym_depth(other, &member, depth + 1) {
@@ -790,6 +802,7 @@ impl Reader {
                 Sym::Module(f) => self.sym(f, &a.attr.id),
                 Sym::LibModule => Sym::Lib(a.attr.id.to_string()),
                 Sym::TypingModule => Sym::Typing(a.attr.id.to_string()),
+                Sym::EnumModule => Sym::Enum(a.attr.id.to_string()),
                 Sym::Unresolved(m) => Sym::Unresolved(m),
                 _ => Sym::Unknown,
             },
@@ -873,6 +886,26 @@ impl Reader {
             },
             _ => None,
         }
+    }
+
+    fn enum_lib(&self, file: usize, e: &Expr) -> Option<String> {
+        match e {
+            Expr::Name(n) => match self.sym(file, &n.id) {
+                Sym::Enum(m) => Some(m),
+                _ => None,
+            },
+            Expr::Attribute(a) => match &*a.value {
+                Expr::Name(n) if matches!(self.sym(file, &n.id), Sym::EnumModule) => Some(a.attr.id.to_string()),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    fn is_enum_class(&self, file: usize, c: &ast::StmtClassDef) -> bool {
+        c.arguments.as_ref().is_some_and(|args| {
+            args.keywords.is_empty() && matches!(&args.args[..], [b] if self.enum_lib(file, b).as_deref() == Some("Enum"))
+        })
     }
 
     /// The library member a call calls.
@@ -1065,7 +1098,11 @@ impl Reader {
                     _ => Err(format!("{b} is not a type a checker can check")),
                 },
                 Sym::Def(f, s) => {
-                    if self.opaque.get() && self.class_def(f, s).is_some() && !self.is_model_value_class(f, s) {
+                    if self.opaque.get()
+                        && self.class_def(f, s).is_some()
+                        && !self.is_model_value_class(f, s)
+                        && self.program.enum_members(&self.files[f].path, &n.id).is_none()
+                    {
                         return Ok(Type::Var(n.id.to_string()));
                     }
                     if let Some(t) = self.types.borrow().get(&(f, s)) {
@@ -1087,7 +1124,7 @@ impl Reader {
                     return match t.as_str() {
                         "Optional" => Ok(union(vec![sub(args[0])?, Type::None])),
                         "Union" => Ok(union(args.iter().map(|a| sub(a)).collect::<Result<_, _>>()?)),
-                        "Literal" => Ok(Type::Literal(args.iter().map(|a| literal(a)).collect::<Result<_, _>>()?)),
+                        "Literal" => Ok(Type::Literal(args.iter().map(|a| self.literal(file, a)).collect::<Result<_, _>>()?)),
                         "Annotated" => {
                             let base = sub(args[0])?;
                             if let Some((m, _)) =
@@ -1121,6 +1158,7 @@ impl Reader {
     fn named_type(&self, file: usize, stmt: usize, name: &str, depth: usize) -> Result<Type, String> {
         match &self.files[file].body[stmt] {
             Stmt::ClassDef(_) if self.is_model_value_class(file, stmt) => Ok(Type::Model(name.to_string())),
+            Stmt::ClassDef(_) if self.program.enum_members(&self.files[file].path, name).is_some() => Ok(Type::Enum(name.to_string())),
             Stmt::Assign(a) => {
                 if let Expr::Call(c) = &*a.value
                     && self.typing(file, &c.func).as_deref() == Some("TypeVar")
@@ -2587,6 +2625,19 @@ impl Reader {
                 Ok(Value::Dict(kvs))
             }
             Expr::Name(n) => self.named(file, &n.id, depth + 1),
+            Expr::Attribute(a) => {
+                if let Expr::Name(n) = &*a.value
+                    && let Some(members) = self.program.enum_members(&self.files[file].path, &n.id)
+                {
+                    let m = a.attr.id.as_str();
+                    return if members.iter().any(|x| x == m) {
+                        Ok(Value::Enum { sort: n.id.to_string(), name: m.to_string() })
+                    } else {
+                        Err(format!("{} has no member {m}", n.id))
+                    };
+                }
+                Err("no value a model can give".into())
+            }
             Expr::Call(c) => {
                 let args = &c.arguments.args;
                 let Expr::Name(n) = &*c.func else { return Err("a call a model cannot give".into()) };
@@ -2656,6 +2707,36 @@ impl Reader {
                 }
             }
             _ => Err("no value a model can give".into()),
+        }
+    }
+
+    fn literal(&self, file: usize, e: &Expr) -> Result<Value, String> {
+        match e {
+            Expr::StringLiteral(s) => Ok(Value::Str(s.value.to_str().to_string())),
+            Expr::BooleanLiteral(b) => Ok(Value::Bool(b.value)),
+            Expr::NoneLiteral(_) => Ok(Value::None),
+            Expr::NumberLiteral(n) => match &n.value {
+                ast::Number::Int(i) => i.as_i64().map(Value::Int).ok_or_else(|| "an integer too large".into()),
+                _ => Err("a Literal of no integer".into()),
+            },
+            Expr::UnaryOp(u) if u.op == ast::UnaryOp::USub => match self.literal(file, &u.operand)? {
+                Value::Int(i) => Ok(Value::Int(-i)),
+                _ => Err("a Literal of this form".into()),
+            },
+            Expr::Attribute(a) => {
+                if let Expr::Name(n) = &*a.value
+                    && let Some(members) = self.program.enum_members(&self.files[file].path, &n.id)
+                {
+                    let m = a.attr.id.as_str();
+                    return if members.iter().any(|x| x == m) {
+                        Ok(Value::Enum { sort: n.id.to_string(), name: m.to_string() })
+                    } else {
+                        Err(format!("{} has no member {m}", n.id))
+                    };
+                }
+                Err("a Literal of this form".into())
+            }
+            _ => Err("a Literal of this form".into()),
         }
     }
 }
@@ -2728,23 +2809,6 @@ fn union(parts: Vec<Type>) -> Type {
     if out.len() == 1 { out.pop().unwrap() } else { Type::Union(out) }
 }
 
-fn literal(e: &Expr) -> Result<Value, String> {
-    match e {
-        Expr::StringLiteral(s) => Ok(Value::Str(s.value.to_str().to_string())),
-        Expr::BooleanLiteral(b) => Ok(Value::Bool(b.value)),
-        Expr::NoneLiteral(_) => Ok(Value::None),
-        Expr::NumberLiteral(n) => match &n.value {
-            ast::Number::Int(i) => i.as_i64().map(Value::Int).ok_or_else(|| "an integer too large".into()),
-            _ => Err("a Literal of no integer".into()),
-        },
-        Expr::UnaryOp(u) if u.op == ast::UnaryOp::USub => match literal(&u.operand)? {
-            Value::Int(i) => Ok(Value::Int(-i)),
-            _ => Err("a Literal of this form".into()),
-        },
-        _ => Err("a Literal of this form".into()),
-    }
-}
-
 /// The values of a type, from the model's domains by the type's names
 /// (its aliases as written, then the type under them), or from the type
 /// itself; else the name to give one for.
@@ -2767,7 +2831,7 @@ fn type_domain(ty: &Type, by_type: &[(String, Vec<Value>)], used: &mut Vec<Strin
         Type::Bool => Ok(lookup("bool").unwrap_or(vec![Value::Bool(false), Value::Bool(true)])),
         Type::None => Ok(vec![Value::None]),
         Type::Literal(vs) => Ok(vs.clone()),
-        Type::Model(n) | Type::Var(n) => lookup(n).ok_or_else(|| n.clone()),
+        Type::Model(n) | Type::Enum(n) | Type::Var(n) => lookup(n).ok_or_else(|| n.clone()),
         Type::Union(ps) => {
             let mut out = Vec::new();
             for p in ps {

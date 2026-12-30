@@ -938,17 +938,47 @@ fn empty(c: &ast::ExprCall) -> bool {
     c.arguments.is_empty() && matches!(&*c.func, Expr::Name(n) if matches!(n.id.as_str(), "set" | "list" | "dict" | "frozenset"))
 }
 
+/// Canonical comparison key for Python enum member values (`False == 0`, `True == 1`).
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum EnumKey {
+    Num(i64),
+    Str(String),
+    None,
+    Enum(String, String),
+    Tuple(Vec<EnumKey>),
+    List(Vec<EnumKey>),
+    Set(Vec<EnumKey>),
+    Dict(Vec<(EnumKey, EnumKey)>),
+}
+
+fn enum_value_key(v: &Value) -> EnumKey {
+    match v {
+        Value::Bool(b) => EnumKey::Num(i64::from(*b)),
+        Value::Int(i) => EnumKey::Num(*i),
+        Value::Str(s) => EnumKey::Str(s.clone()),
+        Value::None => EnumKey::None,
+        Value::Model { sort, name } | Value::Enum { sort, name } => EnumKey::Enum(sort.clone(), name.clone()),
+        Value::Tuple(xs) => EnumKey::Tuple(xs.iter().map(enum_value_key).collect()),
+        Value::List(xs) => EnumKey::List(xs.iter().map(enum_value_key).collect()),
+        Value::Set(xs) => EnumKey::Set(xs.iter().map(enum_value_key).collect()),
+        Value::Dict(kvs) => EnumKey::Dict(kvs.iter().map(|(k, x)| (enum_value_key(k), enum_value_key(x))).collect()),
+    }
+}
+
 /// Whether a value is written out, so that nothing else holds it; `whole`
 /// where nothing can change it either.
-fn written(e: &Expr, whole: bool) -> bool {
-    let all = |xs: &[Expr]| xs.iter().all(|x| written(x, whole));
+fn written(e: &Expr, whole: bool, enums: &BTreeSet<String>) -> bool {
+    let all = |xs: &[Expr]| xs.iter().all(|x| written(x, whole, enums));
     match e {
         Expr::NumberLiteral(_) | Expr::BooleanLiteral(_) | Expr::NoneLiteral(_) | Expr::StringLiteral(_) => true,
-        Expr::UnaryOp(u) => written(&u.operand, whole),
+        Expr::Attribute(a) => matches!(&*a.value, Expr::Name(n) if enums.contains(n.id.as_str())),
+        Expr::UnaryOp(u) => written(&u.operand, whole, enums),
         Expr::Tuple(t) => all(&t.elts),
         Expr::List(l) => !whole && all(&l.elts),
         Expr::Set(s) => !whole && all(&s.elts),
-        Expr::Dict(d) => !whole && d.items.iter().all(|i| i.key.as_ref().is_some_and(|k| written(k, true)) && written(&i.value, false)),
+        Expr::Dict(d) => {
+            !whole && d.items.iter().all(|i| i.key.as_ref().is_some_and(|k| written(k, true, enums)) && written(&i.value, false, enums))
+        }
         Expr::Call(c) => empty(c) && (!whole || matches!(&*c.func, Expr::Name(n) if n.id.as_str() == "frozenset")),
         _ => false,
     }
@@ -966,6 +996,7 @@ fn type_of(v: &Value) -> Option<Type> {
         Value::Bool(_) => Type::Bool,
         Value::Int(_) => Type::Int,
         Value::Str(_) => Type::Str,
+        Value::Enum { sort, .. } => Type::Enum(sort.clone()),
         Value::Tuple(xs) => Type::Seq { elem: Box::new(one(&mut xs.iter())?), list: false },
         Value::List(xs) => Type::Seq { elem: Box::new(one(&mut xs.iter())?), list: true },
         Value::Set(xs) => Type::Set { elem: Box::new(one(&mut xs.iter())?), frozen: false },
@@ -974,17 +1005,155 @@ fn type_of(v: &Value) -> Option<Type> {
     })
 }
 
-/// A parameter of integers or of strings written out is used as one in the
-/// body, as `k + 1`; its domain is still the values written.
+/// A parameter of integers, strings, or members of one enum written out is
+/// used as one in the body, as `k + 1`; its domain is still the values written.
 fn widened(ty: Type) -> Type {
-    match &ty {
-        Type::Literal(values) if values.iter().all(|v| matches!(v, Value::Int(_))) => Type::Int,
-        Type::Literal(values) if values.iter().all(|v| matches!(v, Value::Str(_))) => Type::Str,
+    match ty {
+        Type::Literal(ref values) if values.iter().all(|v| matches!(v, Value::Int(_))) => Type::Int,
+        Type::Literal(ref values) if values.iter().all(|v| matches!(v, Value::Str(_))) => Type::Str,
+        Type::Literal(ref values) => {
+            if let Some(Value::Enum { sort, .. }) = values.first()
+                && values.iter().all(|v| matches!(v, Value::Enum { sort: s, .. } if s == sort))
+            {
+                Type::Enum(sort.clone())
+            } else {
+                ty
+            }
+        }
+        Type::Union(ps) => Type::Union(ps.into_iter().map(widened).collect()),
         _ => ty,
     }
 }
 
 impl Reader {
+    fn is_auto_call(&self, file: usize, e: &Expr) -> bool {
+        let Expr::Call(c) = e else { return false };
+        c.arguments.is_empty() && self.enum_lib(file, &c.func).as_deref() == Some("auto")
+    }
+
+    fn enum_domains(&self, file: usize) -> Vec<(String, Vec<Value>)> {
+        let path = &self.files[file].path;
+        self.program
+            .enums
+            .iter()
+            .filter(|(p, _, _)| p == path)
+            .map(|(_, cls, members)| (cls.clone(), members.iter().map(|m| Value::Enum { sort: cls.clone(), name: m.clone() }).collect()))
+            .collect()
+    }
+
+    /// Collect and validate plain `class Color(Enum):` definitions before
+    /// reading module globals so `Color.RED` resolves as a value.
+    pub(super) fn collect_plain_enums(&mut self, file: usize) {
+        let body = self.files[file].body.clone();
+        let empty_enums = BTreeSet::new();
+        let mut seen_enums = BTreeSet::new();
+        let mut refusals: Vec<(TextRange, &'static str, String)> = Vec::new();
+        let mut found: Vec<(String, Vec<String>)> = Vec::new();
+
+        for s in docstring_dropped(&body) {
+            let Stmt::ClassDef(c) = s else { continue };
+            if !self.is_enum_class(file, c) {
+                continue;
+            }
+            let cls_name = c.name.id.to_string();
+            if !seen_enums.insert(cls_name.clone()) {
+                continue;
+            }
+            let before = refusals.len();
+            if cls_name.starts_with('_') {
+                refusals.push((c.name.range, "unsupported", format!("{cls_name}: private enums are not read yet")));
+            }
+            if !c.decorator_list.is_empty() {
+                refusals.push((c.name.range, "unsupported", format!("{cls_name}: decorated enums are not read yet")));
+            }
+            if c.type_params.is_some() {
+                refusals.push((c.name.range, "unsupported", format!("{cls_name}: generic enums are not read yet")));
+            }
+            let mut members: Vec<String> = Vec::new();
+            let mut seen_members: BTreeSet<String> = BTreeSet::new();
+            let mut seen_keys: Vec<EnumKey> = Vec::new();
+            let mut used_auto: Option<bool> = None;
+
+            for stmt in docstring_dropped(&c.body) {
+                let (member, value, range) = match stmt {
+                    Stmt::Pass(_) => continue,
+                    Stmt::Expr(e) if e.value.is_string_literal_expr() => continue,
+                    Stmt::Assign(a) => match &a.targets[..] {
+                        [Expr::Name(n)] => (n.id.to_string(), &*a.value, a.range),
+                        _ => {
+                            refusals.push((a.range, "unsupported", format!("{cls_name}: bind one enum member at a time")));
+                            continue;
+                        }
+                    },
+                    Stmt::AnnAssign(a) => match (&*a.target, a.value.as_deref()) {
+                        (Expr::Name(n), Some(v)) => (n.id.to_string(), v, a.range),
+                        _ => {
+                            refusals.push((a.range, "unsupported", format!("{cls_name}: enum members need a value")));
+                            continue;
+                        }
+                    },
+                    other => {
+                        refusals.push((other.range(), "unsupported", format!("{cls_name}: unsupported statement in Enum body")));
+                        continue;
+                    }
+                };
+                if member.starts_with('_') || !member.is_ascii() {
+                    let message = format!("{cls_name}.{member}: private, dunder, or non-ASCII Enum members are not supported");
+                    refusals.push((range, "unsupported", message));
+                    continue;
+                }
+                if !seen_members.insert(member.clone()) {
+                    refusals.push((range, "unsupported", format!("{cls_name}.{member} is defined twice")));
+                    continue;
+                }
+                if self.is_auto_call(file, value) {
+                    if used_auto == Some(false) {
+                        refusals.push((range, "unsupported", format!("{cls_name}: mixing auto() and explicit values is not supported")));
+                        continue;
+                    }
+                    used_auto = Some(true);
+                } else {
+                    if used_auto == Some(true) {
+                        refusals.push((range, "unsupported", format!("{cls_name}: mixing auto() and explicit values is not supported")));
+                        continue;
+                    }
+                    used_auto = Some(false);
+                    if !written(value, true, &empty_enums) {
+                        let message = format!("{cls_name}.{member}: Enum values must be immutable literals or auto()");
+                        refusals.push((value.range(), "unsupported", message));
+                        continue;
+                    }
+                    match self.value(file, value) {
+                        Ok(val) => {
+                            let k = enum_value_key(&val);
+                            if seen_keys.contains(&k) {
+                                refusals.push((range, "unsupported", format!("{cls_name}.{member} aliases an earlier member value")));
+                                continue;
+                            }
+                            seen_keys.push(k);
+                        }
+                        Err(m) => {
+                            refusals.push((value.range(), "unsupported", format!("{cls_name}.{member}: {m}")));
+                            continue;
+                        }
+                    }
+                }
+                members.push(member);
+            }
+            if refusals.len() == before {
+                found.push((cls_name, members));
+            }
+        }
+        for (range, code, message) in refusals {
+            let at = self.loc(file, range.start());
+            self.diag(code, at, message, None);
+        }
+        let path = self.files[file].path.clone();
+        for (cls_name, members) in found {
+            self.program.enums.push((path.clone(), cls_name, members));
+        }
+    }
+
     /// Whether an import names a module of the user's own.
     fn own_import(&self, file: usize, i: &ast::StmtImportFrom) -> bool {
         let module = i.module.as_ref().map_or("", |m| m.id.as_str());
@@ -995,12 +1164,13 @@ impl Reader {
     /// Whether every parameter's hint (skipping `self` when `method`) gives the values to call with.
     fn callable_params(&mut self, file: usize, d: &ast::StmtFunctionDef, method: bool) -> bool {
         let ps = &d.parameters;
+        let enum_domains = self.enum_domains(file);
         !d.is_async
             && ps.vararg.is_none()
             && ps.kwarg.is_none()
             && ps.iter_non_variadic_params().skip(usize::from(method)).all(|p| {
                 let ty = p.parameter.annotation.as_deref().and_then(|a| self.ty(file, a).ok());
-                p.default.is_none() && ty.is_some_and(|t| type_domain(&t, &[], &mut Vec::new()).is_ok_and(|v| !v.is_empty()))
+                p.default.is_none() && ty.is_some_and(|t| type_domain(&t, &enum_domains, &mut Vec::new()).is_ok_and(|v| !v.is_empty()))
             })
     }
 
@@ -1020,6 +1190,7 @@ impl Reader {
         refusals: &mut Vec<(TextRange, &'static str, String)>,
     ) -> Vec<Param> {
         let action = d.name.id.as_str();
+        let enum_domains = self.enum_domains(file);
         let mut params = Vec::new();
         for p in d.parameters.iter_non_variadic_params().skip(usize::from(method)) {
             let param = p.parameter.name.id.to_string();
@@ -1039,10 +1210,10 @@ impl Reader {
                     continue;
                 }
             };
-            match type_domain(&ty, &[], &mut Vec::new()) {
+            match type_domain(&ty, &enum_domains, &mut Vec::new()) {
                 Ok(values) if !values.is_empty() => domains.push((format!("{owner}.{action}.{param}"), values)),
                 _ => {
-                    let message = format!("{action}.{param}: only bool, Literal and unions of them with None give the values");
+                    let message = format!("{action}.{param}: only bool, Enum, Literal and unions of them with None give the values");
                     refusals.push((at, "missing-domain", message));
                 }
             }
@@ -1065,6 +1236,7 @@ impl Reader {
         mod_state: &BTreeSet<String>,
         mod_stateful: &BTreeSet<String>,
         mod_objects: &BTreeSet<String>,
+        mod_enums: &BTreeSet<String>,
         file_refusals: &mut Vec<(TextRange, &'static str, String)>,
     ) -> PlainClass {
         let cls_name = c.name.id.to_string();
@@ -1107,7 +1279,7 @@ impl Reader {
                         }
                         class_hints.push((attr, &*a.annotation, a.range));
                     }
-                    (Expr::Name(n), Some(v)) if written(v, true) => {
+                    (Expr::Name(n), Some(v)) if written(v, true, mod_enums) => {
                         let attr = n.id.to_string();
                         if !seen_attrs.insert(attr.clone()) {
                             structural_refusals.push((a.range, "unsupported", format!("{cls_name}.{attr} is bound again")));
@@ -1121,7 +1293,7 @@ impl Reader {
                     _ => structural_refusals.push((a.range, "unsupported", format!("{cls_name}: unsupported class attribute"))),
                 },
                 Stmt::Assign(a) => match &a.targets[..] {
-                    [Expr::Name(n)] if written(&a.value, true) => {
+                    [Expr::Name(n)] if written(&a.value, true, mod_enums) => {
                         let attr = n.id.to_string();
                         if !seen_attrs.insert(attr.clone()) {
                             structural_refusals.push((a.range, "unsupported", format!("{cls_name}.{attr} is bound again")));
@@ -1145,7 +1317,7 @@ impl Reader {
                         continue;
                     }
                     let mut defaults = d.parameters.iter_non_variadic_params().filter_map(|p| p.default.as_deref());
-                    if d.is_async || !d.decorator_list.is_empty() || !defaults.all(|e| written(e, true)) {
+                    if d.is_async || !d.decorator_list.is_empty() || !defaults.all(|e| written(e, true, mod_enums)) {
                         let message = format!("{cls_name}.{mname}: methods must be plain def with literal defaults");
                         structural_refusals.push((d.name.range, "unsupported", message));
                         continue;
@@ -1226,7 +1398,7 @@ impl Reader {
                     structural_refusals.push((range, "unsupported", format!("{cls_name}.{attr} has the name of a method")));
                     continue;
                 }
-                if !written(value, false) {
+                if !written(value, false, mod_enums) {
                     let message = format!("{cls_name}.{attr}: initial value must be written out, as 0, [] or set()");
                     structural_refusals.push((value.range(), "unsupported", message));
                     continue;
@@ -1308,6 +1480,9 @@ impl Reader {
                 if !local_name(d, u, n) && mod_names.contains(n) {
                     let message = format!("{cls_name}.{mname} changes module variable {n}");
                     file_refusals.push((d.name.range, "unsupported", message));
+                } else if !local_name(d, u, n) && mod_enums.contains(n) {
+                    let message = format!("{cls_name}.{mname} changes Enum {n}");
+                    file_refusals.push((d.name.range, "unsupported", message));
                 }
             }
             if let Some(called) = mod_stateful.iter().find(|a| u.named.contains(*a) && !local_name(d, u, a)) {
@@ -1319,7 +1494,7 @@ impl Reader {
                 file_refusals.push((d.name.range, "unsupported", message));
             }
             for (n, _, value, _) in mod_bound {
-                if u.named.contains(n) && !local_name(d, u, n) && (mod_state.contains(n) || !written(value, true)) {
+                if u.named.contains(n) && !local_name(d, u, n) && (mod_state.contains(n) || !written(value, true, mod_enums)) {
                     let message = format!("{cls_name}.{mname} reads module state {n}");
                     file_refusals.push((d.name.range, "unsupported", message));
                 }
@@ -1533,7 +1708,7 @@ impl Reader {
             constants: cls.model_consts.clone(),
             symmetry: Vec::new(),
             domains: cls.domains.clone(),
-            types: Vec::new(),
+            types: self.enum_domains(file),
             state_constraint: None,
             action_constraint: None,
             check_deadlock: false,
@@ -1555,7 +1730,10 @@ impl Reader {
         // the names the module binds, each with its annotation and value
         let mut bound: Vec<(String, Option<&Expr>, &Expr, TextRange)> = Vec::new();
         let mut objects: Vec<(String, String, TextRange)> = Vec::new();
+        let all_enums: BTreeSet<String> =
+            self.program.enums.iter().filter(|(p, _, _)| p == &self.files[file].path).map(|(_, cls, _)| cls.clone()).collect();
         let mut defined_classes: BTreeSet<String> = BTreeSet::new();
+        let mut defined_enums: BTreeSet<String> = BTreeSet::new();
         let mut defs: Vec<&ast::StmtFunctionDef> = Vec::new();
         let mut classes: Vec<&ast::StmtClassDef> = Vec::new();
         let mut blocks: Vec<&ast::StmtIf> = Vec::new();
@@ -1594,16 +1772,20 @@ impl Reader {
                 Stmt::FunctionDef(d) => {
                     binds.push((d.name.id.to_string(), d.name.range));
                     let mut defaults = d.parameters.iter_non_variadic_params().filter_map(|p| p.default.as_deref());
-                    if !d.decorator_list.is_empty() || !defaults.all(|e| written(e, true)) {
+                    if !d.decorator_list.is_empty() || !defaults.all(|e| written(e, true, &all_enums)) {
                         let message = format!("{}: {unread}: a decorator or a default that is not a value written out", d.name.id);
                         refusals.push((d.name.range, "unsupported", message));
                     }
                     defs.push(d);
                 }
                 Stmt::ClassDef(c) => {
-                    defined_classes.insert(c.name.id.to_string());
                     binds.push((c.name.id.to_string(), c.name.range));
-                    classes.push(c);
+                    if self.is_enum_class(file, c) {
+                        defined_enums.insert(c.name.id.to_string());
+                    } else {
+                        defined_classes.insert(c.name.id.to_string());
+                        classes.push(c);
+                    }
                 }
                 Stmt::Import(i) if i.names.iter().any(|a| self.find_module(file, &a.name.id, 0).is_some()) => {
                     refusals.push((i.range, "unsupported", own.into()));
@@ -1661,7 +1843,7 @@ impl Reader {
             }
             // a value that can change is state, however it is reached
             for (n, _, value, _) in &bound {
-                if u.named.contains(n) && !local(d, u, n) && !written(value, true) {
+                if u.named.contains(n) && !local(d, u, n) && !written(value, true, &defined_enums) {
                     state.insert(n.clone());
                 }
             }
@@ -1699,7 +1881,7 @@ impl Reader {
         for var in &state {
             let Some((_, annotation, value, range)) = bound.iter().find(|b| &b.0 == var) else { continue };
             let value = *value;
-            if !written(value, false) {
+            if !written(value, false, &all_enums) {
                 let message = format!("{var} is state: its initial value is written out, as 0, [] or set()");
                 refusals.push((value.range(), "unsupported", message));
                 continue;
@@ -1741,6 +1923,7 @@ impl Reader {
                 &state,
                 &stateful,
                 &obj_names,
+                &all_enums,
                 &mut file_refusals,
             ));
         }
@@ -1965,7 +2148,15 @@ impl Reader {
         };
         let calls: BTreeMap<&str, Vec<&[Value]>> =
             spec.actions.iter().map(|a| (a.name.as_str(), a.params.iter().map(|p| values(&a.name, p)).collect())).collect();
-        let against = properties::Module { bound: taken, state: &state, actions: &actions, classes: classed, objects: &obj_props, calls };
+        let against = properties::Module {
+            bound: taken,
+            state: &state,
+            actions: &actions,
+            classes: classed,
+            objects: &obj_props,
+            enums: &all_enums,
+            calls,
+        };
         spec.clauses = self.properties(file, &blocks, &against, &mut refusals);
         let has_module = classes.is_empty()
             || !objects.is_empty()
@@ -1978,7 +2169,8 @@ impl Reader {
         if !classes.is_empty() {
             file_refusals.append(&mut refusals);
         }
-        let has_file_refusals = !file_refusals.is_empty();
+        let has_file_refusals =
+            !file_refusals.is_empty() || self.program.diagnostics.iter().any(|d| d.loc.path == self.files[file].path && d.unit.is_none());
         for pc in &parsed_classes {
             if pc.has_public_methods || !instantiated.contains(&pc.name) {
                 self.emit_plain_class(file, pc);
@@ -2012,7 +2204,7 @@ impl Reader {
             constants: model_consts,
             symmetry: Vec::new(),
             domains,
-            types: Vec::new(),
+            types: self.enum_domains(file),
             state_constraint: None,
             action_constraint: None,
             check_deadlock: false,

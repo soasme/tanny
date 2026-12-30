@@ -119,7 +119,7 @@ pub(crate) fn tla_value(v: &Value) -> String {
         Value::Int(i) => i.to_string(),
         Value::Str(s) => format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"")),
         Value::None => "None".into(),
-        Value::Model { sort, name } => model_value_name(sort, name),
+        Value::Model { sort, name } | Value::Enum { sort, name } => model_value_name(sort, name),
         Value::Tuple(xs) | Value::List(xs) => format!("<<{}>>", all(xs)),
         Value::Set(xs) => format!("{{{}}}", all(xs)),
         Value::Dict(kvs) if kvs.is_empty() => "PyEmpty".into(),
@@ -162,9 +162,9 @@ pub(crate) fn fn_name(f: &Function) -> String {
     format!("F_{}", f.qualname.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect::<String>())
 }
 
-fn model_values_in(v: &Value, out: &mut BTreeSet<(String, String)>) {
+pub(crate) fn model_values_in(v: &Value, out: &mut BTreeSet<(String, String)>) {
     match v {
-        Value::Model { sort, name } => {
+        Value::Model { sort, name } | Value::Enum { sort, name } => {
             out.insert((sort.clone(), name.clone()));
         }
         Value::Tuple(xs) | Value::List(xs) | Value::Set(xs) => xs.iter().for_each(|x| model_values_in(x, out)),
@@ -935,7 +935,7 @@ impl<'p> T<'p> {
             Type::Bool => self.typed_domain("bool", used).unwrap_or_else(|| "BOOLEAN".into()),
             Type::None => "{None}".into(),
             Type::Literal(vs) => format!("{{{}}}", vs.iter().map(tla_value).collect::<Vec<_>>().join(", ")),
-            Type::Model(n) | Type::Var(n) => self.typed_domain(n, used).ok_or_else(|| missing(n))?,
+            Type::Model(n) | Type::Enum(n) | Type::Var(n) => self.typed_domain(n, used).ok_or_else(|| missing(n))?,
             Type::Union(ts) => {
                 let sets = ts.iter().map(|t| self.type_set(t, used)).collect::<std::result::Result<Vec<_>, _>>()?;
                 if sets.is_empty() { "{}".into() } else { format!("({})", sets.join(" \\cup ")) }
@@ -963,7 +963,12 @@ impl<'p> T<'p> {
     fn model_values_list(&self) -> Vec<(String, Value)> {
         let mut out = vec![("None".to_string(), Value::None)];
         for (s, n) in self.model_values.borrow().iter() {
-            out.push((model_value_name(s, n), Value::Model { sort: s.clone(), name: n.clone() }));
+            let value = if self.program.enums.iter().any(|(_, cls, _)| cls == s) {
+                Value::Enum { sort: s.clone(), name: n.clone() }
+            } else {
+                Value::Model { sort: s.clone(), name: n.clone() }
+            };
+            out.push((model_value_name(s, n), value));
         }
         out
     }

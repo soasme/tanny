@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `tanny check --plain` checks `Enum` subclasses of the module: their members are values in state, parameters, objects and properties ([#33](https://github.com/soasme/tanny/issues/33)).
+
 ## 0.15.0
 
 - Fixed: wrong `PASS`: a function, helper or `Pure` method with a keyword-only parameter, `def f(*, x)`, called as `f(1)`, a `TypeError` in Python, had `x` bound to 1. The call is now `unsupported`. **Check again** a module or specification that passed with such a call.
