@@ -133,6 +133,8 @@ def explore_all(source: str, model_name: str = "model") -> dict[str, tuple[str, 
             continue
         fn_calls += [(f, args) for args in itertools.product(*values)]
 
+    # as imported: exploring the module's functions changes it
+    imported = copy.deepcopy({n: module[n] for n in data})
     out: dict[str, tuple[str, str | None, int]] = {}
     if not classes or fn_calls:
         initial = copy.deepcopy({n: module[n] for n in data})
@@ -147,7 +149,7 @@ def explore_all(source: str, model_name: str = "model") -> dict[str, tuple[str, 
     for cls in classes:
         obj = cls()
         # snapshot module data alongside instance attrs so unguarded global writes show up
-        initial = copy.deepcopy({"__mod__": {n: module[n] for n in data}, "__self__": dict(obj.__dict__)})
+        initial = copy.deepcopy({"__mod__": imported, "__self__": dict(obj.__dict__)})
         calls = method_calls(cls)
 
         def apply_cls(state, f, args, cls=cls):

@@ -734,7 +734,7 @@ impl Reader {
                     refusals.push((d.name.range, "unsupported", format!("{cls_name}.{mname} calls action {called}")));
                 }
             } else {
-                let uses_self = !u.self_read.is_empty() || !u.self_written.is_empty();
+                let uses_self = !u.self_read.is_empty() || !u.self_written.is_empty() || !u.self_called.is_empty();
                 if uses_self || self.callable_params(file, d, true) {
                     public_actions.insert(mname);
                 } else {
@@ -1071,6 +1071,13 @@ impl Reader {
         for f in self.program.functions.iter_mut().filter(|f| f.qualname.starts_with(&prefix)) {
             f.params.iter_mut().for_each(|p| p.ty = widened(p.ty.clone()));
         }
+        let has_module =
+            classes.is_empty() || !state.is_empty() || defs.iter().any(|d| !d.name.id.starts_with('_')) || !refusals.is_empty();
+        // a class may call a module's helpers, so what is refused of the module
+        // is refused of its classes too
+        if !classes.is_empty() {
+            file_refusals.append(&mut refusals);
+        }
         for c in &classes {
             self.plain_class(file, &module, c, &names, &bound, &state, &stateful, &mut file_refusals);
         }
@@ -1078,8 +1085,6 @@ impl Reader {
             let at = self.loc(file, range.start());
             self.diag(code, at, message, None);
         }
-        let has_module =
-            classes.is_empty() || !state.is_empty() || defs.iter().any(|d| !d.name.id.starts_with('_')) || !refusals.is_empty();
         if !has_module {
             return;
         }
