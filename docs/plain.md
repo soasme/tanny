@@ -75,8 +75,20 @@ call pure helpers `bank._helper(...)`, and call mutating methods
 `bank.method(...)` as statements (with early `if cond: return` guards
 supported in non-tail calls). Aliasing or rebinding a module object, using
 it bare, calling a mutating method as an expression, or discarding a return
-value is `ERROR unsupported`. `Enum`s, inheritance, decorators, and dunder
-methods other than `__init__` are not read yet: each is `ERROR unsupported`.
+value is `ERROR unsupported`.
+
+Plain `Enum` subclasses (`class Color(Enum):`, imported from `enum`) declare
+distinct enum members as values: explicit immutable literals or `auto()`
+(not mixed in one enum), with no aliases (including `0`/`False` and
+`1`/`True`), methods, decorators, or private/dunder/non-ASCII member names.
+Members work in module and class state, collections, constants, action
+parameters (annotated as `Color`, `Literal[Color.RED, ...]`, or unions with
+`None`), and `always(...)`/`prime(...)` properties, with `==`, `!=`, `is`,
+`is not`, `in`, and truthiness. Ordering (`<`, `<=`, `>`, `>=`), unknown
+members (`ERROR unknown-name`), bare enum names, and `IntEnum`, `StrEnum`,
+`Flag`, or `IntFlag` are refused. Inheritance, decorators, and dunder
+methods other than `__init__` on plain classes are not read yet: each is
+`ERROR unsupported`.
 
 `--plain` is asked for, not guessed: a module with no `Model(...)` is
 checked today as having nothing to check, and helper modules are many.

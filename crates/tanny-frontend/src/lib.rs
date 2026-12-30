@@ -24,6 +24,8 @@ pub struct Program {
     pub modules: Vec<(PathBuf, String, String)>,
     /// The `ModelValue` subclasses, by name.
     pub sorts: Vec<String>,
+    /// Each plain `Enum` subclass: (file, class name, member names in order).
+    pub enums: Vec<(PathBuf, String, Vec<String>)>,
     /// Each module's names bound at its top level by `=`, to a value a
     /// model can hold, as `N = 3`, or why tanny computes none: what a body or
     /// predicate there may read.
@@ -60,6 +62,11 @@ impl Program {
 
     pub fn global(&self, path: &Path, name: &str) -> Option<&Result<Value, String>> {
         self.globals.iter().find(|g| g.0 == path && g.1 == name).map(|g| &g.2)
+    }
+
+    /// The member names of a plain `Enum` class defined in `path`, in order.
+    pub fn enum_members(&self, path: &Path, name: &str) -> Option<&[String]> {
+        self.enums.iter().find(|e| e.0 == path && e.1 == name).map(|e| e.2.as_slice())
     }
 
     /// The function of another module a module's name is, if it is one.

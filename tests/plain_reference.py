@@ -192,7 +192,10 @@ def explore_all(source: str, model_name: str = "model") -> dict[str, tuple[str, 
         n for n, v in module.items()
         if not n.startswith("__") and not callable(v) and not isinstance(v, types.ModuleType) and typing.get_origin(v) is None
     ]
-    classes = [v for n, v in module.items() if not n.startswith("__") and inspect.isclass(v) and v.__module__ == "model"]
+    classes = [
+        v for n, v in module.items()
+        if not n.startswith("__") and inspect.isclass(v) and v.__module__ == "model" and not issubclass(v, enum.Enum)
+    ]
     fn_calls = []
     for name, f in list(module.items()):
         if not inspect.isfunction(f) or f.__module__ != "model" or name.startswith("_"):
@@ -541,6 +544,138 @@ def object_module_of(rng: random.Random) -> str:
     return "\n".join(lines)
 
 
+def enum_module_of(rng: random.Random) -> str:
+    """A random plain module using Enum members in state, collections,
+    parameters, objects, properties, comparisons, and occasional hazards."""
+    style = rng.choice(["from", "from_auto", "import"])
+    lines = ["from typing import TYPE_CHECKING, Literal"]
+    if style == "from":
+        lines.append("from enum import Enum")
+    elif style == "from_auto":
+        lines.append("from enum import Enum, auto")
+    else:
+        lines.append("import enum")
+    lines.append("")
+
+    base = "enum.Enum" if style == "import" else "Enum"
+    auto_expr = "enum.auto()" if style == "import" else "auto()"
+    color_vals = ["auto", "auto", "auto"] if style == "from_auto" else ["1", "2", "3"]
+    if rng.random() < 0.02:
+        color_vals = ["1", "1", "2"] if style != "from_auto" else ["1", "auto", "2"]
+    lines.append(f"class Color({base}):")
+    for name, val in zip(("RED", "GREEN", "BLUE"), color_vals):
+        lines.append(f"    {name} = {auto_expr if val == 'auto' else val}")
+    lines.append("")
+
+    two_enums = rng.random() < 0.4
+    if two_enums:
+        lines.append(f"class Mode({base}):")
+        lines.append(f"    ON = {auto_expr if style == 'from_auto' else repr('on')}")
+        lines.append(f"    OFF = {auto_expr if style == 'from_auto' else repr('off')}")
+        lines.append("")
+
+    with_opt = rng.random() < 0.4
+    with_set = rng.random() < 0.4
+    with_dict = rng.random() < 0.35
+    with_obj = rng.random() < 0.4
+    lines.append("DEFAULT = Color.RED")
+    lines.append("c = Color.RED")
+    if with_opt:
+        lines.append("opt: Color | None = None")
+    if with_set:
+        lines.append("seen: set[Color] = set()")
+    if with_dict:
+        lines.append("counts: dict[Color, int] = {}")
+    lines.append("")
+
+    if with_obj:
+        lines += [
+            "class Lamp:",
+            "    def __init__(self):",
+            "        self.color = Color.RED",
+            "",
+            "    def set_color(self, target: Color):",
+            "        self.color = target",
+            "",
+            "lamp = Lamp()",
+            "",
+        ]
+
+    for i in range(rng.randint(1, 3)):
+        param_ty = rng.choice(["Color", "Literal[Color.RED, Color.GREEN]"])
+        globals_needed = ["c"]
+        if with_opt:
+            globals_needed.append("opt")
+        if with_set:
+            globals_needed.append("seen")
+        if with_dict:
+            globals_needed.append("counts")
+        body = [f"global {', '.join(globals_needed)}"]
+        hazard = rng.random()
+        if hazard < 0.02:
+            body.append("c = Color.NOPE")
+        elif hazard < 0.04:
+            body.append("assert c < Color.GREEN")
+        elif hazard < 0.06:
+            body.append("assert Color is not None")
+        elif hazard < 0.08:
+            body.append("Color.RED = x")
+        else:
+            choice = rng.choice(["set", "cycle", "is", "opt", "seen", "dict", "obj", "cross"])
+            if choice == "opt" and with_opt:
+                body.append("opt = None if opt is x else x")
+            elif choice == "seen" and with_set:
+                body.append("seen.add(x)")
+            elif choice == "dict" and with_dict:
+                body.append("counts[x] = counts.get(x, 0) + 1 if counts.get(x, 0) < 2 else 2")
+            elif choice == "obj" and with_obj:
+                body.append("lamp.set_color(x)")
+            elif choice == "cycle":
+                body.append("c = Color.GREEN if c == Color.RED else (Color.BLUE if c == Color.GREEN else Color.RED)")
+            elif choice == "is":
+                body.append("if c is Color.RED:")
+                body.append("    c = x")
+                body.append("elif c is not Color.BLUE:")
+                body.append("    c = Color.BLUE")
+            elif choice == "cross" and two_enums:
+                body.append("if c != Mode.ON and c != 1:")
+                body.append("    c = x")
+            else:
+                body.append("c = x")
+        if rng.random() < 0.35:
+            checks = ["assert c in (Color.RED, Color.GREEN, Color.BLUE)", "assert c", "assert c == c"]
+            if with_opt:
+                checks.append("assert opt is None or opt in (Color.RED, Color.GREEN, Color.BLUE)")
+            if two_enums:
+                checks.append("assert c != Mode.ON")
+            body.append(rng.choice(checks))
+        text = "\n    ".join(body)
+        lines += [f"def act{i}(x: {param_ty}):", f"    {text}", ""]
+
+    if rng.random() < 0.8:
+        props = [
+            "c in (Color.RED, Color.GREEN, Color.BLUE)",
+            "c != Color.BLUE",
+            "c is not Color.GREEN",
+            "prime(c) == c",
+            "prime(c) == c or prime(c) != c",
+            "c == DEFAULT or c != DEFAULT",
+        ]
+        if with_opt:
+            props.append("opt is None or opt in (Color.RED, Color.GREEN, Color.BLUE)")
+        if with_obj:
+            props.append("lamp.color in (Color.RED, Color.GREEN, Color.BLUE)")
+        if with_set:
+            props.append("len(seen) <= 3")
+        if two_enums:
+            props.append("c != Mode.OFF")
+        lines += ["if TYPE_CHECKING:", "    from tanny import always, prime", ""]
+        for i, p in enumerate(rng.sample(props, min(len(props), rng.randint(1, 2)))):
+            lines.append(f"    p{i} = always({p})")
+        lines.append("")
+    return "\n".join(lines)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("tanny")
@@ -559,7 +694,7 @@ def main() -> int:
     rng = random.Random(args.seed)
     tally: dict[str, int] = {}
     with tempfile.TemporaryDirectory() as tmp:
-        sources = [rng.choice((module_of, class_of, object_module_of))(rng) for _ in range(args.runs)]
+        sources = [rng.choice((module_of, class_of, object_module_of, enum_module_of))(rng) for _ in range(args.runs)]
         paths = [Path(tmp) / str(i) / "model.py" for i in range(args.runs)]
         for path, source in zip(paths, sources):
             path.parent.mkdir()

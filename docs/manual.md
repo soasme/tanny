@@ -431,11 +431,16 @@ and is of every step: `FAIL action-invariant`. The block never runs.
   and `always(...)` properties may read `bank.attr` (and `prime(bank.attr)`
   in step properties) and call pure `bank._helper(...)` methods; calling a
   state-changing method in a property is refused.
+- Plain `Enum` subclasses (`class Color(Enum):`) declare distinct members
+  from immutable literals or `auto()`. Members work in state, collections,
+  action parameters, classes, module objects, and properties, with `==`,
+  `!=`, `is`, `is not`, `in`, and truthiness. Aliases, methods, ordering,
+  and `IntEnum`/`StrEnum`/`Flag`/`IntFlag` are refused.
 - A module binds names to values written out or plain class objects, defines
-  functions and plain classes, and imports. Anything else it runs at import
-  is `unsupported`, as are imports of your own modules, `Enum`, inheritance,
-  decorators, and a function that reaches names by `globals()`, `exec` or
-  `setattr`.
+  functions, plain classes, and plain `Enum` subclasses, and imports.
+  Anything else it runs at import is `unsupported`, as are imports of your
+  own modules, inheritance, decorators, and a function that reaches names by
+  `globals()`, `exec` or `setattr`.
 - A list, set or dict that two names share is refused, as everywhere.
 
 [docs/plain.md](plain.md) gives the whole contract.
