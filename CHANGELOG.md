@@ -1,9 +1,25 @@
 # Changelog
 
-## Unreleased
+## 0.14.1
 
 - Add `tanny check --plain`, experimental: check a Python module that imports nothing from Temporal Typing. Its values that can change are the state, its functions that use them the actions, and a reachable `assert` that fails, or a `raise`, is a `FAIL` with the calls that lead to it ([#33](https://github.com/soasme/tanny/issues/33)).
 - Refuse a temporal operator inside `prime`, as `prime(eventually(...))`, as `level-error`: it was `ERROR internal`.
+
+Release checks (GitHub Actions, ubuntu-latest):
+
+- `make check`: 495/495 verdicts as expected; 254 regression cases, 5751
+  matrix cases, 1581 shared-value cases, 300 random specifications, 66
+  front-end files, and 20 plain models with 1500 random modules agree with
+  Python, 0 differ; 22/22 planted bugs found in the TLA+ models.
+- `make fuzz RUNS=10000 SEED=31339`: 10000 random specifications, 0 differ;
+  10000 mutants, no crash or internal error (149 had no verdict in 60s and
+  ended with `--simulate`); 20 plain models and 10000 random modules, 0
+  differ.
+- `make coverage`: 90.89% of regions (floor 89%).
+- `make tla-oracle`: Manyan and TLC agree on MCByContract (128 states),
+  MCLowering (70545) and MCPy (7214); 22/22 planted bugs found.
+- `make bench-check`: 5 measured, 0 worse (two_phase 2.50 s, was 2.51 s;
+  counters 2.16 s, was 2.16 s).
 
 ## 0.14.0
 
