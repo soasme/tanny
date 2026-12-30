@@ -1,0 +1,257 @@
+#!/usr/bin/env python3
+"""`tanny check --plain` against CPython (docs/plain.md).
+
+    python3 tests/plain_reference.py TANNY [--runs N] [--seed S]
+
+Each file of tests/plain/, then N random modules, is imported and explored
+by CPython: every public function with every argument its hints give, from
+every state reached. It reads none of Tanny's rules of what is state or an
+action. Tanny's verdict must be CPython's, with its state count on a PASS
+and its shortest trace's length on a FAIL, or an ERROR that refuses the
+code.
+"""
+
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import copy
+import enum
+import inspect
+import itertools
+import json
+import random
+import re
+import subprocess
+import sys
+import tempfile
+import types
+import typing
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+REFUSALS = {"timeout", "memory", "unsupported", "missing-domain", "no-actions", "unknown-name", "bad-arity", "bad-write", "level-error"}
+MAX_STATES = 2000
+
+
+def domain(hint) -> list:
+    if hint is bool:
+        return [False, True]
+    if hint is None or hint is type(None):
+        return [None]
+    if isinstance(hint, type) and issubclass(hint, enum.Enum):
+        return list(hint)
+    args = typing.get_args(hint)
+    if typing.get_origin(hint) is typing.Literal:
+        return list(args)
+    if typing.get_origin(hint) in (typing.Union, types.UnionType):
+        return [v for a in args for v in domain(a)]
+    raise LookupError(hint)
+
+
+def encode(v, seen: dict[int, int] | None):
+    """A value as a key; with ``seen``, which names share a list, set or dict is part of it."""
+    if seen is not None and isinstance(v, (list, set, dict)):
+        if id(v) in seen:
+            return ("ref", seen[id(v)])
+        seen[id(v)] = len(seen)
+    if isinstance(v, dict):
+        return ("dict", tuple(sorted(((encode(k, seen), encode(x, seen)) for k, x in v.items()), key=repr)))
+    if isinstance(v, (set, frozenset)):
+        return ("set", tuple(sorted((encode(x, seen) for x in v), key=repr)))
+    if isinstance(v, (list, tuple)):
+        return (type(v).__name__, tuple(encode(x, seen) for x in v))
+    return (type(v).__name__, v)
+
+
+def key(state: dict, sharing: bool = True):
+    seen: dict[int, int] | None = {} if sharing else None
+    return tuple((n, encode(v, seen)) for n, v in state.items())
+
+
+def explore(source: str) -> tuple[str, str | None, int]:
+    """The verdict, the failure's kind, and the states or the trace's steps."""
+    module: dict = {"__name__": "model"}
+    exec(compile(source, "model.py", "exec"), module)
+    data = [
+        n for n, v in module.items()
+        if not n.startswith("__") and not callable(v) and not isinstance(v, types.ModuleType) and typing.get_origin(v) is None
+    ]
+    calls = []
+    for name, f in list(module.items()):
+        if not inspect.isfunction(f) or f.__module__ != "model" or name.startswith("_"):
+            continue
+        hints = typing.get_type_hints(f)
+        try:
+            values = [domain(hints[p]) for p in inspect.signature(f).parameters]
+        except LookupError:
+            continue
+        calls += [(f, args) for args in itertools.product(*values)]
+    initial = copy.deepcopy({n: module[n] for n in data})
+    seen = {key(initial)}
+    # what is counted: sharing changes what a later step does, not the values
+    values = {key(initial, False)}
+    level, depth = [initial], 0
+    while level:
+        after_level = []
+        depth += 1
+        for state in level:
+            before = key(state)
+            for f, args in calls:
+                module.update(copy.deepcopy(state))
+                try:
+                    f(*args)
+                except AssertionError:
+                    return "FAIL", "assertion", depth
+                except Exception:
+                    return "FAIL", "runtime", depth
+                after = {n: module[n] for n in data}
+                k = key(after)
+                if k != before and k not in seen:
+                    if len(seen) == MAX_STATES:
+                        return "ERROR", "endless", len(values)
+                    seen.add(k)
+                    values.add(key(after, False))
+                    after_level.append(copy.deepcopy(after))
+        level = after_level
+    return "PASS", None, len(values)
+
+
+def differs(exe: str, path: Path) -> tuple[str | None, str]:
+    """What Tanny gets wrong of the module at ``path``, and its verdict."""
+    try:
+        ref, why, n = explore(path.read_text())
+    except Exception as e:
+        ref, why, n = "ERROR", repr(e), 0
+    endless = why == "endless"
+    command = [exe, "check", "--plain", "--json", "--memory", "1G", "--timeout", "2" if endless else "30", str(path)]
+    run = subprocess.run(command, capture_output=True, text=True, timeout=90)
+    if endless:
+        # no verdict to compare, but a PASS on fewer states than CPython
+        # had counted when it stopped is a write Tanny missed
+        verdicts = json.loads(run.stdout)["verdicts"] if run.stdout.strip() else []
+        passed = [v for v in verdicts if v["verdict"] == "PASS" and int(v["detail"].split(" states")[0]) < n]
+        return (f"Python had {n} states and more, Tanny {passed[0]['detail']}" if passed else None), "endless"
+    if run.returncode not in (0, 1, 2) or not run.stdout.strip():
+        return f"exit {run.returncode}: {run.stderr[-1500:]}", "CRASH"
+    report = json.loads(run.stdout)
+    if not report["verdicts"]:
+        return f"no verdict: {report}", "NONE"
+    got = report["verdicts"][0]
+    verdict, kind = got["verdict"], got["kind"]
+    tanny = verdict + (f" {kind}" if kind else "")
+    if verdict == "ERROR":
+        why = re.sub(r"^.*?\.py:\d+:(\d+:)? *", "", got["detail"].splitlines()[0])
+        why = re.sub(r"\b(xs|ys|zs|t|s|n|flag|who|act\d)\b", "_", why)
+        return (None, f"{tanny}: {why[:110]}") if kind in REFUSALS else (f"{tanny}: {got['detail'][:600]}", tanny)
+    python = f"Python {ref}{f' {why}' if why else ''} at {n}"
+    if ref != verdict:
+        return f"{python}, Tanny {tanny}: {got['detail'][:600]}", tanny
+    if ref == "PASS" and int(got["detail"].split(" states")[0]) != n:
+        return f"{python} states, Tanny {got['detail']}", tanny
+    if ref == "FAIL" and len(got["trace"]) != n:
+        return f"{python} steps, Tanny {len(got['trace'])}: {got['trace']}", tanny
+    return None, tanny
+
+
+VALUES = {"n": "0", "flag": "False", "xs": "[]", "ys": "[0]", "s": "set()", "who": "None"}
+HINTS = {"xs": "list[int]", "s": "set[int]", "who": "int | None"}
+STEPS = {
+    "n": ["n += 1", "n -= 1", "n = k", "n = twice(k)", "n = len(xs)", "n = len(s)"],
+    "flag": ["flag = not flag", "flag = k == 1"],
+    "xs": ["xs.append(k)", "xs.pop()", "xs = []", "xs = list(ys)", "xs[0] = k"],
+    "ys": ["ys.append(k)", "ys = [k]", "ys = xs + [k]"],
+    "s": ["s.add(k)", "s.discard(k)", "s = set()", "s = {*s, k}"],
+    "who": ["who = k", "who = None"],
+}
+# what shares a value, chosen rarely: Tanny mostly refuses it
+SHARING = ["xs = ys", "ys = xs", "_add(xs, k)", "n = _size()", "zs = xs\n    zs.append(k)", "t = s\n    t.add(k)"]
+GUARDS = ["n >= 2", "n < 0", "flag", "not flag", "len(xs) >= 2", "len(ys) >= 2", "k in s", "who is None", "who == k", "not xs", "len(s) >= 2"]
+CHECKS = ["n <= 1", "n >= 0", "len(xs) <= 1", "len(ys) <= 2", "len(s) <= 1", "xs != ys", "who != 1", "n != 2 or flag"]
+HAZARDS = ["zs = xs", "xs.append(0)", "s.add(1)", "for i in (1,):\n    n = i", "if True:\n    flag = True", "del flag", "n = 1", "zs = ys"]
+
+
+def body_uses(lines: list[str]) -> list[str]:
+    text = "\n".join(lines)
+    return [n for n in VALUES if re.search(rf"\b{n}\b", text)]
+
+
+def module_of(rng: random.Random) -> str:
+    names = rng.sample(list(VALUES), rng.randint(2, 4))
+    ok = lambda text: all(n in names for n in body_uses([text])) and ("_size" not in text or "xs" in names)
+    head = ["from typing import Literal", ""]
+    head += [f"{n}: {HINTS[n]} = {VALUES[n]}" if n in HINTS else f"{n} = {VALUES[n]}" for n in names]
+    if rng.random() < 0.05 and (hazards := [h for h in HAZARDS if ok(h)]):
+        head.append(rng.choice(hazards))
+    out = head + ["", ""]
+    if "xs" in names:
+        out += ["def _add(into, k):", "    into.append(k)", "", ""]
+    if "n" in names:
+        out += ["def twice(k: Literal[0, 1]) -> int:", "    return k + k", "", ""]
+    if rng.random() < 0.04:
+        out += ["def quot(k: Literal[0, 1]) -> int:", "    return 2 // k", "", ""]
+    for i in range(rng.randint(1, 3)):
+        guards = [g for g in GUARDS if ok(g)]
+        steps = [s for n in names for s in STEPS[n] if ok(s)]
+        shared = [s for s in SHARING if ok(s)]
+        checks = [c for c in CHECKS if ok(c)]
+        lines = []
+        if guards and rng.random() < 0.9:
+            lines += [f"if {rng.choice(guards)}:", "    " + rng.choice(["return", "return", "return", "raise ValueError"])]
+        lines += [rng.choice(shared if shared and rng.random() < 0.06 else steps) for _ in range(rng.randint(1, 3))]
+        if checks and rng.random() < 0.35:
+            lines.append(f"assert {rng.choice(checks)}")
+        text = "\n    ".join(lines)
+        written = [n for n in names if re.search(rf"(^|\n)\s*{n}\s*([-+]?=)[^=]", text)]
+        if written and rng.random() < 0.98:
+            text = f"global {', '.join(written)}\n    {text}"
+        out += [f"def act{i}(k: Literal[0, 1]):", f"    {text}", "", ""]
+    if "_size()" in "\n".join(out):
+        out[2 + len(head):2 + len(head)] = ["def _size(into=xs):", "    return len(into)", "", ""]
+    return "\n".join(out)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("tanny")
+    parser.add_argument("--runs", type=int, default=1500)
+    parser.add_argument("--seed", type=int, default=1)
+    args = parser.parse_args()
+    exe = str(Path(args.tanny).resolve())
+    bad = 0
+    models = sorted((ROOT / "tests/plain").glob("*.py"))
+    for path in models:
+        expected = re.search(r"Expected:\s*\n\s*(.+)", path.read_text()).group(1).strip()
+        why, got = differs(exe, path)
+        if why or not got.startswith(expected):
+            bad += 1
+            print(f"{path.name}: expected {expected}. {why or 'Tanny says ' + got}")
+    rng = random.Random(args.seed)
+    tally: dict[str, int] = {}
+    with tempfile.TemporaryDirectory() as tmp:
+        sources = [module_of(rng) for _ in range(args.runs)]
+        paths = [Path(tmp) / str(i) / "model.py" for i in range(args.runs)]
+        for path, source in zip(paths, sources):
+            path.parent.mkdir()
+            path.write_text(source)
+        results = concurrent.futures.ProcessPoolExecutor().map(differs, [exe] * args.runs, paths, chunksize=4)
+        for i, (source, (why, got)) in enumerate(zip(sources, results)):
+            tally[got] = tally.get(got, 0) + 1
+            if why:
+                bad += 1
+                if bad <= 8:
+                    print(f"--- random module {i}, seed {args.seed}: {why}\n{source}")
+    for k, n in sorted(tally.items(), key=lambda kv: -kv[1])[:20]:
+        print(f"{n:6d}  {k}")
+    print(f"{len(models)} models, {args.runs} random modules, {bad} differ")
+    # a run that only refuses or only passes would say nothing
+    few = [v for v in ("PASS", "FAIL") if sum(n for k, n in tally.items() if k.startswith(v)) < args.runs // 10]
+    if sum(n for k, n in tally.items() if k.startswith("ERROR")) > args.runs // 4:
+        few.append("real checks")
+    if few:
+        print(f"too few {' and '.join(few)}")
+    return 1 if bad or few else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

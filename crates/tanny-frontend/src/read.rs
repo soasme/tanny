@@ -11,6 +11,8 @@ use ruff_text_size::{Ranged, TextSize};
 use crate::ir::*;
 use crate::{Program, model_unit};
 
+mod plain;
+
 /// Names a model lists, each where it is written.
 type Names = Vec<(String, Loc)>;
 
@@ -88,6 +90,8 @@ pub(crate) struct Reader {
     values: RefCell<HashMap<(usize, usize), Result<Value, String>>>,
     /// A plain class is read as a type tanny does not check, not refused: see `opaque_ty`.
     opaque: std::cell::Cell<bool>,
+    /// Each file given is read as plain code (docs/plain.md).
+    pub(crate) plain: bool,
 }
 
 /// The most values a value a model gives may hold, as temporal-typing has it.
@@ -234,6 +238,7 @@ impl Reader {
             types: RefCell::default(),
             values: RefCell::default(),
             opaque: Default::default(),
+            plain: false,
         }
     }
 
@@ -370,7 +375,7 @@ impl Reader {
         }
         self.program.specs = self.specs_read();
         for f in 0..self.files.len() {
-            if self.files[f].given {
+            if self.files[f].given && !self.plain {
                 for s in 0..self.files[f].body.len() {
                     self.model(f, s);
                 }
@@ -379,6 +384,11 @@ impl Reader {
         // a class a model names is read as a specification there, though
         // nothing read it as one before
         self.program.specs = self.specs_read();
+        for f in 0..self.files.len() {
+            if self.files[f].given && self.plain {
+                self.plain(f);
+            }
+        }
         for f in 0..self.files.len() {
             for s in 0..self.files[f].body.len() {
                 if self.is_model_value_class(f, s) {
