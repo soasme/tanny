@@ -1085,7 +1085,9 @@ it is for is still being settled.
 A command or flag is experimental from the release that adds it until
 three releases have shipped after it, unless what it reports changes by
 design as Tanny grows, as `tanny mutate`'s survivors do when new mutation
-operators are added. `--help` marks each with `[experimental]`. These are:
+operators are added, or the trace format of `tanny check --trace` does while
+its version, `temporal_trace`, is 0. `--help` marks each with `[experimental]`.
+These are:
 
 - `tanny check --trace`
 - `tanny check --inductive`
@@ -1114,7 +1116,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: soasme/tanny@v0.14.2
+      - uses: soasme/tanny@v0.15.0
         with:
           root: src/
           paths: specs/
@@ -1149,7 +1151,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0       # the base commit, for its worktree
-      - uses: soasme/tanny@v0.14.2
+      - uses: soasme/tanny@v0.15.0
         with:
           root: src/
           paths: specs/
@@ -1187,7 +1189,7 @@ Add Tanny to `.pre-commit-config.yaml`. The hook lives in [tanny-pre-commit](htt
 ```yaml
 repos:
   - repo: https://github.com/soasme/tanny-pre-commit
-    rev: v0.14.2
+    rev: v0.15.0
     hooks:
       - id: tanny
         args: [--root, src/]
