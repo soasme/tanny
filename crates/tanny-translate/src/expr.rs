@@ -1108,6 +1108,10 @@ impl<'p> T<'p> {
         let Some(action) = spec.actions.iter().find(|x| x.name == a.attr.id.as_str()) else {
             return Err(self.unsupported(cx, e, format!("{} is no action of {}", a.attr.id, spec.name)));
         };
+        // some call of it: its step in `Next`
+        if matches!(&c.arguments.args[..], [Expr::Name(n)] if n.id.as_str() == tanny_frontend::SOME) {
+            return Ok(format!("Step_{}", action.name));
+        }
         if action.params.len() != c.arguments.args.len() {
             return Err(crate::Error::User {
                 code: "bad-arity",
