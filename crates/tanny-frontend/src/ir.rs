@@ -265,6 +265,9 @@ pub struct Operator {
     pub body: Vec<Stmt>,
     pub returns: Type,
     pub property: bool,
+    /// It has a keyword-only parameter, which tanny would bind by position: a
+    /// call of it is refused.
+    pub keyword_only: bool,
     pub loc: Loc,
 }
 

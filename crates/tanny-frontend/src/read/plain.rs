@@ -1601,6 +1601,7 @@ impl Reader {
                         body: d.body.to_vec(),
                         returns,
                         property: false,
+                        keyword_only: !d.parameters.kwonlyargs.is_empty(),
                         loc: self.loc(file, d.name.range.start()),
                     });
                 }

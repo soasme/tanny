@@ -142,6 +142,9 @@ impl Reader {
                     }
                 }
                 Stmt::Expr(e) => match self.fairness(file, &block, &e.value, module) {
+                    // with no state no step changes it, so every fairness holds;
+                    // Manyan rejects one over no variables
+                    Ok(_) if module.state.is_empty() => {}
                     Ok((action, body)) => {
                         let name = format!("{action}_{}", block.clauses.len());
                         let clause = self.clause(file, name, ClauseKind::Fairness, body, range);

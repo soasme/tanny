@@ -1808,7 +1808,15 @@ impl Reader {
             }
             let params = self.params(file, d, true, &unit);
             spec.operators.retain(|o| o.name != name);
-            spec.operators.push(Operator { name, params, body: d.body.iter().cloned().collect(), returns, property: is_property, loc });
+            spec.operators.push(Operator {
+                name,
+                params,
+                body: d.body.iter().cloned().collect(),
+                returns,
+                property: is_property,
+                keyword_only: !d.parameters.kwonlyargs.is_empty(),
+                loc,
+            });
             return;
         }
         // a stub over a base's body is a body still: one that does nothing, as Python runs it
@@ -1984,10 +1992,16 @@ impl Reader {
         }
         let loc = self.loc(file, d.name.range.start()); // the def line, as Python has it, not a decorator's
         let params = self.params(file, &d, false, &unit);
-        let refused = d.parameters.iter_non_variadic_params().find_map(|p| {
-            let ann = p.parameter.annotation.as_deref()?;
-            let m = self.ty(file, ann).err()?;
-            Some((self.loc(file, p.parameter.range.start()), format!("parameter {}: {m}", p.parameter.name.id)))
+        let keyword_only = d.parameters.kwonlyargs.first().map(|p| {
+            let message = format!("parameter {}: keyword-only parameters are not supported", p.parameter.name.id);
+            (self.loc(file, p.parameter.range.start()), message)
+        });
+        let refused = keyword_only.or_else(|| {
+            d.parameters.iter_non_variadic_params().find_map(|p| {
+                let ann = p.parameter.annotation.as_deref()?;
+                let m = self.ty(file, ann).err()?;
+                Some((self.loc(file, p.parameter.range.start()), format!("parameter {}: {m}", p.parameter.name.id)))
+            })
         });
         for (l, result) in requires.iter().map(|l| (l, false)).chain(ensures.iter().map(|l| (l, true))) {
             for p in &l.params {
