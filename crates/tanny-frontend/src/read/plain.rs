@@ -149,6 +149,35 @@ impl Transformer for AsMethod<'_> {
     }
 }
 
+/// Whether a test is `typing`'s `TYPE_CHECKING`, which is false when run.
+fn type_checking(module: &[Stmt], test: &Expr) -> bool {
+    let typing = |m: &str| m == "typing" || m == "typing_extensions";
+    let imported = |name: &str, from: Option<&str>| {
+        module.iter().any(|s| match (s, from) {
+            (Stmt::ImportFrom(i), None) => {
+                i.level == 0
+                    && i.module.as_ref().is_some_and(|m| typing(&m.id))
+                    && i.names.iter().any(|a| a.name.id.as_str() == name && a.asname.is_none())
+            }
+            (Stmt::Import(i), Some(module)) => i.names.iter().any(|a| a.name.id.as_str() == module && a.asname.is_none()),
+            _ => false,
+        })
+    };
+    match test {
+        Expr::Name(n) => n.id.as_str() == "TYPE_CHECKING" && imported("TYPE_CHECKING", None),
+        Expr::Attribute(a) => {
+            a.attr.id.as_str() == "TYPE_CHECKING"
+                && matches!(&*a.value, Expr::Name(m) if typing(&m.id) && imported("TYPE_CHECKING", Some(&m.id)))
+        }
+        _ => false,
+    }
+}
+
+/// What may stand under `TYPE_CHECKING`: nothing tanny would have to read.
+fn unrun(s: &Stmt) -> bool {
+    matches!(s, Stmt::Import(_) | Stmt::ImportFrom(_) | Stmt::Pass(_))
+}
+
 /// Whether evaluating an expression runs nothing that could change a value:
 /// no call but of an empty collection.
 fn inert(e: &Expr) -> bool {
@@ -295,6 +324,8 @@ impl Reader {
                 Stmt::ImportFrom(i) => binds.extend(i.names.iter().map(|a| (a.asname.as_ref().unwrap_or(&a.name).id.to_string(), a.range))),
                 Stmt::Pass(_) => {}
                 Stmt::If(i) if is_main(&i.test) && i.elif_else_clauses.is_empty() => {}
+                // never run, so it may import what only a type checker needs
+                Stmt::If(i) if type_checking(&body, &i.test) && i.elif_else_clauses.is_empty() && i.body.iter().all(unrun) => {}
                 Stmt::Expr(e) if e.value.is_string_literal_expr() => {}
                 other => refusals.push((other.range(), "unsupported", unread.into())),
             }

@@ -444,7 +444,8 @@ impl Reader {
             Ok(mut body) => {
                 let undefined = crate::undefined::undefined(&body);
                 unquote(&source, &mut body);
-                (guarded(body), undefined)
+                // plain code is what runs, not what a type checker reads
+                (if self.plain { body } else { guarded(body) }, undefined)
             }
             Err((at, message)) => {
                 let lc = index.line_column(at, &source);
