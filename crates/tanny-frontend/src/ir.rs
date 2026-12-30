@@ -37,6 +37,23 @@ pub struct Diagnostic {
     pub unit: Option<String>,
 }
 
+/// A field of a plain `@dataclass` record value type.
+#[derive(Debug, Clone)]
+pub struct RecordField {
+    pub name: String,
+    pub ty: Type,
+    pub default: Option<Expr>,
+    pub value: Option<Value>,
+}
+
+/// A plain data-only `@dataclass` definition.
+#[derive(Debug, Clone)]
+pub struct RecordDef {
+    pub name: String,
+    pub frozen: bool,
+    pub fields: Vec<RecordField>,
+}
+
 /// A type as an annotation writes it.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Type {
@@ -64,6 +81,8 @@ pub enum Type {
     Model(String),
     /// A plain `Enum` subclass, by name.
     Enum(String),
+    /// A plain data-only `@dataclass` subclass, by name.
+    Record(String),
     /// A `TypeVar`, by name.
     Var(String),
     /// A name for another type, with the `Where` predicates of
@@ -91,6 +110,7 @@ impl Type {
             (Type::Int, Value::Int(_)) | (Type::Bool, Value::Bool(_)) | (Type::Str, Value::Str(_)) | (Type::None, Value::None) => true,
             (Type::Model(t), Value::Model { sort, .. }) => t == sort,
             (Type::Enum(t), Value::Enum { sort, .. }) => t == sort,
+            (Type::Record(t), Value::Record { name, .. }) => t == name,
             (Type::Literal(vs), v) => vs.contains(v),
             (Type::Seq { elem, .. }, Value::Tuple(xs) | Value::List(xs)) | (Type::Set { elem, .. }, Value::Set(xs)) => {
                 xs.iter().all(|x| elem.holds(x))
@@ -128,6 +148,11 @@ pub enum Value {
         sort: String,
         name: String,
     },
+    /// A plain `@dataclass` value: its class name and field values in order.
+    Record {
+        name: String,
+        fields: Vec<(String, Value)>,
+    },
     Tuple(Vec<Value>),
     List(Vec<Value>),
     Set(Vec<Value>),
@@ -152,6 +177,16 @@ impl std::fmt::Display for Value {
             Value::None => f.write_str("None"),
             Value::Model { sort, name } => write!(f, "{sort}('{name}')"),
             Value::Enum { sort, name } => write!(f, "{sort}.{name}"),
+            Value::Record { name, fields } => {
+                write!(f, "{name}(")?;
+                for (i, (k, v)) in fields.iter().enumerate() {
+                    if i > 0 {
+                        f.write_str(", ")?;
+                    }
+                    write!(f, "{k}={v}")?;
+                }
+                f.write_str(")")
+            }
             Value::Tuple(xs) if xs.len() == 1 => write!(f, "({},)", xs[0]),
             Value::Tuple(xs) => {
                 f.write_str("(")?;
@@ -265,6 +300,9 @@ pub struct Operator {
     pub body: Vec<Stmt>,
     pub returns: Type,
     pub property: bool,
+    /// It has a keyword-only parameter, which tanny would bind by position: a
+    /// call of it is refused.
+    pub keyword_only: bool,
     pub loc: Loc,
 }
 

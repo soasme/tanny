@@ -63,10 +63,13 @@ enum Sym {
     Typing(String),
     /// A member of `enum`.
     Enum(String),
-    /// `temporal_typing`, `typing`, `enum` or a module tanny reads, itself.
+    /// A member of `dataclasses`.
+    Dataclass(String),
+    /// `temporal_typing`, `typing`, `enum`, `dataclasses` or a module tanny reads, itself.
     LibModule,
     TypingModule,
     EnumModule,
+    DataclassModule,
     Module(usize),
     /// A class, function or assignment at module level: the file and
     /// statement.
@@ -105,6 +108,7 @@ fn size(v: &Value) -> usize {
     let parts: Box<dyn Iterator<Item = &Value>> = match v {
         Value::Tuple(xs) | Value::List(xs) | Value::Set(xs) => Box::new(xs.iter()),
         Value::Dict(kvs) => Box::new(kvs.iter().flat_map(|(k, x)| [k, x])),
+        Value::Record { fields, .. } => Box::new(fields.iter().map(|(_, x)| x)),
         _ => return 1,
     };
     let mut total = 1;
@@ -315,6 +319,7 @@ impl Reader {
             for f in 0..self.files.len() {
                 if self.files[f].given {
                     self.collect_plain_enums(f);
+                    self.collect_plain_records(f);
                 }
             }
         }
@@ -531,7 +536,7 @@ impl Reader {
     /// `e`, `field(default_factory=f)` is `f()`, and `field()` is none.
     fn default(&self, file: usize, value: &Expr) -> Option<Expr> {
         let Expr::Call(c) = value else { return Some(value.clone()) };
-        let is_field = matches!(&*c.func, Expr::Name(n) if matches!(self.sym(file, &n.id), Sym::Builtin(b) if b == "field"));
+        let is_field = self.dataclass_lib(file, &c.func).as_deref() == Some("field");
         if !is_field {
             return Some(value.clone());
         }
@@ -581,6 +586,7 @@ impl Reader {
                                 "temporal_typing" => Sym::LibModule,
                                 "typing" | "typing_extensions" => Sym::TypingModule,
                                 "enum" => Sym::EnumModule,
+                                "dataclasses" => Sym::DataclassModule,
                                 _ => match self.find_module(file, module, 0).and_then(|p| self.file_of(&p)) {
                                     Some(f) => Sym::Module(f),
                                     None => Sym::Builtin(String::new()),
@@ -601,7 +607,8 @@ impl Reader {
                             "temporal_typing" if imp.level == 0 => Sym::Lib(member),
                             "typing" | "typing_extensions" if imp.level == 0 => Sym::Typing(member),
                             "enum" if imp.level == 0 => Sym::Enum(member),
-                            "__future__" | "dataclasses" | "collections" | "abc" if imp.level == 0 => Sym::Builtin(member),
+                            "dataclasses" if imp.level == 0 => Sym::Dataclass(member),
+                            "__future__" | "collections" | "abc" if imp.level == 0 => Sym::Builtin(member),
                             _ => match self.find_module(file, module, imp.level) {
                                 Some(path) => match self.file_of(&path) {
                                     Some(other) => match self.sym_depth(other, &member, depth + 1) {
@@ -702,11 +709,8 @@ impl Reader {
                     e => e,
                 };
                 let frozen = matches!(&d.expression, Expr::Call(call) if call.arguments.keywords.iter().any(|k| k.arg.as_ref().is_some_and(|a| a.id.as_str() == "frozen")));
-                let dataclass = match self.resolve(file, named) {
-                    Sym::Builtin(b) => b == "dataclass",
-                    _ => matches!(named, Expr::Attribute(a) if a.attr.id.as_str() == "dataclass"),
-                };
-                if self.lib(file, named).is_some() || (dataclass && !frozen) {
+                let dataclass = self.dataclass_lib(file, named).as_deref() == Some("dataclass");
+                if self.lib(file, named).is_some() || (dataclass && (!frozen || self.plain)) {
                     continue;
                 }
                 let why =
@@ -803,6 +807,7 @@ impl Reader {
                 Sym::LibModule => Sym::Lib(a.attr.id.to_string()),
                 Sym::TypingModule => Sym::Typing(a.attr.id.to_string()),
                 Sym::EnumModule => Sym::Enum(a.attr.id.to_string()),
+                Sym::DataclassModule => Sym::Dataclass(a.attr.id.to_string()),
                 Sym::Unresolved(m) => Sym::Unresolved(m),
                 _ => Sym::Unknown,
             },
@@ -906,6 +911,20 @@ impl Reader {
         c.arguments.as_ref().is_some_and(|args| {
             args.keywords.is_empty() && matches!(&args.args[..], [b] if self.enum_lib(file, b).as_deref() == Some("Enum"))
         })
+    }
+
+    fn dataclass_lib(&self, file: usize, e: &Expr) -> Option<String> {
+        match e {
+            Expr::Name(n) => match self.sym(file, &n.id) {
+                Sym::Dataclass(m) => Some(m),
+                _ => None,
+            },
+            Expr::Attribute(a) => match &*a.value {
+                Expr::Name(n) if matches!(self.sym(file, &n.id), Sym::DataclassModule) => Some(a.attr.id.to_string()),
+                _ => None,
+            },
+            _ => None,
+        }
     }
 
     /// The library member a call calls.
@@ -1102,6 +1121,7 @@ impl Reader {
                         && self.class_def(f, s).is_some()
                         && !self.is_model_value_class(f, s)
                         && self.program.enum_members(&self.files[f].path, &n.id).is_none()
+                        && self.program.record(&self.files[f].path, &n.id).is_none()
                     {
                         return Ok(Type::Var(n.id.to_string()));
                     }
@@ -1159,6 +1179,7 @@ impl Reader {
         match &self.files[file].body[stmt] {
             Stmt::ClassDef(_) if self.is_model_value_class(file, stmt) => Ok(Type::Model(name.to_string())),
             Stmt::ClassDef(_) if self.program.enum_members(&self.files[file].path, name).is_some() => Ok(Type::Enum(name.to_string())),
+            Stmt::ClassDef(_) if self.program.record(&self.files[file].path, name).is_some() => Ok(Type::Record(name.to_string())),
             Stmt::Assign(a) => {
                 if let Expr::Call(c) = &*a.value
                     && self.typing(file, &c.func).as_deref() == Some("TypeVar")
@@ -1808,7 +1829,15 @@ impl Reader {
             }
             let params = self.params(file, d, true, &unit);
             spec.operators.retain(|o| o.name != name);
-            spec.operators.push(Operator { name, params, body: d.body.iter().cloned().collect(), returns, property: is_property, loc });
+            spec.operators.push(Operator {
+                name,
+                params,
+                body: d.body.iter().cloned().collect(),
+                returns,
+                property: is_property,
+                keyword_only: !d.parameters.kwonlyargs.is_empty(),
+                loc,
+            });
             return;
         }
         // a stub over a base's body is a body still: one that does nothing, as Python runs it
@@ -1984,10 +2013,16 @@ impl Reader {
         }
         let loc = self.loc(file, d.name.range.start()); // the def line, as Python has it, not a decorator's
         let params = self.params(file, &d, false, &unit);
-        let refused = d.parameters.iter_non_variadic_params().find_map(|p| {
-            let ann = p.parameter.annotation.as_deref()?;
-            let m = self.ty(file, ann).err()?;
-            Some((self.loc(file, p.parameter.range.start()), format!("parameter {}: {m}", p.parameter.name.id)))
+        let keyword_only = d.parameters.kwonlyargs.first().map(|p| {
+            let message = format!("parameter {}: keyword-only parameters are not supported", p.parameter.name.id);
+            (self.loc(file, p.parameter.range.start()), message)
+        });
+        let refused = keyword_only.or_else(|| {
+            d.parameters.iter_non_variadic_params().find_map(|p| {
+                let ann = p.parameter.annotation.as_deref()?;
+                let m = self.ty(file, ann).err()?;
+                Some((self.loc(file, p.parameter.range.start()), format!("parameter {}: {m}", p.parameter.name.id)))
+            })
         });
         for (l, result) in requires.iter().map(|l| (l, false)).chain(ensures.iter().map(|l| (l, true))) {
             for p in &l.params {
@@ -2496,8 +2531,7 @@ impl Reader {
         if self.lib(file, &c.func).as_deref() == Some("Model") {
             return Some(c.clone());
         }
-        let replace = matches!(self.resolve(file, &c.func), Sym::Builtin(b) if b == "replace")
-            || matches!(&*c.func, Expr::Attribute(a) if a.attr.id.as_str() == "replace" && matches!(&*a.value, Expr::Name(n) if n.id.as_str() == "dataclasses"));
+        let replace = self.dataclass_lib(file, &c.func).as_deref() == Some("replace");
         if !replace || depth > 32 {
             return None;
         }
@@ -2630,6 +2664,9 @@ impl Reader {
                 match self.sym(file, &n.id) {
                     Sym::Builtin(b) => match (b.as_str(), args.as_ref()) {
                         ("frozenset" | "set", []) => set(vec![]),
+                        ("list", []) => Ok(Value::List(vec![])),
+                        ("tuple", []) => Ok(Value::Tuple(vec![])),
+                        ("dict", []) => Ok(Value::Dict(vec![])),
                         ("frozenset" | "set", [x]) => match v(x)? {
                             Value::Set(xs) | Value::List(xs) | Value::Tuple(xs) => set(xs),
                             _ => Err("frozenset of no collection".into()),
@@ -2689,7 +2726,43 @@ impl Reader {
                         [Expr::StringLiteral(name)] => Ok(Value::Model { sort: n.id.to_string(), name: name.value.to_str().to_string() }),
                         _ => Err("a model value takes its name".into()),
                     },
-                    _ => Err(format!("{}(...) is no value a model can give", n.id)),
+                    _ => {
+                        if let Some(rec) = self.program.record(&self.files[file].path, &n.id).cloned() {
+                            if c.arguments.keywords.iter().any(|k| k.arg.is_none()) || args.iter().any(|a| matches!(a, Expr::Starred(_))) {
+                                return Err(format!("{}(...): *args and **kwargs are not supported", rec.name));
+                            }
+                            if args.len() > rec.fields.len() {
+                                return Err(format!("{} takes at most {} positional arguments", rec.name, rec.fields.len()));
+                            }
+                            let mut bound: Vec<Option<Value>> = vec![None; rec.fields.len()];
+                            for (i, a) in args.iter().enumerate() {
+                                bound[i] = Some(v(a)?);
+                            }
+                            for kw in &c.arguments.keywords {
+                                let kw_name = kw.arg.as_ref().unwrap().id.as_str();
+                                let Some(idx) = rec.fields.iter().position(|f| f.name == kw_name) else {
+                                    return Err(format!("{} has no field {kw_name}", rec.name));
+                                };
+                                if bound[idx].is_some() {
+                                    return Err(format!("{} got multiple values for field {kw_name}", rec.name));
+                                }
+                                bound[idx] = Some(v(&kw.value)?);
+                            }
+                            let mut fields = Vec::with_capacity(rec.fields.len());
+                            for (f, val_opt) in rec.fields.iter().zip(bound) {
+                                let val = match val_opt.or_else(|| f.value.clone()) {
+                                    Some(val) => val,
+                                    None => return Err(format!("{} missing required field {}", rec.name, f.name)),
+                                };
+                                if !f.ty.holds(&val) {
+                                    return Err(format!("{}.{} got a value not of its declared type", rec.name, f.name));
+                                }
+                                fields.push((f.name.clone(), val));
+                            }
+                            return Ok(Value::Record { name: rec.name, fields });
+                        }
+                        Err(format!("{}(...) is no value a model can give", n.id))
+                    }
                 }
             }
             _ => Err("no value a model can give".into()),
@@ -2752,6 +2825,7 @@ fn distinct<'a>(keys: impl IntoIterator<Item = &'a Value>) -> Result<(), String>
             Value::Bool(_) => Shape::Bool,
             Value::Int(_) => Shape::Int,
             Value::Tuple(xs) => Shape::Tuple(xs.iter().map(shape).collect()),
+            Value::Record { fields, .. } => Shape::Tuple(fields.iter().map(|(_, v)| shape(v)).collect()),
             Value::Set(xs) => shapes(xs),
             _ => Shape::Other,
         }
@@ -2818,6 +2892,7 @@ fn type_domain(ty: &Type, by_type: &[(String, Vec<Value>)], used: &mut Vec<Strin
         Type::None => Ok(vec![Value::None]),
         Type::Literal(vs) => Ok(vs.clone()),
         Type::Model(n) | Type::Enum(n) | Type::Var(n) => lookup(n).ok_or_else(|| n.clone()),
+        Type::Record(n) => Err(n.clone()),
         Type::Union(ps) => {
             let mut out = Vec::new();
             for p in ps {
@@ -3154,6 +3229,7 @@ fn within_tla(v: Value) -> Result<Value, String> {
             Value::Int(i) => i32::try_from(*i).is_ok(),
             Value::Tuple(xs) | Value::List(xs) | Value::Set(xs) => xs.iter().all(ok),
             Value::Dict(kvs) => kvs.iter().all(|(k, v)| ok(k) && ok(v)),
+            Value::Record { fields, .. } => fields.iter().all(|(_, v)| ok(v)),
             _ => true,
         }
     }

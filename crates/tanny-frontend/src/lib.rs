@@ -30,6 +30,8 @@ pub struct Program {
     pub sorts: Vec<String>,
     /// Each plain `Enum` subclass: (file, class name, member names in order).
     pub enums: Vec<(PathBuf, String, Vec<String>)>,
+    /// Each plain data-only `@dataclass` definition: (file, record def).
+    pub records: Vec<(PathBuf, RecordDef)>,
     /// Each module's names bound at its top level by `=`, to a value a
     /// model can hold, as `N = 3`, or why tanny computes none: what a body or
     /// predicate there may read.
@@ -71,6 +73,11 @@ impl Program {
     /// The member names of a plain `Enum` class defined in `path`, in order.
     pub fn enum_members(&self, path: &Path, name: &str) -> Option<&[String]> {
         self.enums.iter().find(|e| e.0 == path && e.1 == name).map(|e| e.2.as_slice())
+    }
+
+    /// The definition of a plain data-only `@dataclass` in `path`.
+    pub fn record(&self, path: &Path, name: &str) -> Option<&RecordDef> {
+        self.records.iter().find(|(p, r)| p == path && r.name == name).map(|(_, r)| r)
     }
 
     /// The function of another module a module's name is, if it is one.

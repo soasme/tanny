@@ -439,11 +439,17 @@ own is the fairness they assume. The block never runs.
   action parameters, classes, module objects, and properties, with `==`,
   `!=`, `is`, `is not`, `in`, and truthiness. Aliases, methods, ordering,
   and `IntEnum`/`StrEnum`/`Flag`/`IntFlag` are refused.
+- `@dataclass` subclasses declare record value types (data-only) or classes
+  with defaults (`field(default=..., default_factory=list|set|dict|frozenset)`),
+  value equality (`==`, `!=`), and `frozen=True` (refusing field assignment
+  and allowing hashing when fields are immutable). Options like `eq=False`,
+  `order=True`, `init=False`, `slots=True`, and mutable bare defaults are
+  refused.
 - A module binds names to values written out or plain class objects, defines
-  functions, plain classes, and plain `Enum` subclasses, and imports.
-  Anything else it runs at import is `unsupported`, as are imports of your
-  own modules, inheritance, decorators, and a function that reaches names by
-  `globals()`, `exec` or `setattr`.
+  functions, plain classes, `@dataclass` subclasses, and plain `Enum`
+  subclasses, and imports. Anything else it runs at import is `unsupported`,
+  as are imports of your own modules, inheritance, other decorators, and a
+  function that reaches names by `globals()`, `exec` or `setattr`.
 - A list, set or dict that two names share is refused, as everywhere.
 
 [docs/plain.md](plain.md) gives the whole contract.

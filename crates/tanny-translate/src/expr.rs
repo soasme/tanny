@@ -118,15 +118,30 @@ fn parts(t: &Type) -> Vec<Type> {
 /// may compare what TLA⁺ cannot: a bool with an integer, which Python holds
 /// equal to 1 or 0, or values of two kinds, as 1 and (1,), which Python
 /// holds unequal. None compares with any value.
+#[cfg(test)]
 fn clash(a: &Type, b: &Type) -> bool {
+    clash_with(&tanny_frontend::Program::default(), std::path::Path::new(""), a, b, 0)
+}
+
+pub(crate) fn clash_with(program: &tanny_frontend::Program, path: &std::path::Path, a: &Type, b: &Type, depth: usize) -> bool {
+    if depth > 32 {
+        return false;
+    }
     parts(a).iter().any(|x| {
         parts(b).iter().any(|y| match (x.bare(), y.bare()) {
             (Type::None, _) | (_, Type::None) => false,
             (Type::Enum(_), Type::Enum(_)) => false,
             (Type::Int, Type::Bool) | (Type::Bool, Type::Int) => true,
+            (Type::Record(r1), Type::Record(r2)) if r1 == r2 => {
+                program.record(path, r1).is_some_and(|r| r.fields.iter().any(|f| clash_with(program, path, &f.ty, &f.ty, depth + 1)))
+            }
             (x, y) if never_equal(x, y) => true,
-            (Type::Seq { elem: x, .. }, Type::Seq { elem: y, .. }) | (Type::Set { elem: x, .. }, Type::Set { elem: y, .. }) => clash(x, y),
-            (Type::Dict(k1, v1), Type::Dict(k2, v2)) => clash(k1, k2) || clash(v1, v2),
+            (Type::Seq { elem: x, .. }, Type::Seq { elem: y, .. }) | (Type::Set { elem: x, .. }, Type::Set { elem: y, .. }) => {
+                clash_with(program, path, x, y, depth + 1)
+            }
+            (Type::Dict(k1, v1), Type::Dict(k2, v2)) => {
+                clash_with(program, path, k1, k2, depth + 1) || clash_with(program, path, v1, v2, depth + 1)
+            }
             _ => false,
         })
     })
@@ -134,11 +149,22 @@ fn clash(a: &Type, b: &Type) -> bool {
 
 /// Whether Python hashes values of `t`, as a set's members and a dict's
 /// keys must be: a list, a set or a dict it does not.
+#[cfg(test)]
 fn hashable(t: &Type) -> bool {
+    hashable_with(&tanny_frontend::Program::default(), std::path::Path::new(""), t, 0)
+}
+
+pub(crate) fn hashable_with(program: &tanny_frontend::Program, path: &std::path::Path, t: &Type, depth: usize) -> bool {
+    if depth > 32 {
+        return false;
+    }
     match t.bare() {
         Type::Seq { list: true, .. } | Type::Set { frozen: false, .. } | Type::Dict(..) | Type::Values(_) => false,
-        Type::Seq { elem, .. } | Type::Set { elem, .. } => hashable(elem),
-        Type::Union(ps) => ps.iter().all(hashable),
+        Type::Seq { elem, .. } | Type::Set { elem, .. } => hashable_with(program, path, elem, depth + 1),
+        Type::Record(name) => {
+            program.record(path, name).is_some_and(|r| r.frozen && r.fields.iter().all(|f| hashable_with(program, path, &f.ty, depth + 1)))
+        }
+        Type::Union(ps) => ps.iter().all(|p| hashable_with(program, path, p, depth + 1)),
         _ => true,
     }
 }
@@ -166,6 +192,7 @@ fn value_type(v: &tanny_frontend::Value) -> Type {
         V::None => Type::None,
         V::Model { sort, .. } => Type::Model(sort.clone()),
         V::Enum { sort, .. } => Type::Enum(sort.clone()),
+        V::Record { name, .. } => Type::Record(name.clone()),
         V::Tuple(xs) => Type::Seq { elem: Box::new(all(xs)), list: false },
         V::List(xs) => Type::Seq { elem: Box::new(all(xs)), list: true },
         V::Set(xs) => Type::Set { elem: Box::new(all(xs)), frozen: false },
@@ -195,6 +222,9 @@ fn never_equal(a: &Type, b: &Type) -> bool {
     if let (Some(x), Some(y)) = (enum_sort(a), enum_sort(b)) {
         return x != y;
     }
+    if let (Record(x), Record(y)) = (a.bare(), b.bare()) {
+        return x != y;
+    }
     let kind = |t: &Type| -> Option<u8> {
         match t.bare() {
             Int | Bool => Some(0),
@@ -206,6 +236,7 @@ fn never_equal(a: &Type, b: &Type) -> bool {
             Dict(..) => Some(4),
             None => Some(6),
             Enum(_) => Some(7),
+            Record(_) => Some(8),
             Literal(vs) if !vs.is_empty() && vs.iter().all(|v| matches!(v, tanny_frontend::Value::Str(_))) => Some(1),
             Literal(vs) if !vs.is_empty() && vs.iter().all(|v| matches!(v, tanny_frontend::Value::Enum { .. })) => Some(7),
             _ => Option::None,
@@ -558,7 +589,7 @@ impl<'p> T<'p> {
     /// `clash`). Each `=` tanny writes, `in`, `count`, a dict's key, is such
     /// a comparison.
     pub(crate) fn comparable(&self, cx: &Cx, at: &impl Ranged, a: &Type, b: &Type) -> Result<()> {
-        if clash(a, b) {
+        if clash_with(self.program, &cx.path, a, b, 0) {
             return Err(self.unsupported(cx, at, "a comparison of values of two kinds, as a bool and an integer: write int(b) for a bool"));
         }
         Ok(())
@@ -567,7 +598,7 @@ impl<'p> T<'p> {
     /// Refuses looking up a key of type `key` in a set or dict whose members
     /// or keys are of `members`: Python hashes it, and TLA⁺ compares them.
     pub(crate) fn key(&self, cx: &Cx, at: &impl Ranged, members: &Type, key: &Type) -> Result<()> {
-        if !hashable(key) {
+        if !hashable_with(self.program, &cx.path, key, 0) {
             return Err(self.unsupported(cx, at, "a list, set or dict looked up in a set or dict: Python does not hash it"));
         }
         self.comparable(cx, at, members, key)
@@ -576,10 +607,10 @@ impl<'p> T<'p> {
     /// Refuses the members of a set, or keys of a dict, of `ty` when Python
     /// does not hash them or TLA⁺ cannot compare them to make the set.
     pub(crate) fn keys(&self, cx: &Cx, at: &impl Ranged, ty: &Type) -> Result<()> {
-        if !hashable(ty) {
+        if !hashable_with(self.program, &cx.path, ty, 0) {
             return Err(self.unsupported(cx, at, "a list, set or dict in a set or as a dict's key: Python does not hash it"));
         }
-        if clash(ty, ty) {
+        if clash_with(self.program, &cx.path, ty, ty, 0) {
             return Err(self.unsupported(cx, at, "a set or dict of values of two kinds, as bools and integers: write int(b) for a bool"));
         }
         Ok(())
@@ -619,6 +650,9 @@ impl<'p> T<'p> {
             }
             if self.program.enum_members(&cx.path, n).is_some() {
                 return Err(self.unsupported(cx, e, format!("{n} is an Enum; use {n}.MEMBER")));
+            }
+            if self.program.record(&cx.path, n).is_some() {
+                return Err(self.unsupported(cx, e, format!("{n} is a dataclass; call it as {n}(...)")));
             }
         }
         if self.program.lib(&cx.path, n).is_some() || tanny_frontend::GIVEN.contains(&n) {
@@ -661,7 +695,28 @@ impl<'p> T<'p> {
                 })
             };
         }
+        if let Expr::Name(n) = &*a.value
+            && !cx.bound.iter().any(|b| b.0 == n.id.as_str())
+            && !cx.assigned.iter().any(|l| l == n.id.as_str())
+            && self.program.record(&cx.path, n.id.as_str()).is_some()
+        {
+            return Err(self.unsupported(cx, e, format!("access fields on a {} instance, not on class {}", n.id, n.id)));
+        }
         if !self.is_state(cx, &a.value) {
+            let (base, bt) = self.expr(cx, &a.value)?;
+            if let Type::Record(rec_name) = bt.bare()
+                && let Some(rec) = self.program.record(&cx.path, rec_name)
+            {
+                let attr = a.attr.id.as_str();
+                return match rec.fields.iter().find(|f| f.name == attr) {
+                    Some(f) => Ok((format!("{base}.f_{}", f.name), f.ty.clone())),
+                    None => Err(crate::Error::User {
+                        code: "unknown-name",
+                        loc: self.program.locate(&cx.path, e.range().start().to_usize()),
+                        message: format!("{rec_name} has no field {attr}"),
+                    }),
+                };
+            }
             return Err(self.unsupported(cx, e, format!("attribute {} is not supported here", a.attr.id)));
         }
         let spec = cx.spec.expect("a state has a specification");
@@ -1024,6 +1079,13 @@ impl<'p> T<'p> {
     }
 
     fn call(&self, cx: &Cx, e: &Expr, c: &ast::ExprCall) -> Result<(String, Type)> {
+        if let Expr::Name(n) = &*c.func
+            && !cx.bound.iter().any(|b| b.0 == n.id.as_str())
+            && !cx.assigned.iter().any(|a| a == n.id.as_str())
+            && self.program.record(&cx.path, n.id.as_str()).is_some()
+        {
+            return self.record_call(cx, e, n.id.as_str(), &c.arguments);
+        }
         let args = &c.arguments.args;
         if !c.arguments.keywords.is_empty() {
             return Err(self.unsupported(cx, e, "keyword arguments are not supported here"));
@@ -1075,6 +1137,9 @@ impl<'p> T<'p> {
                             loc: self.program.locate(&cx.path, e.range().start().to_usize()),
                             message: format!("{name} takes {} arguments", op.params.len()),
                         });
+                    }
+                    if op.keyword_only {
+                        return Err(self.unsupported(cx, e, format!("{name}: keyword-only parameters are not supported")));
                     }
                     self.callable(cx, e, name, &op.body)?;
                     let mut parts = vec![self.state_record(cx)];
@@ -1557,6 +1622,63 @@ impl<'p> T<'p> {
         Some(self.stood_for(cx, e, &shown, &format!("{q}.{}", names.join(".")), args))
     }
 
+    fn record_call(&self, cx: &Cx, e: &Expr, name: &str, arguments: &ast::Arguments) -> Result<(String, Type)> {
+        let rec = self.program.record(&cx.path, name).expect("checked");
+        if arguments.args.iter().any(|a| matches!(a, Expr::Starred(_))) || arguments.keywords.iter().any(|k| k.arg.is_none()) {
+            return Err(self.unsupported(cx, e, format!("{name}(...): *args and **kwargs are not supported")));
+        }
+        if arguments.args.len() > rec.fields.len() {
+            return Err(crate::Error::User {
+                code: "bad-arity",
+                loc: self.program.locate(&cx.path, e.range().start().to_usize()),
+                message: format!("{name} takes at most {} positional arguments", rec.fields.len()),
+            });
+        }
+        let mut slots: Vec<Option<(String, Type)>> = vec![None; rec.fields.len()];
+        for (i, a) in arguments.args.iter().enumerate() {
+            let (t, ty) = self.expr(cx, a)?;
+            self.of_type(cx, a, &rec.fields[i].ty, &ty)?;
+            slots[i] = Some((t, ty));
+        }
+        for kw in &arguments.keywords {
+            let kw_name = kw.arg.as_ref().unwrap().id.as_str();
+            let Some(idx) = rec.fields.iter().position(|f| f.name == kw_name) else {
+                return Err(crate::Error::User {
+                    code: "unknown-name",
+                    loc: self.program.locate(&cx.path, kw.range().start().to_usize()),
+                    message: format!("{name} has no field {kw_name}"),
+                });
+            };
+            if slots[idx].is_some() {
+                return Err(self.unsupported(cx, kw, format!("{name} got multiple values for field {kw_name}")));
+            }
+            let (t, ty) = self.expr(cx, &kw.value)?;
+            self.of_type(cx, &kw.value, &rec.fields[idx].ty, &ty)?;
+            slots[idx] = Some((t, ty));
+        }
+        let mut parts = vec![format!("t__ |-> \"{name}\"")];
+        for (f, slot) in rec.fields.iter().zip(slots) {
+            let val_tla = match slot {
+                Some((t, _)) => t,
+                None => match &f.value {
+                    Some(v) => {
+                        crate::model_values_in(v, &mut self.model_values.borrow_mut());
+                        tla_value(v)
+                    }
+                    None => {
+                        return Err(crate::Error::User {
+                            code: "bad-arity",
+                            loc: self.program.locate(&cx.path, e.range().start().to_usize()),
+                            message: format!("{name} missing required field {}", f.name),
+                        });
+                    }
+                },
+            };
+            parts.push(format!("f_{} |-> {val_tla}", f.name));
+        }
+        Ok((format!("[{}]", parts.join(", ")), Type::Record(name.to_string())))
+    }
+
     fn model_value_call(&self, _cx: &Cx, n: &str, args: &[Expr]) -> Result<Option<(String, Type)>> {
         if let [Expr::StringLiteral(s)] = args
             && self.program.sorts.iter().any(|s| s == n)
@@ -1642,6 +1764,7 @@ fn a_value(ty: &Type) -> String {
         Type::Set { .. } => "a set".into(),
         Type::Dict(..) => "a dict".into(),
         Type::Model(n) | Type::Enum(n) => format!("a {n}"),
+        Type::Record(n) => format!("a {n}"),
         _ => "a value of another type".into(),
     }
 }
@@ -1661,10 +1784,11 @@ fn truthy(t: &str, ty: &Type) -> Option<String> {
         Type::Dict(..) | Type::Values(_) => format!("(DOMAIN {t} # {{}})"),
         Type::None => "FALSE".into(),
         Type::Enum(_) => format!("Strict({t}, TRUE)"),
+        Type::Record(_) => format!("Strict({t}, TRUE)"),
         Type::Str => format!("({t} # \"\")"),
         Type::Union(ps)
             if ps.iter().any(|p| matches!(p.bare(), Type::None))
-                && ps.iter().all(|p| matches!(p.bare(), Type::None | Type::Model(_) | Type::Enum(_) | Type::Var(_))) =>
+                && ps.iter().all(|p| matches!(p.bare(), Type::None | Type::Model(_) | Type::Enum(_) | Type::Record(_) | Type::Var(_))) =>
         {
             format!("({t} # None)")
         }

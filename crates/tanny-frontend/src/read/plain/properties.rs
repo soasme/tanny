@@ -36,6 +36,7 @@ pub(super) struct Module<'a> {
     pub(super) classes: BTreeSet<&'a str>,
     pub(super) objects: &'a BTreeMap<String, ObjectProps>,
     pub(super) enums: &'a BTreeSet<String>,
+    pub(super) records: &'a BTreeMap<String, bool>,
     /// Each action's parameters' values, in order.
     pub(super) calls: BTreeMap<&'a str, Vec<&'a [Value]>>,
 }
@@ -142,6 +143,9 @@ impl Reader {
                     }
                 }
                 Stmt::Expr(e) => match self.fairness(file, &block, &e.value, module) {
+                    // with no state no step changes it, so every fairness holds;
+                    // Manyan rejects one over no variables
+                    Ok(_) if module.state.is_empty() => {}
                     Ok((action, body)) => {
                         let name = format!("{action}_{}", block.clauses.len());
                         let clause = self.clause(file, name, ClauseKind::Fairness, body, range);
@@ -199,7 +203,7 @@ impl Reader {
                     && args
                         .iter()
                         .zip(domains)
-                        .all(|(a, d)| written(a, true, module.enums) && self.value(file, a).is_ok_and(|v| d.contains(&v)));
+                        .all(|(a, d)| written(a, true, module.enums, module.records) && self.value(file, a).is_ok_and(|v| d.contains(&v)));
                 if !made {
                     return Err(format!("{op}({action}(...)) is of a call {action} takes, each argument a value of its hint written out"));
                 }
@@ -248,10 +252,13 @@ impl Transformer for Primes<'_> {
     fn visit_expr(&self, e: &mut Expr) {
         if let Expr::Call(c) = e
             && c.arguments.keywords.is_empty()
-            && let [arg] = &mut *c.arguments.args
-            && let Expr::Name(f) = &*c.func
-            && f.id.as_str() == "prime"
+            && c.arguments.args.len() == 1
+            && matches!(&*c.func, Expr::Name(f) if f.id.as_str() == "prime")
         {
+            let call_range = c.range();
+            let func_range = c.func.range();
+            let args_range = c.arguments.range;
+            let arg = &mut c.arguments.args[0];
             match arg {
                 Expr::Name(x) if self.state.contains(x.id.as_str()) => {
                     if let Expr::Name(f) = &mut *c.func {
@@ -260,17 +267,52 @@ impl Transformer for Primes<'_> {
                     self.found.set(true);
                     return;
                 }
-                Expr::Attribute(a)
-                    if let Expr::Name(o) = &*a.value
-                        && let Some(info) = self.objects.get(o.id.as_str())
-                        && let Some(mangled) = info.attrs.get(a.attr.id.as_str()) =>
-                {
-                    *arg = self_attr(mangled, a.range, a.ctx);
-                    if let Expr::Name(f) = &mut *c.func {
-                        f.id = spelled("prime").into();
+                Expr::Attribute(a) if let Expr::Name(o) = &*a.value => {
+                    if let Some(info) = self.objects.get(o.id.as_str())
+                        && let Some(mangled) = info.attrs.get(a.attr.id.as_str())
+                    {
+                        *arg = self_attr(mangled, a.range, a.ctx);
+                        if let Expr::Name(f) = &mut *c.func {
+                            f.id = spelled("prime").into();
+                        }
+                        self.found.set(true);
+                        return;
                     }
-                    self.found.set(true);
-                    return;
+                    if self.state.contains(o.id.as_str()) {
+                        let inner_name = Expr::Name(ast::ExprName {
+                            id: o.id.clone(),
+                            ctx: ast::ExprContext::Load,
+                            range: o.range,
+                            node_index: Default::default(),
+                        });
+                        let attr = a.attr.clone();
+                        let ctx = a.ctx;
+                        let prime_call = Expr::Call(ast::ExprCall {
+                            func: Box::new(Expr::Name(ast::ExprName {
+                                id: spelled("prime").into(),
+                                ctx: ast::ExprContext::Load,
+                                range: func_range,
+                                node_index: Default::default(),
+                            })),
+                            arguments: ast::Arguments {
+                                args: vec![inner_name].into(),
+                                keywords: Default::default(),
+                                range: args_range,
+                                node_index: Default::default(),
+                            },
+                            range_start: call_range.start(),
+                            node_index: Default::default(),
+                        });
+                        *e = Expr::Attribute(ast::ExprAttribute {
+                            value: Box::new(prime_call),
+                            attr,
+                            ctx,
+                            range: call_range,
+                            node_index: Default::default(),
+                        });
+                        self.found.set(true);
+                        return;
+                    }
                 }
                 _ => {}
             }
