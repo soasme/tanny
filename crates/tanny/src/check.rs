@@ -575,7 +575,7 @@ impl Show for PythonShow {
                 self.t
                     .model_values
                     .iter()
-                    .find(|(_, m)| matches!(m, Value::Model { sort: s, name: n } if s == sort && n == name))
+                    .find(|(_, m)| matches!(m, Value::Model { sort: s, name: n } | Value::Enum { sort: s, name: n } if s == sort && n == name))
                     .map_or_else(|| format!("{sort}_{name}"), |(tla, _)| tla.clone()),
             ),
             Ir::Tagged(Tagged::Variant(..)) => return None,
@@ -598,6 +598,7 @@ fn fits(ty: &Type, v: &tanny_ir::ir::Value) -> bool {
             (Value::Bool(a), Ir::Bool(b)) => a == b,
             (Value::Int(a), Ir::Int(b)) => a == b,
             (Value::Str(a), Ir::Str(b)) => a == b,
+            (Value::Enum { sort, name }, Ir::Tagged(Tagged::Model(s, n))) => sort == s && name == n,
             (Value::None, Ir::None(())) => true,
             _ => false,
         }),
@@ -605,7 +606,7 @@ fn fits(ty: &Type, v: &tanny_ir::ir::Value) -> bool {
         (Type::Seq { elem, .. } | Type::Values(elem), Ir::Tagged(Tagged::Seq(xs) | Tagged::Tuple(xs))) => all(xs, elem),
         (Type::Set { elem, .. }, Ir::Tagged(Tagged::Set(xs))) => all(xs, elem),
         (Type::Dict(k, t), Ir::Tagged(Tagged::Map(kvs))) => kvs.iter().all(|(a, b)| fits(k, a) && fits(t, b)),
-        (Type::Model(sort), Ir::Tagged(Tagged::Model(s, _))) => s == sort,
+        (Type::Model(sort) | Type::Enum(sort), Ir::Tagged(Tagged::Model(s, _))) => s == sort,
         _ => false,
     }
 }
@@ -1477,7 +1478,7 @@ fn ir(t: &Translation, v: &Tla, ty: &Type) -> Option<tanny_ir::ir::Value> {
         Tla::Str(s) => Ir::Str(s.clone()),
         Tla::Model(m) if m == "None" => Ir::None(()),
         Tla::Model(m) => match t.model_values.iter().find(|(n, _)| n == m)? {
-            (_, Value::Model { sort, name }) => Ir::Tagged(Tagged::Model(sort.clone(), name.clone())),
+            (_, Value::Model { sort, name } | Value::Enum { sort, name }) => Ir::Tagged(Tagged::Model(sort.clone(), name.clone())),
             _ => return None,
         },
         Tla::Set(xs) => Ir::Tagged(Tagged::Set(all(&xs.iter().collect::<Vec<_>>(), set.unwrap_or(&any))?)),

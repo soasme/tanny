@@ -62,6 +62,8 @@ pub enum Type {
     Literal(Vec<Value>),
     /// A `ModelValue` subclass, by name.
     Model(String),
+    /// A plain `Enum` subclass, by name.
+    Enum(String),
     /// A `TypeVar`, by name.
     Var(String),
     /// A name for another type, with the `Where` predicates of
@@ -88,6 +90,7 @@ impl Type {
         match (self.bare(), v) {
             (Type::Int, Value::Int(_)) | (Type::Bool, Value::Bool(_)) | (Type::Str, Value::Str(_)) | (Type::None, Value::None) => true,
             (Type::Model(t), Value::Model { sort, .. }) => t == sort,
+            (Type::Enum(t), Value::Enum { sort, .. }) => t == sort,
             (Type::Literal(vs), v) => vs.contains(v),
             (Type::Seq { elem, .. }, Value::Tuple(xs) | Value::List(xs)) | (Type::Set { elem, .. }, Value::Set(xs)) => {
                 xs.iter().all(|x| elem.holds(x))
@@ -120,6 +123,11 @@ pub enum Value {
         sort: String,
         name: String,
     },
+    /// An enum member: its `Enum` subclass and member name.
+    Enum {
+        sort: String,
+        name: String,
+    },
     Tuple(Vec<Value>),
     List(Vec<Value>),
     Set(Vec<Value>),
@@ -143,6 +151,7 @@ impl std::fmt::Display for Value {
             Value::Str(s) => write!(f, "'{s}'"),
             Value::None => f.write_str("None"),
             Value::Model { sort, name } => write!(f, "{sort}('{name}')"),
+            Value::Enum { sort, name } => write!(f, "{sort}.{name}"),
             Value::Tuple(xs) if xs.len() == 1 => write!(f, "({},)", xs[0]),
             Value::Tuple(xs) => {
                 f.write_str("(")?;
