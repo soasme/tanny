@@ -21,8 +21,9 @@ Temporal Typing stays, as the richer way to write a specification.
 Properties a plain program can state without Temporal Typing:
 
 - `always`, over states and over steps (built)
-- `eventually`, `always_eventually`, `eventually_always`, `leads_to`
-- fairness: `fair` and `strong_fair`
+- `eventually`, `always(eventually(...))`, `eventually(always(...))`,
+  `leads_to` (built)
+- fairness: `fair` and `strong_fair` (built)
 - state constraints, to bound the states explored
 
 ## 3. Checker features, for both kinds of code

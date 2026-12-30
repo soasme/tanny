@@ -13,6 +13,10 @@ use std::path::{Path, PathBuf};
 pub use ir::*;
 pub use names::GIVEN;
 
+/// The argument of a fairness that is of some call of an action, as `--plain`
+/// reads `fair(take)`; no Python code can spell it.
+pub const SOME: &str = "tanny.some";
+
 /// Everything read from the files given.
 #[derive(Debug, Default)]
 pub struct Program {
