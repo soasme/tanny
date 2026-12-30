@@ -367,7 +367,11 @@ def module_of(rng: random.Random) -> str:
     if "_size()" in "\n".join(out):
         out[2 + len(head):2 + len(head)] = ["def _size(into=xs):", "    return len(into)", "", ""]
     if rng.random() < 0.8:
-        pools = [[c for c in pool if ok(c)] for pool in (PROPERTIES, STEP_PROPERTIES)]
+        # prime is of state: what some function writes
+        written = "\n".join(out)
+        state = {n for n in names if re.search(rf"global [^\n]*\b{n}\b|\b{n}(\.(append|add|pop|discard)\(|\[0\] =)", written)}
+        steps = [c for c in STEP_PROPERTIES if ok(c) and set(re.findall(r"prime\((\w+)\)", c)) <= state]
+        pools = [[c for c in PROPERTIES if ok(c)], steps]
         checks = [rng.choice(rng.choice([p for p in pools if p])) for _ in range(rng.randint(1, 2))]
         out += ["if TYPE_CHECKING:", "    from tanny import always, prime", ""]
         out += [f"    p{i} = always({c})" for i, c in enumerate(checks)]

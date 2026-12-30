@@ -1,7 +1,7 @@
 """A block that does not import prime has none.
 
 Expected:
-    ERROR unsupported
+    ERROR unknown-name
 """
 
 from typing import TYPE_CHECKING, Literal

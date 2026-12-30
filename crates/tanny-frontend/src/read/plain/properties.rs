@@ -148,7 +148,7 @@ fn predicate_of(e: &Expr, module: &Module, prime: bool) -> Result<(Expr, ClauseK
         let mut left = Uses::default();
         left.visit_expr(&body);
         if left.named.contains("prime") || !primes.found.get() {
-            return Err("prime is of one state variable's name, as prime(x)".into());
+            return Err("prime is of one state variable's name, as prime(x): what no function changes has no next value".into());
         }
         kind = ClauseKind::ActionInvariant;
     }
