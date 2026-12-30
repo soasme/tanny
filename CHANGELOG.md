@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Add `tanny check --plain`, experimental: check a Python module that imports nothing from Temporal Typing. Its values that can change are the state, its functions that use them the actions, and a reachable `assert` that fails, or a `raise`, is a `FAIL` with the calls that lead to it ([#33](https://github.com/soasme/tanny/issues/33)).
+- Refuse a temporal operator inside `prime`, as `prime(eventually(...))`, as `level-error`: it was `ERROR internal`.
 
 ## 0.14.0
 

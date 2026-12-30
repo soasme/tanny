@@ -1078,6 +1078,13 @@ impl<'p> T<'p> {
             }
         };
         let temporal = |this: &Self| -> Result<String> {
+            if let Some(outer) = cx.within {
+                return Err(crate::Error::User {
+                    code: "level-error",
+                    loc: this.program.locate(&cx.path, e.range().start().to_usize()),
+                    message: format!("{n} inside {outer}: its argument is a state expression, not a temporal one"),
+                });
+            }
             if !cx.temporal {
                 return Err(crate::Error::User {
                     code: "level-error",
