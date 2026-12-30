@@ -1112,9 +1112,9 @@ impl Reader {
         for f in self.program.functions.iter_mut().filter(|f| f.qualname.starts_with(&prefix)) {
             f.params.iter_mut().for_each(|p| p.ty = widened(p.ty.clone()));
         }
-        let bound = binds.iter().map(|b| b.0.as_str()).collect();
+        let taken = binds.iter().map(|b| b.0.as_str()).collect();
         let classed = classes.iter().map(|c| c.name.id.as_str()).collect();
-        let against = properties::Module { bound, state: &state, actions: &actions, classes: classed };
+        let against = properties::Module { bound: taken, state: &state, actions: &actions, classes: classed };
         spec.clauses = self.properties(file, &blocks, &against, &mut refusals);
         let has_module = classes.is_empty()
             || !blocks.is_empty()
