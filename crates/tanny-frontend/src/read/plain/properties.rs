@@ -61,6 +61,34 @@ fn named_call(e: &Expr) -> Option<(&str, &[Expr])> {
     c.arguments.keywords.is_empty().then(|| (f.id.as_str(), &*c.arguments.args))
 }
 
+/// The formula of `name = e`.
+fn property(block: &Block, e: &Expr, module: &Module) -> Result<(Expr, ClauseKind), String> {
+    const FORMS: &str = "a property is always(P), eventually(P), always(eventually(P)), eventually(always(P)) or leads_to(P, Q)";
+    let range = e.range();
+    let prime = block.imported.contains("prime");
+    // a predicate of a state, which `prime` is not
+    let state = |p: &Expr| match predicate_of(p, module, prime)? {
+        (body, ClauseKind::Invariant) => Ok::<_, String>(body),
+        _ => Err("prime is of a step: only always(P) reads it".into()),
+    };
+    let formula = match named_call(e) {
+        Some(("always", [p])) => match named_call(p) {
+            Some(("eventually", [p])) => block.op("always", vec![block.op("eventually", vec![state(p)?], range)?], range)?,
+            _ => {
+                block.op("always", Vec::new(), range)?;
+                return predicate_of(p, module, prime);
+            }
+        },
+        Some(("eventually", [p])) => match named_call(p) {
+            Some(("always", [p])) => block.op("eventually", vec![block.op("always", vec![state(p)?], range)?], range)?,
+            _ => block.op("eventually", vec![state(p)?], range)?,
+        },
+        Some(("leads_to", [p, q])) => block.op("leads_to", vec![state(p)?, state(q)?], range)?,
+        _ => return Err(FORMS.into()),
+    };
+    Ok((formula, ClauseKind::Property))
+}
+
 impl Reader {
     /// The clauses the blocks state. Everything in a block is read or refused.
     pub(super) fn properties(
@@ -95,7 +123,7 @@ impl Reader {
                         refuse(format!("{name} is bound again: a property has a name of its own"));
                         continue;
                     }
-                    match self.property(file, &block, &a.value, module) {
+                    match property(&block, &a.value, module) {
                         Ok((body, kind)) => {
                             let clause = self.clause(file, name.to_string(), kind, body, range);
                             block.clauses.push(clause);
@@ -132,34 +160,6 @@ impl Reader {
         }
         let loc = self.loc(file, range.start());
         Clause { name, kind, pred: Lambda { params: vec!["self".into()], body: Ok(body), loc, description: None } }
-    }
-
-    /// The formula of `name = e`.
-    fn property(&mut self, file: usize, block: &Block, e: &Expr, module: &Module) -> Result<(Expr, ClauseKind), String> {
-        const FORMS: &str = "a property is always(P), eventually(P), always(eventually(P)), eventually(always(P)) or leads_to(P, Q)";
-        let range = e.range();
-        let prime = block.imported.contains("prime");
-        // a predicate of a state, which `prime` is not
-        let state = |p: &Expr| match predicate_of(p, module, prime)? {
-            (body, ClauseKind::Invariant) => Ok::<_, String>(body),
-            _ => Err("prime is of a step: only always(P) reads it".into()),
-        };
-        let formula = match named_call(e) {
-            Some(("always", [p])) => match named_call(p) {
-                Some(("eventually", [p])) => block.op("always", vec![block.op("eventually", vec![state(p)?], range)?], range)?,
-                _ => {
-                    block.op("always", Vec::new(), range)?;
-                    return predicate_of(p, module, prime);
-                }
-            },
-            Some(("eventually", [p])) => match named_call(p) {
-                Some(("always", [p])) => block.op("eventually", vec![block.op("always", vec![state(p)?], range)?], range)?,
-                _ => block.op("eventually", vec![state(p)?], range)?,
-            },
-            Some(("leads_to", [p, q])) => block.op("leads_to", vec![state(p)?, state(q)?], range)?,
-            _ => return Err(FORMS.into()),
-        };
-        Ok((formula, ClauseKind::Property))
     }
 
     /// `fair(f)`, of some call of `f`, or `fair(f(1))`, of that one.
