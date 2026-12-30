@@ -278,7 +278,7 @@ def run(f: Any, *args: Any) -> Any:
         return f(*args)
     except Timeout:
         raise Failed("runtime", "the code has not stopped") from None
-    except (Skip, Raised, Failed):
+    except (Skip, Raised, Failed, MemoryError):
         raise
     except Exception as e:
         tb = e.__traceback__
