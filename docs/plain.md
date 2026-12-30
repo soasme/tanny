@@ -75,7 +75,9 @@ call pure helpers `bank._helper(...)`, and call mutating methods
 `bank.method(...)` as statements (with early `if cond: return` guards
 supported in non-tail calls). Aliasing or rebinding a module object, using
 it bare, calling a mutating method as an expression, or discarding a return
-value is `ERROR unsupported`. `Enum`s, inheritance, decorators, and dunder
+value is `ERROR unsupported`. So is a call of a method that has keyword-only
+parameters, reads a module name that the calling function binds too, or has
+local variables and is called in a loop. `Enum`s, inheritance, decorators, and dunder
 methods other than `__init__` are not read yet: each is `ERROR unsupported`.
 
 `--plain` is asked for, not guessed: a module with no `Model(...)` is
@@ -112,8 +114,26 @@ a step:
 ```
 
 It must hold of every step, or it is `FAIL action-invariant`; a call that
-changes nothing is no step. A type checker does not find `tanny` yet.
-Properties over time are [designed](plain-properties.md), not built.
+changes nothing is no step.
+
+Over time, `P` and `Q` being predicates of a state:
+
+| Line | Meaning |
+|---|---|
+| `name = eventually(P)` | `P` holds some time. |
+| `name = always(eventually(P))` | `P` holds again and again. |
+| `name = eventually(always(P))` | `P` holds from some point on. |
+| `name = leads_to(P, Q)` | Whenever `P` holds, `Q` holds then or later. |
+| `fair(f)` | A call of `f` that can change state from some point on, for ever, is made. |
+| `strong_fair(f)` | The same, of a call that can change state infinitely often. |
+
+A behavior that breaks one is `FAIL property`. No fairness is assumed: a
+program may stop being called at any state. `fair(take)` is fairness of some
+call of `take`, `fair(take("a"))` of that one, which assumes less. A call that
+changes nothing makes nothing fair.
+
+A type checker does not find `tanny` yet. State and action constraints are
+[designed](plain-properties.md), not built.
 
 ## How it is checked
 

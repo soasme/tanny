@@ -284,6 +284,9 @@ struct PlainMethod {
     body: Vec<Stmt>,
     self_written: BTreeSet<String>,
     has_return_value: bool,
+    /// Names it takes from the module, which a caller's own must not hide.
+    free: BTreeSet<String>,
+    keyword_only: bool,
 }
 
 /// Parsed structure of a plain class, shared by standalone class models and
@@ -682,6 +685,8 @@ fn rewrite_objects_body(
     objects: &BTreeMap<String, ObjectInfo>,
     classes: &[PlainClass],
     local_objs: &BTreeSet<String>,
+    caller: &BTreeSet<String>,
+    looped: bool,
     counter: &mut usize,
     writes: &mut BTreeSet<String>,
     refusals: &mut Vec<(TextRange, &'static str, String)>,
@@ -711,6 +716,21 @@ fn rewrite_objects_body(
             }
             if method.has_return_value {
                 refusals.push((call_range, "unsupported", "a value computed and thrown away is not supported".into()));
+                continue;
+            }
+            // the body is read as the caller's, so it must mean there what it means here
+            if method.keyword_only {
+                refusals.push((call_range, "unsupported", format!("{obj}.{}: keyword-only parameters are not supported", method.name)));
+                continue;
+            }
+            if let Some(n) = method.free.iter().find(|n| caller.contains(*n)) {
+                let message = format!("{obj}.{} reads {n}, which its caller binds: rename one", method.name);
+                refusals.push((call_range, "unsupported", message));
+                continue;
+            }
+            if looped && !method.locals.is_empty() {
+                let message = format!("{obj}.{} has local variables: calling it in a loop is not supported", method.name);
+                refusals.push((call_range, "unsupported", message));
                 continue;
             }
             for attr in &method.self_written {
@@ -752,32 +772,32 @@ fn rewrite_objects_body(
             continue;
         }
         macro_rules! rewrite_sub {
-            ($b:expr, $tail:expr) => {{
+            ($b:expr, $tail:expr, $looped:expr) => {{
                 let mut v: Vec<Stmt> = std::mem::take($b).into_iter().collect();
-                rewrite_objects_body(&mut v, $tail, objects, classes, local_objs, counter, writes, refusals);
+                rewrite_objects_body(&mut v, $tail, objects, classes, local_objs, caller, $looped, counter, writes, refusals);
                 *$b = v.into();
             }};
         }
         match &mut s {
             Stmt::If(i) => {
                 rewrite_obj_expr(&mut i.test, objects, local_objs, refusals);
-                rewrite_sub!(&mut i.body, stmt_tail);
+                rewrite_sub!(&mut i.body, stmt_tail, looped);
                 for clause in &mut i.elif_else_clauses {
                     if let Some(t) = &mut clause.test {
                         rewrite_obj_expr(t, objects, local_objs, refusals);
                     }
-                    rewrite_sub!(&mut clause.body, stmt_tail);
+                    rewrite_sub!(&mut clause.body, stmt_tail, looped);
                 }
             }
             Stmt::For(f) => {
                 rewrite_obj_expr(&mut f.iter, objects, local_objs, refusals);
-                rewrite_sub!(&mut f.body, false);
-                rewrite_sub!(&mut f.orelse, stmt_tail);
+                rewrite_sub!(&mut f.body, false, true);
+                rewrite_sub!(&mut f.orelse, stmt_tail, looped);
             }
             Stmt::While(w) => {
                 rewrite_obj_expr(&mut w.test, objects, local_objs, refusals);
-                rewrite_sub!(&mut w.body, false);
-                rewrite_sub!(&mut w.orelse, stmt_tail);
+                rewrite_sub!(&mut w.body, false, true);
+                rewrite_sub!(&mut w.orelse, stmt_tail, looped);
             }
             Stmt::Assign(a) => {
                 for t in &mut a.targets {
@@ -1421,8 +1441,11 @@ impl Reader {
             let locals: BTreeSet<String> =
                 u.assigned.iter().filter(|n| n.as_str() != "self" && !param_set.contains(n.as_str())).cloned().collect();
             let self_written: BTreeSet<String> = u.self_written.iter().filter(|a| init_vars.contains(*a)).cloned().collect();
+            let free = u.named.iter().filter(|n| n.as_str() != "self" && !param_set.contains(n.as_str()) && !locals.contains(*n));
             raw_methods.push(PlainMethod {
                 name: mname.clone(),
+                free: free.cloned().collect(),
+                keyword_only: !d.parameters.kwonlyargs.is_empty(),
                 params: param_names,
                 locals,
                 body: d.body.to_vec(),
@@ -1883,12 +1906,16 @@ impl Reader {
                 locals.iter().filter(|n| u.assigned.contains(*n) || u.changed.contains(*n)).cloned().collect();
             writes_set.extend(direct_writes);
             if !obj_infos.is_empty() {
+                let mut caller: BTreeSet<String> = u.assigned.difference(&u.global).cloned().collect();
+                caller.extend(d.parameters.iter().map(|p| p.name().to_string()));
                 rewrite_objects_body(
                     &mut body,
                     true,
                     &obj_infos,
                     &parsed_classes,
                     &local_obj_sets[i],
+                    &caller,
+                    false,
                     &mut inline_counter,
                     &mut writes_set,
                     &mut refusals,
@@ -1931,7 +1958,13 @@ impl Reader {
             .collect();
         let taken = binds.iter().map(|b| b.0.as_str()).collect();
         let classed = classes.iter().map(|c| c.name.id.as_str()).collect();
-        let against = properties::Module { bound: taken, state: &state, actions: &actions, classes: classed, objects: &obj_props };
+        let values = |action: &str, p: &Param| {
+            let key = format!("{name}.{action}.{}", p.name);
+            domains.iter().find(|d| d.0 == key).map_or(&[][..], |d| &d.1[..])
+        };
+        let calls: BTreeMap<&str, Vec<&[Value]>> =
+            spec.actions.iter().map(|a| (a.name.as_str(), a.params.iter().map(|p| values(&a.name, p)).collect())).collect();
+        let against = properties::Module { bound: taken, state: &state, actions: &actions, classes: classed, objects: &obj_props, calls };
         spec.clauses = self.properties(file, &blocks, &against, &mut refusals);
         let has_module = classes.is_empty()
             || !objects.is_empty()
@@ -1964,13 +1997,17 @@ impl Reader {
             let at = self.loc(file, range.start());
             self.diag(code, at, message, unit.clone());
         }
+        let checked =
+            |kinds: &[ClauseKind]| spec.clauses.iter().filter(|c| kinds.contains(&c.kind)).map(|c| c.name.clone()).collect::<Vec<_>>();
+        let invariants = checked(&[ClauseKind::Invariant, ClauseKind::ActionInvariant]);
+        let properties = checked(&[ClauseKind::Property]);
         self.program.models.push(Model {
             name: name.clone(),
             loc: loc.clone(),
             unit: Some(Unit::Spec(module.clone())),
             actions: spec.actions.iter().map(|a| a.name.clone()).collect(),
-            invariants: spec.clauses.iter().map(|c| c.name.clone()).collect(),
-            properties: Vec::new(),
+            invariants,
+            properties,
             constants: model_consts,
             symmetry: Vec::new(),
             domains,

@@ -3,7 +3,8 @@
 ## Unreleased
 
 - `tanny check --plain` checks a plain class, with no base but `object`, as a model of its own: what `__init__` sets is its state, its public methods its actions ([#33](https://github.com/soasme/tanny/issues/33)).
-- `tanny check --plain` checks properties of the state, `name = always(P)` under `if TYPE_CHECKING:`, with `from tanny import always` there, and of every step where `P` reads `prime(x)` ([#40](https://github.com/soasme/tanny/issues/40)).
+- `tanny check --plain` checks a module's objects, `bank = Bank()` of a plain class it defines: their attributes are state, its functions call their methods, and properties read their fields ([#33](https://github.com/soasme/tanny/issues/33)).
+- `tanny check --plain` checks properties of the state, `name = always(P)` under `if TYPE_CHECKING:`, with `from tanny import always` there, and of every step where `P` reads `prime(x)`, and properties over time, `eventually` and `leads_to`, with `fair` and `strong_fair` ([#40](https://github.com/soasme/tanny/issues/40)).
 
 ## 0.14.2
 
