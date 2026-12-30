@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `tanny check --plain` checks a function that assigns a module's name without `global`: the name is the function's own, as in Python, and reading it first is `FAIL runtime`. It was `unsupported` ([#39](https://github.com/soasme/tanny/issues/39)).
+
 ## 0.14.1
 
 - Add `tanny check --plain`, experimental: check a Python module that imports nothing from Temporal Typing. Its values that can change are the state, its functions that use them the actions, and a reachable `assert` that fails, or a `raise`, is a `FAIL` with the calls that lead to it ([#33](https://github.com/soasme/tanny/issues/33)).

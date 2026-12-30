@@ -317,11 +317,6 @@ impl Reader {
             for (range, why) in &u.hidden {
                 refusals.push((*range, "unsupported", format!("{}: {why}", d.name.id)));
             }
-            let param = |n: &str| d.parameters.iter().any(|p| p.name().as_str() == n);
-            for n in u.assigned.iter().filter(|n| names.contains(*n) && !u.global.contains(*n) && !param(n)) {
-                let message = format!("{} assigns {n}, the module's name, without global {n}", d.name.id);
-                refusals.push((d.name.range, "unsupported", message));
-            }
             for n in u.assigned.iter().chain(&u.changed).chain(&u.global) {
                 if local(d, u, n) {
                     continue;
