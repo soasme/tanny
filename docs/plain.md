@@ -74,6 +74,8 @@ are the ones there are. Each state variable is a field; each action is a
 method whose body is the function's, its names of state read as `self.name`
 and keeping their place in the source.
 
+Under `if TYPE_CHECKING:`, which is not run, only imports may stand.
+
 The reading fails closed. What the module runs at import that it does not
 cover, a call, a loop, a second binding of a name, a decorator, a class, is `ERROR unsupported`, as is a function that reaches
 names by `globals()`, `exec` or `setattr`, or imports a module of the

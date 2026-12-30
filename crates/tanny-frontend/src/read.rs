@@ -444,7 +444,8 @@ impl Reader {
             Ok(mut body) => {
                 let undefined = crate::undefined::undefined(&body);
                 unquote(&source, &mut body);
-                (guarded(body), undefined)
+                // plain code is what runs, not what a type checker reads
+                (if self.plain { body } else { guarded(body) }, undefined)
             }
             Err((at, message)) => {
                 let lc = index.line_column(at, &source);
@@ -672,6 +673,7 @@ impl Reader {
                 Stmt::AugAssign(a) if matches!(&*a.target, Expr::Name(_)) => continue,
                 Stmt::Expr(e) if matches!(&*e.value, Expr::StringLiteral(_) | Expr::EllipsisLiteral(_)) => continue,
                 Stmt::If(i) if is_main(&i.test) => continue,
+                Stmt::If(i) if self.plain && plain::never_run(body, i) => continue,
                 Stmt::Assign(_) | Stmt::AnnAssign(_) | Stmt::AugAssign(_) => "an assignment to what is not a name",
                 Stmt::Expr(_) => "a statement that calls",
                 _ => "a statement that is not a definition",
