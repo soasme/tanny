@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.15.1
 
 - `tanny check --plain` checks `Enum` subclasses of the module: their members are values in state, parameters, objects and properties ([#33](https://github.com/soasme/tanny/issues/33)).
 
