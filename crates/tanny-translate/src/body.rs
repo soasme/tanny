@@ -4,10 +4,12 @@
 //! Each statement maps the record to the next; a loop is a recursive
 //! operator.
 
+use std::path::Path;
+
 use ruff_python_ast::visitor::{Visitor, walk_expr};
 use ruff_python_ast::{self as ast, Expr, Stmt};
 use ruff_text_size::Ranged;
-use tanny_frontend::Type;
+use tanny_frontend::{Program, RecordField, Type};
 
 use crate::expr::{ANY, Cx, Mode, elem, join};
 use crate::{Error, Result, T};
@@ -49,7 +51,7 @@ pub fn locals(body: &[Stmt]) -> Vec<String> {
 
 /// Whether `x = value` gives `x` a value nothing else holds, as
 /// temporal-typing's front-end decides it.
-fn is_fresh(value: &Expr) -> bool {
+fn is_fresh(program: &Program, path: &Path, value: &Expr) -> bool {
     match value {
         Expr::List(_)
         | Expr::Set(_)
@@ -66,10 +68,23 @@ fn is_fresh(value: &Expr) -> bool {
         | Expr::UnaryOp(_)
         | Expr::Compare(_) => true,
         // `a or b` gives one of them
-        Expr::BoolOp(b) => b.values.iter().all(is_fresh),
+        Expr::BoolOp(b) => b.values.iter().all(|v| is_fresh(program, path, v)),
         Expr::Subscript(s) => matches!(&*s.slice, Expr::Slice(_)),
         Expr::Call(c) => match &*c.func {
-            Expr::Name(n) => ["list", "tuple", "set", "frozenset", "dict", "sorted"].contains(&n.id.as_str()),
+            Expr::Name(n) => match program.record(path, n.id.as_str()) {
+                // a field's value can be changed through the record, so what
+                // is given for one that can change must be fresh too
+                Some(rec) => {
+                    let fresh =
+                        |f: Option<&RecordField>, v: &Expr| f.is_some_and(|f| !mutable(program, path, &f.ty) || is_fresh(program, path, v));
+                    c.arguments.args.iter().enumerate().all(|(i, v)| fresh(rec.fields.get(i), v))
+                        && c.arguments
+                            .keywords
+                            .iter()
+                            .all(|k| fresh(rec.fields.iter().find(|f| Some(f.name.as_str()) == k.arg.as_deref()), &k.value))
+                }
+                None => ["list", "tuple", "set", "frozenset", "dict", "sorted"].contains(&n.id.as_str()),
+            },
             Expr::Attribute(a) => a.attr.id.as_str() == "copy" && !own_call(value),
             _ => false,
         },
@@ -78,32 +93,36 @@ fn is_fresh(value: &Expr) -> bool {
 }
 
 /// Whether a value of the type can change in place, or holds one that can.
-fn mutable(t: &Type) -> bool {
+fn mutable(program: &Program, path: &Path, t: &Type) -> bool {
     match t.bare() {
         Type::Seq { list: true, .. } | Type::Set { frozen: false, .. } | Type::Dict(..) => true,
-        Type::Union(ts) => ts.iter().any(mutable),
-        t => elem(t).is_some_and(|x| mutable(&x)),
+        Type::Record(name) => {
+            program.record(path, name).is_none_or(|r| !r.frozen || r.fields.iter().any(|f| mutable(program, path, &f.ty)))
+        }
+        Type::Union(ts) => ts.iter().any(|x| mutable(program, path, x)),
+        t => elem(t).is_some_and(|x| mutable(program, path, &x)),
     }
 }
 
 /// Whether what the type holds can change in place.
-fn nested(t: &Type) -> bool {
+fn nested(program: &Program, path: &Path, t: &Type) -> bool {
     match t.bare() {
-        Type::Dict(k, v) => mutable(k) || mutable(v),
-        Type::Union(ts) => ts.iter().any(nested),
-        t => elem(t).is_some_and(|x| mutable(&x)),
+        Type::Dict(k, v) => mutable(program, path, k) || mutable(program, path, v),
+        Type::Record(name) => program.record(path, name).is_none_or(|r| r.fields.iter().any(|f| mutable(program, path, &f.ty))),
+        Type::Union(ts) => ts.iter().any(|x| nested(program, path, x)),
+        t => elem(t).is_some_and(|x| mutable(program, path, &x)),
     }
 }
 
 /// Whether what `value`, of type `t`, gives holds nothing that changes in
 /// place and is held elsewhere too: Python keeps a reference where tanny
 /// copies the value.
-fn unshared(value: &Expr, t: &Type) -> bool {
-    if !mutable(t) {
+fn unshared(program: &Program, path: &Path, value: &Expr, t: &Type) -> bool {
+    if !mutable(program, path, t) {
         return true;
     }
-    let each = |xs: &[Expr]| elem(t).is_some_and(|x| xs.iter().all(|e| unshared(e, &x)));
-    let item = |e: &Expr| matches!(t.bare(), Type::Dict(_, v) if unshared(e, v));
+    let each = |xs: &[Expr]| elem(t).is_some_and(|x| xs.iter().all(|e| unshared(program, path, e, &x)));
+    let item = |e: &Expr| matches!(t.bare(), Type::Dict(_, v) if unshared(program, path, e, v));
     match value {
         Expr::List(l) => each(&l.elts),
         Expr::Set(l) => each(&l.elts),
@@ -112,9 +131,23 @@ fn unshared(value: &Expr, t: &Type) -> bool {
         Expr::SetComp(c) => each(std::slice::from_ref(&*c.elt)),
         Expr::Dict(d) => d.items.iter().all(|i| item(&i.value)),
         Expr::DictComp(c) => item(&c.value),
-        Expr::If(i) => unshared(&i.body, t) && unshared(&i.orelse, t),
+        Expr::If(i) => unshared(program, path, &i.body, t) && unshared(program, path, &i.orelse, t),
         Expr::Named(_) => false,
-        value => !nested(t) && !own_call(value) && (is_fresh(value) || combined(value)),
+        Expr::Call(c)
+            if let Expr::Name(n) = &*c.func
+                && let Some(rec) = program.record(path, n.id.as_str()) =>
+        {
+            let pos_ok =
+                c.arguments.args.iter().enumerate().all(|(i, a)| rec.fields.get(i).is_some_and(|f| unshared(program, path, a, &f.ty)));
+            let kw_ok = c.arguments.keywords.iter().all(|kw| {
+                kw.arg
+                    .as_ref()
+                    .and_then(|k| rec.fields.iter().find(|f| f.name == k.id.as_str()))
+                    .is_some_and(|f| unshared(program, path, &kw.value, &f.ty))
+            });
+            pos_ok && kw_ok
+        }
+        value => !nested(program, path, t) && !own_call(value) && (is_fresh(program, path, value) || combined(value)),
     }
 }
 
@@ -216,33 +249,38 @@ fn stored(e: &Expr) -> Vec<String> {
 }
 
 /// What `value`, of type `ty`, holds is held where it is stored too: no
-/// local of those is alone with its value any more.
-fn share(cx: &mut Cx, value: &Expr, ty: &Type) {
-    if !unshared(value, ty) {
-        let stored = stored(value);
+/// local of those is alone with its value any more, nor is a record one of
+/// whose fields is `target`, as it can be changed through the record.
+fn share(program: &Program, cx: &mut Cx, target: Option<&Expr>, value: &Expr, ty: &Type) {
+    if !unshared(program, &cx.path, value, ty) {
+        let mut stored = stored(value);
+        stored.extend(target.filter(|t| t.is_attribute_expr()).and_then(root));
         cx.fresh.retain(|f| !stored.contains(f));
     }
 }
 
 /// The variables of `spec` whose values `body` changes in place.
-fn changed_fields(spec: &tanny_frontend::Spec, body: &[Stmt]) -> Vec<String> {
+fn changed_fields(program: &Program, path: &Path, spec: &tanny_frontend::Spec, body: &[Stmt]) -> Vec<String> {
     changed(body)
         .iter()
         .filter_map(|n| n.strip_prefix("self."))
-        .filter(|n| spec.variables.iter().any(|v| v.name == *n && mutable(&v.ty)))
+        .filter(|n| spec.variables.iter().any(|v| v.name == *n && mutable(program, path, &v.ty)))
         .map(String::from)
         .collect()
 }
 
 /// The names, or `self.x`, a body changes in place.
 fn changed(body: &[Stmt]) -> Vec<String> {
+    fn is_in_place_target(t: &Expr) -> bool {
+        t.is_subscript_expr() || matches!(t, Expr::Attribute(a) if !matches!(&*a.value, Expr::Name(n) if n.id.as_str() == "self"))
+    }
     fn walk(body: &[Stmt], out: &mut Vec<String>) {
-        let subscripted = |t: &Expr, out: &mut Vec<String>| {
+        let mutated = |t: &Expr, out: &mut Vec<String>| {
             let targets = match t {
                 Expr::Tuple(t) => t.elts.iter().collect(),
                 t => vec![t],
             };
-            out.extend(targets.into_iter().filter(|t| t.is_subscript_expr()).filter_map(root));
+            out.extend(targets.into_iter().filter(|t| is_in_place_target(t)).filter_map(root));
         };
         let popped = |v: &Expr, out: &mut Vec<String>| {
             if let Expr::Call(c) = v
@@ -255,17 +293,17 @@ fn changed(body: &[Stmt]) -> Vec<String> {
         for s in body {
             match s {
                 Stmt::Assign(a) => {
-                    a.targets.iter().for_each(|t| subscripted(t, out));
+                    a.targets.iter().for_each(|t| mutated(t, out));
                     popped(&a.value, out);
                 }
                 Stmt::AnnAssign(a) => {
-                    subscripted(&a.target, out);
+                    mutated(&a.target, out);
                     if let Some(v) = &a.value {
                         popped(v, out);
                     }
                 }
                 Stmt::AugAssign(a) => out.extend(root(&a.target)),
-                Stmt::Delete(d) => d.targets.iter().for_each(|t| subscripted(t, out)),
+                Stmt::Delete(d) => d.targets.iter().for_each(|t| mutated(t, out)),
                 Stmt::Expr(e) => {
                     if let Expr::Call(c) = &*e.value
                         && let Expr::Attribute(a) = &*c.func
@@ -274,7 +312,7 @@ fn changed(body: &[Stmt]) -> Vec<String> {
                     }
                 }
                 Stmt::For(f) => {
-                    subscripted(&f.target, out);
+                    mutated(&f.target, out);
                     walk(&f.body, out)
                 }
                 Stmt::While(w) => walk(&w.body, out),
@@ -304,11 +342,12 @@ fn root(e: &Expr) -> Option<String> {
 
 /// The locals a body may leave holding a value that is shared: assigned one
 /// that is not fresh, unpacked, a loop's target, or stored elsewhere.
-fn made_shared(body: &[Stmt], out: &mut Vec<String>) {
+fn made_shared(program: &Program, path: &Path, body: &[Stmt], out: &mut Vec<String>) {
     fn names(e: &Expr, out: &mut Vec<String>) {
         match e {
             Expr::Name(n) => out.push(n.id.to_string()),
             Expr::Tuple(t) => t.elts.iter().for_each(|x| names(x, out)),
+            Expr::Attribute(_) => out.extend(root(e)),
             _ => {}
         }
     }
@@ -328,18 +367,18 @@ fn made_shared(body: &[Stmt], out: &mut Vec<String>) {
                 }
             }
             Stmt::Assign(a) => match a.targets.as_slice() {
-                [Expr::Name(_)] if is_fresh(&a.value) => {}
+                [Expr::Name(_) | Expr::Attribute(_)] if is_fresh(program, path, &a.value) => {}
                 ts => ts.iter().for_each(|t| names(t, out)),
             },
-            Stmt::AnnAssign(a) if !a.value.as_deref().is_some_and(is_fresh) => names(&a.target, out),
+            Stmt::AnnAssign(a) if !a.value.as_deref().is_some_and(|v| is_fresh(program, path, v)) => names(&a.target, out),
             Stmt::For(f) => {
                 names(&f.target, out);
-                made_shared(&f.body, out);
+                made_shared(program, path, &f.body, out);
             }
-            Stmt::While(w) => made_shared(&w.body, out),
+            Stmt::While(w) => made_shared(program, path, &w.body, out),
             Stmt::If(i) => {
-                made_shared(&i.body, out);
-                i.elif_else_clauses.iter().for_each(|c| made_shared(&c.body, out));
+                made_shared(program, path, &i.body, out);
+                i.elif_else_clauses.iter().for_each(|c| made_shared(program, path, &c.body, out));
             }
             _ => {}
         }
@@ -424,8 +463,10 @@ impl<'p> T<'p> {
     /// which nothing changes it again.
     fn keeps(&self, cx: &Cx, place: &Place, item: bool, value: &Expr, ty: &Type) -> Result<()> {
         // `self.x = self.x` makes no second holder
-        let same = !item && matches!(place, Place::State(f) if root(value).is_some_and(|v| v.strip_prefix("self.") == Some(f)));
-        if same && value.is_attribute_expr() || unshared(value, ty) {
+        let same = !item
+            && matches!((place, value), (Place::State(f), Expr::Attribute(a))
+                if a.attr.id.as_str() == f && matches!(&*a.value, Expr::Name(n) if n.id.as_str() == "self"));
+        if same || unshared(self.program, &cx.path, value, ty) {
             return Ok(());
         }
         let changed = |n: &str, by: &[String]| reaches(cx.spec, n, by);
@@ -433,7 +474,7 @@ impl<'p> T<'p> {
             Place::Local(_) => held(value).iter().any(|n| changed(n, &cx.changes_here)),
             Place::State(f) => match (value, !item) {
                 // a local alone with its value, which holds nothing that changes
-                (Expr::Name(n), direct) if !nested(ty) && cx.fresh.iter().any(|x| x == n.id.as_str()) => {
+                (Expr::Name(n), direct) if !nested(self.program, &cx.path, ty) && cx.fresh.iter().any(|x| x == n.id.as_str()) => {
                     direct && cx.changes_here.contains(f)
                 }
                 (_, direct) => {
@@ -480,9 +521,9 @@ impl<'p> T<'p> {
             self.of_type(cx, s, &cx.returns, &Type::None)?;
         }
         if let Some(spec) = cx.spec {
-            cx.changes_here = changed_fields(spec, body);
+            cx.changes_here = changed_fields(self.program, &cx.path, spec, body);
             let bodies = || spec.actions.iter().filter_map(|a| a.body.as_deref());
-            cx.changes_ever = bodies().flat_map(|b| changed_fields(spec, b)).collect();
+            cx.changes_ever = bodies().flat_map(|b| changed_fields(self.program, &cx.path, spec, b)).collect();
         }
         self.block(cx, body, "st0")
     }
@@ -594,13 +635,81 @@ impl<'p> T<'p> {
         }
     }
 
+    /// Walk a nested dataclass attribute chain (`self.p.x` or `p.a.b`) to its
+    /// root `Place`, checking `frozen` on the owning dataclass when `for_write`.
+    fn attr_chain(&self, cx: &Cx, target: &Expr, for_write: bool) -> Result<(Place, Vec<String>, Type)> {
+        let mut attrs: Vec<&ast::ExprAttribute> = Vec::new();
+        let mut base = target;
+        while let Expr::Attribute(a) = base {
+            if matches!(&*a.value, Expr::Name(n) if n.id.as_str() == "self") {
+                break;
+            }
+            attrs.push(a);
+            base = &a.value;
+        }
+        if attrs.is_empty() || std::ptr::eq(base, target) {
+            return Err(self.unsupported(cx, target, "this assignment target is not supported"));
+        }
+        attrs.reverse();
+        let root_place = self.place(cx, base)?;
+        let mut cur_ty = match &root_place {
+            Place::State(n) => cx.spec.expect("a state").variables.iter().find(|v| &v.name == n).expect("declared").ty.clone(),
+            Place::Local(n) => cx.locals.iter().find(|(k, _)| k == n).map(|(_, t)| t.clone()).unwrap_or(ANY),
+        };
+        let mut field_names = Vec::with_capacity(attrs.len());
+        let len = attrs.len();
+        for (i, a) in attrs.iter().enumerate() {
+            let Type::Record(rec_name) = cur_ty.bare().clone() else {
+                return Err(self.unsupported(cx, *a, format!("cannot assign attribute {} on this value", a.attr.id)));
+            };
+            let Some(rec) = self.program.record(&cx.path, &rec_name) else {
+                return Err(self.unsupported(cx, *a, format!("cannot assign attribute {} on {rec_name}", a.attr.id)));
+            };
+            let attr = a.attr.id.as_str();
+            let Some(f) = rec.fields.iter().find(|f| f.name == attr) else {
+                return Err(Error::User {
+                    code: "unknown-name",
+                    loc: self.program.locate(&cx.path, a.range().start().to_usize()),
+                    message: format!("{rec_name} has no field {attr}"),
+                });
+            };
+            if for_write && i + 1 == len && rec.frozen {
+                return Err(self.unsupported(cx, *a, format!("cannot assign to field {attr} of frozen dataclass {rec_name}")));
+            }
+            field_names.push(format!("f_{attr}"));
+            cur_ty = f.ty.clone();
+        }
+        Ok((root_place, field_names, cur_ty))
+    }
+
+    fn except_update(cur: &str, place: &Place, path: &[String], new_val: &str) -> String {
+        if path.is_empty() {
+            return format!("[{cur} EXCEPT !.{} = {new_val}]", place.field());
+        }
+        let suffix = path.join(".");
+        match place {
+            Place::State(n) => format!("[{cur} EXCEPT !.s_{n}.{suffix} = {new_val}]"),
+            Place::Local(n) => format!("[{cur} EXCEPT !.l_{n} = [PyLocal({cur}.l_{n}) EXCEPT !.{suffix} = {new_val}]]"),
+        }
+    }
+
+    fn is_nested_attr(target: &Expr) -> bool {
+        matches!(target, Expr::Attribute(a) if !matches!(&*a.value, Expr::Name(n) if n.id.as_str() == "self"))
+    }
+
     /// Assign `value` (TLA⁺, of type `ty`) to `target` in the record `cur`.
     fn assign(&self, cx: &mut Cx, target: &Expr, value: String, ty: Type, cur: &str) -> Result<String> {
         match target {
             Expr::Subscript(s) => {
-                let place = self.place(cx, &s.value)?;
+                let (place, path, bt) = if Self::is_nested_attr(&s.value) {
+                    self.attr_chain(cx, &s.value, false)?
+                } else {
+                    let place = self.place(cx, &s.value)?;
+                    let (_, bt) = self.expr(cx, &s.value)?;
+                    (place, Vec::new(), bt)
+                };
                 self.changes(cx, &place, target)?;
-                let (base, bt) = self.expr(cx, &s.value)?;
+                let (base, _) = self.expr(cx, &s.value)?;
                 let new = match bt.bare() {
                     Type::Dict(key, _) => {
                         let (k, kt) = self.expr(cx, &s.slice)?;
@@ -612,17 +721,21 @@ impl<'p> T<'p> {
                 };
                 // a state variable's item is of its declared type; a local's
                 // type grows by the value, checked where the local is stored
-                match (&place, bt.bare()) {
-                    (Place::State(_), Type::Dict(_, item) | Type::Seq { elem: item, .. }) => self.of_type(cx, target, item, &ty)?,
-                    (Place::Local(n), Type::Dict(key, item)) => {
-                        Self::set_local_type(cx, n, Type::Dict(key.clone(), Box::new(join((**item).clone(), ty))))
+                if path.is_empty() {
+                    match (&place, bt.bare()) {
+                        (Place::State(_), Type::Dict(_, item) | Type::Seq { elem: item, .. }) => self.of_type(cx, target, item, &ty)?,
+                        (Place::Local(n), Type::Dict(key, item)) => {
+                            Self::set_local_type(cx, n, Type::Dict(key.clone(), Box::new(join((**item).clone(), ty))))
+                        }
+                        (Place::Local(n), Type::Seq { elem, list }) => {
+                            Self::set_local_type(cx, n, Type::Seq { elem: Box::new(join((**elem).clone(), ty)), list: *list })
+                        }
+                        _ => {}
                     }
-                    (Place::Local(n), Type::Seq { elem, list }) => {
-                        Self::set_local_type(cx, n, Type::Seq { elem: Box::new(join((**elem).clone(), ty)), list: *list })
-                    }
-                    _ => {}
+                } else if let Type::Dict(_, item) | Type::Seq { elem: item, .. } = bt.bare() {
+                    self.of_type(cx, target, item, &ty)?;
                 }
-                Ok(format!("[{cur} EXCEPT !.{} = {new}]", place.field()))
+                Ok(Self::except_update(cur, &place, &path, &new))
             }
             // the value, then each target from the left, each read in the
             // record the one before it gave: xs[i], xs[j] = xs[j], xs[i]
@@ -640,6 +753,12 @@ impl<'p> T<'p> {
                     at = r;
                 }
                 Ok(format!("LET {tmp} == {value}\n      {} IN {at}", lets.join("\n      ")))
+            }
+            _ if Self::is_nested_attr(target) => {
+                let (place, path, declared) = self.attr_chain(cx, target, true)?;
+                self.changes(cx, &place, target)?;
+                self.of_type(cx, target, &declared, &ty)?;
+                Ok(Self::except_update(cur, &place, &path, &value))
             }
             _ => {
                 let place = self.place(cx, target)?;
@@ -669,11 +788,20 @@ impl<'p> T<'p> {
                 let mut cx = cx.clone();
                 for (t, v) in t.elts.iter().zip(values) {
                     self.kept(&cx, t, v, &x)?;
-                    share(&mut cx, v, &x);
+                    share(self.program, &mut cx, Some(t), v, &x);
                 }
                 Ok(())
             }
-            Expr::Subscript(s) => self.keeps(cx, &self.place(cx, &s.value)?, true, value, ty),
+            Expr::Subscript(s) => {
+                let place =
+                    if Self::is_nested_attr(&s.value) { self.attr_chain(cx, &s.value, false)?.0 } else { self.place(cx, &s.value)? };
+                self.keeps(cx, &place, true, value, ty)
+            }
+            target if Self::is_nested_attr(target) => {
+                let (place, _, _) = self.attr_chain(cx, target, true)?;
+                // a field, unlike an item, can be changed in place
+                self.keeps(cx, &place, false, value, ty)
+            }
             target => self.keeps(cx, &self.place(cx, target)?, false, value, ty),
         }
     }
@@ -686,9 +814,15 @@ impl<'p> T<'p> {
             return None;
         }
         Some((|| {
-            let src = self.place(cx, &attr.value)?;
+            let (src, src_path, bt) = if Self::is_nested_attr(&attr.value) {
+                self.attr_chain(cx, &attr.value, false)?
+            } else {
+                let src = self.place(cx, &attr.value)?;
+                let (_, bt) = self.expr(cx, &attr.value)?;
+                (src, Vec::new(), bt)
+            };
             self.changes(cx, &src, s)?;
-            let (base, bt) = self.expr(cx, &attr.value)?;
+            let (base, _) = self.expr(cx, &attr.value)?;
             let (val_expr, val_ty, next_src) = match bt.bare() {
                 Type::Seq { elem, list: true } if c.arguments.args.is_empty() => {
                     (format!("PyLast({base})"), (**elem).clone(), format!("PyPop({base})"))
@@ -703,12 +837,12 @@ impl<'p> T<'p> {
                 _ => return Err(self.unsupported(cx, s, "method pop is not supported here")),
             };
             self.kept(cx, target, value, &val_ty)?;
-            share(cx, value, &val_ty);
-            let dst = self.place(cx, target)?;
-            let out = if dst.field() == src.field() {
+            share(self.program, cx, Some(target), value, &val_ty);
+            let dst = if Self::is_nested_attr(target) { self.attr_chain(cx, target, true)?.0 } else { self.place(cx, target)? };
+            let out = if dst.field() == src.field() && src_path.is_empty() && !Self::is_nested_attr(target) {
                 self.assign(cx, target, val_expr, val_ty, cur)?
             } else {
-                let after_src = format!("[{cur} EXCEPT !.{} = {next_src}]", src.field());
+                let after_src = Self::except_update(cur, &src, &src_path, &next_src);
                 self.assign(cx, target, val_expr, val_ty, &after_src)?
             };
             set_fresh(cx, target, false);
@@ -738,7 +872,7 @@ impl<'p> T<'p> {
                         let (val, ty) = self.expr(cx, y)?;
                         let place = self.place(cx, x)?;
                         self.keeps(cx, &place, false, y, &ty)?;
-                        share(cx, y, &ty);
+                        share(self.program, cx, None, y, &ty);
                         fields.push((place, val));
                         types.push(ty);
                     }
@@ -756,9 +890,9 @@ impl<'p> T<'p> {
                 }
                 let (value, ty) = self.expr(cx, &a.value)?;
                 self.kept(cx, target, &a.value, &ty)?;
-                share(cx, &a.value, &ty);
+                share(self.program, cx, Some(target), &a.value, &ty);
                 let out = self.assign(cx, target, value, ty, cur)?;
-                set_fresh(cx, target, is_fresh(&a.value));
+                set_fresh(cx, target, is_fresh(self.program, &cx.path, &a.value));
                 Ok((out, false))
             }
             Stmt::AnnAssign(a) => match &a.value {
@@ -768,15 +902,17 @@ impl<'p> T<'p> {
                     }
                     let (value, ty) = self.expr(cx, v)?;
                     self.kept(cx, &a.target, v, &ty)?;
-                    share(cx, v, &ty);
+                    share(self.program, cx, Some(&a.target), v, &ty);
                     let out = self.assign(cx, &a.target, value, ty, cur)?;
-                    set_fresh(cx, &a.target, is_fresh(v));
+                    set_fresh(cx, &a.target, is_fresh(self.program, &cx.path, v));
                     Ok((out, false))
                 }
                 None => Ok((cur.to_string(), false)),
             },
             Stmt::AugAssign(a) => {
-                if let Expr::Attribute(_) = &*a.target {
+                if Self::is_nested_attr(&a.target) {
+                    self.attr_chain(cx, &a.target, true)?;
+                } else if let Expr::Attribute(_) = &*a.target {
                     self.place(cx, &a.target)?; // what is assigned, before it is read
                 }
                 let op = Expr::BinOp(ast::ExprBinOp {
@@ -787,17 +923,21 @@ impl<'p> T<'p> {
                     right: a.value.clone(),
                 });
                 let (value, ty) = self.expr(cx, &op)?;
-                if mutable(&ty) {
+                if mutable(self.program, &cx.path, &ty) {
                     // items are never changed in place, so a copy of a
                     // container may keep them
                     if a.target.is_subscript_expr() {
                         return Err(self.unsupported(cx, s, "an item is changed in place; assign it a new value, as xs[k] = xs[k] + ys"));
                     }
                     if let Expr::Name(_) | Expr::Attribute(_) = &*a.target {
-                        let place = self.place(cx, &a.target)?;
+                        let place = if Self::is_nested_attr(&a.target) {
+                            self.attr_chain(cx, &a.target, true)?.0
+                        } else {
+                            self.place(cx, &a.target)?
+                        };
                         self.changes(cx, &place, s)?;
                     }
-                    if nested(&ty) && !unshared(&a.value, &ty) {
+                    if nested(self.program, &cx.path, &ty) && !unshared(self.program, &cx.path, &a.value, &ty) {
                         return Err(self.unsupported(cx, s, "Python would share what this adds where tanny copies it"));
                     }
                 }
@@ -809,13 +949,19 @@ impl<'p> T<'p> {
                 let mut out = cur.to_string();
                 for t in &d.targets {
                     let Expr::Subscript(sub) = t else { return Err(self.unsupported(cx, s, "del of a dict's key only")) };
-                    let place = self.place(cx, &sub.value)?;
+                    let (place, path, bt) = if Self::is_nested_attr(&sub.value) {
+                        self.attr_chain(cx, &sub.value, false)?
+                    } else {
+                        let place = self.place(cx, &sub.value)?;
+                        let (_, bt) = self.expr(cx, &sub.value)?;
+                        (place, Vec::new(), bt)
+                    };
                     self.changes(cx, &place, t)?;
-                    let (base, bt) = self.expr(cx, &sub.value)?;
+                    let (base, _) = self.expr(cx, &sub.value)?;
                     let Type::Dict(k, _) = bt.bare() else { return Err(self.unsupported(cx, s, "del of a dict's key only")) };
                     let (key, kt) = self.expr(cx, &sub.slice)?;
                     self.key(cx, t, k, &kt)?;
-                    out = format!("[{out} EXCEPT !.{} = PyDel({base}, {key})]", place.field());
+                    out = Self::except_update(&out, &place, &path, &format!("PyDel({base}, {key})"));
                 }
                 Ok((out, false))
             }
@@ -829,9 +975,15 @@ impl<'p> T<'p> {
                 if matches!(&*a.value, Expr::Name(n) if n.id.as_str() == "self") {
                     return Err(self.unsupported(cx, s, format!("calling {} from a body is not supported yet", a.attr.id)));
                 }
-                let place = self.place(cx, &a.value)?;
+                let (place, path, bt) = if Self::is_nested_attr(&a.value) {
+                    self.attr_chain(cx, &a.value, false)?
+                } else {
+                    let place = self.place(cx, &a.value)?;
+                    let (_, bt) = self.expr(cx, &a.value)?;
+                    (place, Vec::new(), bt)
+                };
                 self.changes(cx, &place, s)?;
-                let (base, bt) = self.expr(cx, &a.value)?;
+                let (base, _) = self.expr(cx, &a.value)?;
                 let takes = match a.attr.id.as_str() {
                     "clear" | "sort" | "reverse" => 0,
                     "pop" if matches!(bt.bare(), Type::Seq { .. }) => 0,
@@ -911,27 +1063,31 @@ impl<'p> T<'p> {
                     // extend and update add what the argument holds, not it:
                     // nothing is shared where that cannot change
                     let kept = match a.attr.id.as_str() {
-                        "extend" | "update" => Some(self.expr(cx, x)?.1).filter(nested),
+                        "extend" | "update" => Some(self.expr(cx, x)?.1).filter(|t| nested(self.program, &cx.path, t)),
                         _ => added.clone(),
                     };
                     if let Some(v) = &kept {
                         self.keeps(cx, &place, true, x, v)?;
-                        share(cx, x, v);
+                        share(self.program, cx, None, x, v);
                     }
                 }
                 // as an item assigned by subscript: a state variable's member
                 // is of its declared type; a local's type grows by it
-                match (&place, bt.bare(), added) {
-                    (Place::State(_), Type::Set { elem: x, .. } | Type::Seq { elem: x, .. }, Some(v)) => self.of_type(cx, s, x, &v)?,
-                    (Place::Local(n), Type::Set { elem: x, frozen }, Some(v)) => {
-                        Self::set_local_type(cx, n, Type::Set { elem: Box::new(join((**x).clone(), v)), frozen: *frozen })
+                if path.is_empty() {
+                    match (&place, bt.bare(), added) {
+                        (Place::State(_), Type::Set { elem: x, .. } | Type::Seq { elem: x, .. }, Some(v)) => self.of_type(cx, s, x, &v)?,
+                        (Place::Local(n), Type::Set { elem: x, frozen }, Some(v)) => {
+                            Self::set_local_type(cx, n, Type::Set { elem: Box::new(join((**x).clone(), v)), frozen: *frozen })
+                        }
+                        (Place::Local(n), Type::Seq { elem: x, list }, Some(v)) => {
+                            Self::set_local_type(cx, n, Type::Seq { elem: Box::new(join((**x).clone(), v)), list: *list })
+                        }
+                        _ => {}
                     }
-                    (Place::Local(n), Type::Seq { elem: x, list }, Some(v)) => {
-                        Self::set_local_type(cx, n, Type::Seq { elem: Box::new(join((**x).clone(), v)), list: *list })
-                    }
-                    _ => {}
+                } else if let (Type::Set { elem: x, .. } | Type::Seq { elem: x, .. }, Some(v)) = (bt.bare(), added) {
+                    self.of_type(cx, s, x, &v)?;
                 }
-                Ok((format!("[{cur} EXCEPT !.{} = {new}]", place.field()), false))
+                Ok((Self::except_update(cur, &place, &path, &new), false))
             }
             Stmt::Return(r) => {
                 let (v, ty) = match &r.value {
@@ -974,7 +1130,7 @@ impl<'p> T<'p> {
                 let params: Vec<String> = cx.bound.iter().map(|b| b.1.clone()).collect();
                 // fresh in the loop: what no turn of it can make shared
                 let mut shared = Vec::new();
-                made_shared(&w.body, &mut shared);
+                made_shared(self.program, &cx.path, &w.body, &mut shared);
                 cx.fresh.retain(|f| !shared.contains(f));
                 let at = line();
                 let ((c, body), inner) = self.turns(cx, s, |cx| {
@@ -1023,14 +1179,14 @@ impl<'p> T<'p> {
                 let seq = self.as_seq(cx, &f.iter, &src, &st)?;
                 // the target keeps an element: of a display, a reference to
                 // what is written in it
-                if nested(&st) && root(&f.iter).is_none() {
+                if nested(self.program, &cx.path, &st) && root(&f.iter).is_none() {
                     self.keeps(cx, &Place::Local(String::new()), false, &f.iter, &st)?;
-                    share(cx, &f.iter, &st);
+                    share(self.program, cx, None, &f.iter, &st);
                 }
                 let name = self.fresh("For");
                 let params: Vec<String> = cx.bound.iter().map(|b| b.1.clone()).collect();
                 let mut shared = Vec::new();
-                made_shared(std::slice::from_ref(s), &mut shared);
+                made_shared(self.program, &cx.path, std::slice::from_ref(s), &mut shared);
                 cx.fresh.retain(|f| !shared.contains(f));
                 let ((start, body), inner) = self.turns(cx, s, |cx| {
                     let mut inner = cx.clone();

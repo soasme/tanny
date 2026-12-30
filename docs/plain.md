@@ -88,9 +88,19 @@ parameters (annotated as `Color`, `Literal[Color.RED, ...]`, or unions with
 `None`), and `always(...)`/`prime(...)` properties, with `==`, `!=`, `is`,
 `is not`, `in`, and truthiness. Ordering (`<`, `<=`, `>`, `>=`), unknown
 members (`ERROR unknown-name`), bare enum names, and `IntEnum`, `StrEnum`,
-`Flag`, or `IntFlag` are refused. Inheritance, decorators, and dunder
-methods other than `__init__` on plain classes are not read yet: each is
-`ERROR unsupported`.
+`Flag`, or `IntFlag` are refused.
+
+`@dataclass` subclasses (imported from `dataclasses`) declare record value
+types (when they define no methods) or classes/module objects (when they
+define methods, with defaults on all fields and no `__init__` or
+`__post_init__`). Fields support immutable defaults and
+`field(default=..., default_factory=list|set|dict|frozenset)`, value equality
+(`==`, `!=`), and `frozen=True` (refusing field assignment and enabling use
+in sets and dict keys when all field types are immutable). Mutable bare
+defaults, `eq=False`, `order=True`, `init=False`, `slots=True`,
+`kw_only=True`, `unsafe_hash=True`, other `field(...)` options, and
+inheritance, non-dataclass decorators, and dunder methods other than
+`__init__` on plain classes are not read yet: each is `ERROR unsupported`.
 
 `--plain` is asked for, not guessed: a module with no `Model(...)` is
 checked today as having nothing to check, and helper modules are many.

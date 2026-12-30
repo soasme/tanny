@@ -1446,6 +1446,21 @@ fn python(t: &Translation, v: &Tla, ty: &Type) -> String {
             if kvs.is_empty() && matches!(ty.bare(), Type::Seq { .. }) {
                 return "()".into();
             }
+            if let Some((_, Tla::Str(cls))) = kvs.iter().find(|(k, _)| matches!(k, Tla::Str(s) if s == "t__")) {
+                let rec = t.program_record(cls);
+                let fields: Vec<String> = kvs
+                    .iter()
+                    .filter_map(|(k, v)| match k {
+                        Tla::Str(s) if s != "t__" => {
+                            let fname = s.strip_prefix("f_").unwrap_or(s);
+                            let fty = rec.and_then(|r| r.fields.iter().find(|f| f.name == fname)).map(|f| &f.ty);
+                            Some(format!("{fname}={}", python(t, v, fty.unwrap_or(&Type::Union(Vec::new())))))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                return format!("{cls}({})", fields.join(", "));
+            }
             format!(
                 "{{{}}}",
                 kvs.iter().map(|(k, v)| format!("{}: {}", python(t, k, &kt), python(t, v, &vt))).collect::<Vec<_>>().join(", ")
