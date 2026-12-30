@@ -1,6 +1,6 @@
 # Properties of plain code
 
-Design for the [roadmap](roadmap.md)'s item 2. Built: `always` over states and over steps.
+Design for the [roadmap](roadmap.md)'s item 2. Built: all but the constraints.
 [plain.md](plain.md) says what `check --plain` does today.
 
 ## How a module states one

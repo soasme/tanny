@@ -17,6 +17,7 @@ import argparse
 import ast
 import concurrent.futures
 import copy
+import dataclasses
 import enum
 import inspect
 import itertools
@@ -85,30 +86,171 @@ class Primed(ast.NodeTransformer):
         return self.generic_visit(node)
 
 
-def stated(source: str) -> dict[str, tuple[types.CodeType, bool]]:
-    """The predicates of the `always` lines in the `if TYPE_CHECKING:` blocks,
-    which running the module never reaches, and whether each is of steps."""
-    found = {}
+@dataclasses.dataclass
+class Stated:
+    """What the ``if TYPE_CHECKING:`` blocks state, which running the module
+    never reaches: each predicate compiled."""
+
+    always: dict = dataclasses.field(default_factory=dict)  # name: (predicate, of steps)
+    live: dict = dataclasses.field(default_factory=dict)  # name: (form, predicates)
+    fair: list = dataclasses.field(default_factory=list)  # (strong, action, args or None)
+
+    def __bool__(self) -> bool:
+        return bool(self.always or self.live or self.fair)
+
+    def names(self) -> set[str]:
+        return {*self.always, *self.live}
+
+
+def compiled(predicate: ast.expr) -> tuple[types.CodeType, bool]:
+    primed = Primed()
+    tree = ast.fix_missing_locations(ast.Expression(primed.visit(predicate)))
+    return compile(tree, "model.py", "eval"), primed.found
+
+
+def stated(source: str) -> Stated:
+    found = Stated()
     for node in ast.parse(source).body:
         if not (isinstance(node, ast.If) and "TYPE_CHECKING" in ast.unparse(node.test)):
             continue
         for line in node.body:
-            if isinstance(line, (ast.Import, ast.ImportFrom, ast.Pass)):
-                continue
             match line:
-                case ast.Assign(targets=[ast.Name(id=name)], value=ast.Call(func=ast.Name(id="always"), args=[predicate], keywords=[])):
-                    primed = Primed()
-                    tree = ast.fix_missing_locations(ast.Expression(primed.visit(predicate)))
-                    found[name] = compile(tree, "model.py", "eval"), primed.found
+                case ast.Import() | ast.ImportFrom() | ast.Pass():
+                    pass
+                case ast.Expr(ast.Call(ast.Name("fair" | "strong_fair" as op), [of], [])):
+                    match of:
+                        case ast.Name(action):
+                            found.fair.append((op == "strong_fair", action, None))
+                        case ast.Call(ast.Name(action), args, []):
+                            found.fair.append((op == "strong_fair", action, tuple(ast.literal_eval(a) for a in args)))
+                        case _:
+                            raise LookupError(f"not judged here: {ast.unparse(line)}")
+                case ast.Assign([ast.Name(name)], value):
+                    match value:
+                        case ast.Call(ast.Name("always"), [ast.Call(ast.Name("eventually"), [p], [])], []):
+                            found.live[name] = "infinitely often", [compiled(p)[0]]
+                        case ast.Call(ast.Name("eventually"), [ast.Call(ast.Name("always"), [p], [])], []):
+                            found.live[name] = "from some point on", [compiled(p)[0]]
+                        case ast.Call(ast.Name("eventually"), [p], []):
+                            found.live[name] = "some time", [compiled(p)[0]]
+                        case ast.Call(ast.Name("leads_to"), [p, q], []):
+                            found.live[name] = "leads to", [compiled(p)[0], compiled(q)[0]]
+                        case ast.Call(ast.Name("always"), [p], []):
+                            found.always[name] = compiled(p)
+                        case _:
+                            raise LookupError(f"not judged here: {ast.unparse(line)}")
                 case _:
                     raise LookupError(f"not judged here: {ast.unparse(line)}")
     return found
 
 
-def broken(module: dict, properties: dict, state: dict, after: dict | None = None) -> str | None:
+def components(nodes: set, edges: dict):
+    """The strongly connected components of the graph on ``nodes``."""
+    index: dict = {}
+    low: dict = {}
+    stack: list = []
+    on: set = set()
+    for root in nodes:
+        if root in index:
+            continue
+        todo = [(root, iter(edges[root]))]
+        index[root] = low[root] = len(index)
+        stack.append(root)
+        on.add(root)
+        while todo:
+            node, rest = todo[-1]
+            for _, after in rest:
+                if after not in nodes:
+                    continue
+                if after not in index:
+                    index[after] = low[after] = len(index)
+                    stack.append(after)
+                    on.add(after)
+                    todo.append((after, iter(edges[after])))
+                    break
+                if after in on:
+                    low[node] = min(low[node], index[after])
+            else:
+                todo.pop()
+                if todo:
+                    low[todo[-1][0]] = min(low[todo[-1][0]], low[node])
+                if low[node] == index[node]:
+                    part = set()
+                    while node not in part:
+                        part.add(stack.pop())
+                    on -= part
+                    yield part
+
+
+def fair_cycles(nodes: set, edges: dict, fair: list):
+    """The sets of states a fair behavior can stay in for ever, visiting each
+    again and again; one state alone is one, by stuttering."""
+    for part in components(nodes, edges):
+        refused = set()
+        for strong, action, args in fair:
+            made = lambda label: label[0] == action and (args is None or label[1] == args)
+            if any(made(label) and after in part for s in part for label, after in edges[s]):
+                continue
+            enabled = {s for s in part if any(made(label) for label, _ in edges[s])}
+            if strong:
+                refused |= enabled
+            elif enabled == part:
+                break
+        else:
+            if refused:
+                yield from fair_cycles(part - refused, edges, fair)
+            else:
+                yield part
+
+
+def reached(start: set, allowed: set, edges: dict) -> set:
+    seen = set(start)
+    todo = list(start)
+    while todo:
+        for _, after in edges[todo.pop()]:
+            if after in allowed and after not in seen:
+                seen.add(after)
+                todo.append(after)
+    return seen
+
+
+def holds_over_time(module: dict, properties: Stated, states: dict, edges: dict, initial) -> bool:
+    """Whether no fair behavior breaks a property over time."""
+
+    def where(predicate) -> set:
+        out = set()
+        for k, state in states.items():
+            module.update(copy.deepcopy(state))
+            try:
+                if eval(predicate, module):
+                    out.add(k)
+            except Exception as e:
+                # CPython has no verdict of a predicate that fails over time
+                raise LookupError(f"a predicate over time fails: {e!r}") from e
+        return out
+
+    for form, predicates in properties.live.values():
+        p = where(predicates[0])
+        not_p = states.keys() - p
+        if form == "some time":
+            region = reached({initial}, not_p, edges) if initial in not_p else set()
+            broken_by = any(fair_cycles(region, edges, properties.fair))
+        elif form == "infinitely often":
+            broken_by = any(fair_cycles(set(not_p), edges, properties.fair))
+        elif form == "from some point on":
+            broken_by = any(c & not_p for c in fair_cycles(set(states), edges, properties.fair))
+        else:
+            not_q = states.keys() - where(predicates[1])
+            broken_by = any(fair_cycles(reached(p & not_q, not_q, edges), edges, properties.fair))
+        if broken_by:
+            return False
+    return True
+
+
+def broken(module: dict, properties: Stated, state: dict, after: dict | None = None) -> str | None:
     """The kind of failure ``state`` is, or the step from it to ``after``, if
     it breaks a property."""
-    for predicate, of_steps in properties.values():
+    for predicate, of_steps in properties.always.values():
         if of_steps != (after is not None):
             continue
         module.update(copy.deepcopy(state))
@@ -123,10 +265,12 @@ def broken(module: dict, properties: dict, state: dict, after: dict | None = Non
     return None
 
 
-def explore_state(initial: dict, apply, calls: list, check=lambda state, after=None: None) -> tuple[str, str | None, int]:
+def explore_state(initial: dict, apply, calls: list, check=lambda state, after=None: None, over_time=None) -> tuple[str, str | None, int]:
     """BFS over (snapshot -> after) with `apply(state, f, args)`; `check` says
     what a state or a step breaks."""
     seen = {key(initial)}
+    states = {key(initial): initial}
+    edges: dict = {key(initial): []}
     # what is counted: sharing changes what a later step does, not the values
     values = {key(initial, False)}
     level, depth = [initial], 0
@@ -145,6 +289,8 @@ def explore_state(initial: dict, apply, calls: list, check=lambda state, after=N
                 except Exception:
                     return "FAIL", "runtime", depth
                 k = key(after)
+                if k != before:
+                    edges[before].append(((f.__name__, args), k))
                 if k != before and (why := check(state, after)):
                     return "FAIL", why, depth
                 if k != before and k not in seen:
@@ -153,9 +299,13 @@ def explore_state(initial: dict, apply, calls: list, check=lambda state, after=N
                     if why := check(after):
                         return "FAIL", why, depth
                     seen.add(k)
+                    states[k] = copy.deepcopy(after)
+                    edges[k] = []
                     values.add(key(after, False))
                     after_level.append(copy.deepcopy(after))
         level = after_level
+    if over_time and not over_time(states, edges, key(initial)):
+        return "FAIL", "property", 0
     return "PASS", None, len(values)
 
 
@@ -206,7 +356,8 @@ def explore_all(source: str, model_name: str = "model") -> dict[str, tuple[str, 
             f(*args)
             return {n: module[n] for n in data}
 
-        out[model_name] = explore_state(initial, apply_mod, fn_calls, lambda s, after=None: broken(module, properties, s, after))
+        out[model_name] = explore_state(initial, apply_mod, fn_calls, lambda s, after=None: broken(module, properties, s, after),
+                                        lambda *graph: holds_over_time(module, properties, *graph))
 
     for cls in classes:
         obj = cls()
@@ -247,10 +398,10 @@ def differs(exe: str, path: Path) -> tuple[str | None, str]:
     for got in report["verdicts"]:
         verdict, kind = got["verdict"], got["kind"]
         tanny = verdict + (f" {kind}" if kind else "")
-        if kind in BROKEN:
+        if kind in (*BROKEN, "property"):
             # which broke: a property the module states
             tanny += f" {got['name']}"
-            if got["name"] not in stated(path.read_text()):
+            if got["name"] not in stated(path.read_text()).names():
                 return f"{tanny} is not stated: {got['detail'][:600]}", tanny
         if verdict == "ERROR":
             if endless and kind == "timeout":
@@ -277,7 +428,8 @@ def differs(exe: str, path: Path) -> tuple[str | None, str]:
             return f"{got['model']}: {python} states, Tanny {got['detail']}", tanny
         # a trace lists the states reached: a call that fails reaches none, one
         # that breaks a property does
-        if ref == "FAIL" and len(got["trace"]) != n + (kind in BROKEN):
+        # a behavior over time is a lasso, of no one length
+        if ref == "FAIL" and kind != "property" and len(got["trace"]) != n + (kind in BROKEN):
             return f"{got['model']}: {python} steps, Tanny {len(got['trace'])}: {got['trace']}", tanny
         summary = tanny
     return None, summary
@@ -323,6 +475,9 @@ STEP_PROPERTIES = [
     "prime(who) is None or who is None or prime(who) == who",
     "prime(xs) != xs or prime(n) != n",
 ]
+# what a property over time asks of a state: none of it can fail
+MOMENTS = ["n >= 2", "n == 0", "n < 0", "flag", "not flag", "len(xs) >= 1", "not xs", "len(s) == 2", "len(ys) == 1", "who is None", "who == 0"]
+OVER_TIME = ["eventually({})", "always(eventually({}))", "eventually(always({}))", "leads_to({}, {})"]
 HAZARDS = ["zs = xs", "xs.append(0)", "s.add(1)", "for i in (1,):\n    n = i", "if True:\n    flag = True", "del flag", "n = 1", "zs = ys"]
 
 
@@ -375,6 +530,16 @@ def module_of(rng: random.Random) -> str:
         checks = [rng.choice(rng.choice([p for p in pools if p])) for _ in range(rng.randint(1, 2))]
         out += ["if TYPE_CHECKING:", "    from tanny import always, prime", ""]
         out += [f"    p{i} = always({c})" for i, c in enumerate(checks)]
+        moments = [m for m in MOMENTS if ok(m)]
+        if rng.random() < 0.5:
+            out.insert(-len(checks), "    from tanny import eventually, fair, leads_to, strong_fair")
+            form = rng.choice(OVER_TIME)
+            out.append(f"    q = {form.format(rng.choice(moments), rng.choice(moments))}")
+            for i in range(written.count("def act")):
+                if rng.random() < 0.7:
+                    op = rng.choice(["fair", "fair", "strong_fair"])
+                    of = rng.choice([f"act{i}", f"act{i}", f"act{i}(0)", f"act{i}(1)"])
+                    out.append(f"    {op}({of})")
         out.append("")
     return "\n".join(out)
 
@@ -486,7 +651,10 @@ def main() -> int:
     few = [v for v in ("PASS", "FAIL") if sum(n for k, n in tally.items() if k.startswith(v)) < args.runs // 10]
     if sum(n for k, n in tally.items() if k.startswith("ERROR")) > args.runs // 4:
         few.append("real checks")
-    for v, floor in (("PASS", 50), ("FAIL invariant", 100), ("FAIL action-invariant", 100)):
+    over_time = [got for source, got in zip(sources, (g for _, g in results)) if "    q = " in source]
+    if sum(got.startswith("PASS") for got in over_time) < args.runs // 200:
+        few.append("PASS with a property over time")
+    for v, floor in (("PASS", 50), ("FAIL invariant", 100), ("FAIL action-invariant", 100), ("FAIL property", 100)):
         if sum(got.startswith(v) for got in with_property) < args.runs // floor:
             few.append(f"{v} with a property")
     if few:

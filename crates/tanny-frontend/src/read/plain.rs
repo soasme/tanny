@@ -1,7 +1,7 @@
 //! A module without Temporal Typing as a specification (docs/plain.md): its
 //! module variables are the state, its functions that use them the actions.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ruff_python_ast::visitor::transformer::{Transformer, walk_expr as transform_expr, walk_stmt as transform_stmt};
 use ruff_python_ast::visitor::{Visitor, walk_comprehension, walk_expr, walk_stmt};
@@ -1114,7 +1114,13 @@ impl Reader {
         }
         let taken = binds.iter().map(|b| b.0.as_str()).collect();
         let classed = classes.iter().map(|c| c.name.id.as_str()).collect();
-        let against = properties::Module { bound: taken, state: &state, actions: &actions, classes: classed };
+        let values = |action: &str, p: &Param| {
+            let key = format!("{name}.{action}.{}", p.name);
+            domains.iter().find(|d| d.0 == key).map_or(&[][..], |d| &d.1[..])
+        };
+        let calls: BTreeMap<&str, Vec<&[Value]>> =
+            spec.actions.iter().map(|a| (a.name.as_str(), a.params.iter().map(|p| values(&a.name, p)).collect())).collect();
+        let against = properties::Module { bound: taken, state: &state, actions: &actions, classes: classed, calls };
         spec.clauses = self.properties(file, &blocks, &against, &mut refusals);
         let has_module = classes.is_empty()
             || !blocks.is_empty()
@@ -1143,13 +1149,17 @@ impl Reader {
             let at = self.loc(file, range.start());
             self.diag(code, at, message, unit.clone());
         }
+        let checked =
+            |kinds: &[ClauseKind]| spec.clauses.iter().filter(|c| kinds.contains(&c.kind)).map(|c| c.name.clone()).collect::<Vec<_>>();
+        let invariants = checked(&[ClauseKind::Invariant, ClauseKind::ActionInvariant]);
+        let properties = checked(&[ClauseKind::Property]);
         self.program.models.push(Model {
             name: name.clone(),
             loc: loc.clone(),
             unit: Some(Unit::Spec(module.clone())),
             actions: spec.actions.iter().map(|a| a.name.clone()).collect(),
-            invariants: spec.clauses.iter().map(|c| c.name.clone()).collect(),
-            properties: Vec::new(),
+            invariants,
+            properties,
             constants: Vec::new(),
             symmetry: Vec::new(),
             domains,
