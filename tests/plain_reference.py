@@ -58,6 +58,12 @@ def encode(v, seen: dict[int, int] | None):
         if id(v) in seen:
             return ("ref", seen[id(v)])
         seen[id(v)] = len(seen)
+    if hasattr(v, "__dict__") and not isinstance(v, (type, types.ModuleType, enum.Enum)):
+        if seen is not None:
+            if id(v) in seen:
+                return ("ref", seen[id(v)])
+            seen[id(v)] = len(seen)
+        return ("obj", type(v).__name__, encode(v.__dict__, seen))
     if isinstance(v, dict):
         return ("dict", tuple(sorted(((encode(k, seen), encode(x, seen)) for k, x in v.items()), key=repr)))
     if isinstance(v, (set, frozenset)):
@@ -82,6 +88,9 @@ class Primed(ast.NodeTransformer):
             case ast.Call(func=ast.Name(id="prime"), args=[ast.Name(id=x)], keywords=[]):
                 self.found = True
                 return ast.Subscript(ast.Name("__after__", ast.Load()), ast.Constant(x), ast.Load())
+            case ast.Call(func=ast.Name(id="prime"), args=[ast.Attribute(value=ast.Name(id=o), attr=a)], keywords=[]):
+                self.found = True
+                return ast.Attribute(ast.Subscript(ast.Name("__after__", ast.Load()), ast.Constant(o), ast.Load()), a, ast.Load())
         return self.generic_visit(node)
 
 
@@ -197,8 +206,12 @@ def explore_all(source: str, model_name: str = "model") -> dict[str, tuple[str, 
 
     # as imported: exploring the module's functions changes it
     imported = copy.deepcopy({n: module[n] for n in data})
+    instantiated = {
+        type(module[n]) for n in data
+        if hasattr(module[n], "__dict__") and not isinstance(module[n], (type, types.ModuleType, enum.Enum))
+    }
     out: dict[str, tuple[str, str | None, int]] = {}
-    if not classes or fn_calls or properties:
+    if not classes or fn_calls or properties or instantiated:
         initial = copy.deepcopy({n: module[n] for n in data})
 
         def apply_mod(state, f, args):
@@ -209,6 +222,9 @@ def explore_all(source: str, model_name: str = "model") -> dict[str, tuple[str, 
         out[model_name] = explore_state(initial, apply_mod, fn_calls, lambda s, after=None: broken(module, properties, s, after))
 
     for cls in classes:
+        has_public = any(not n.startswith("_") for n, _ in inspect.getmembers(cls, predicate=inspect.isfunction))
+        if cls in instantiated and not has_public:
+            continue
         obj = cls()
         # snapshot module data alongside instance attrs so unguarded global writes show up
         initial = copy.deepcopy({"__mod__": imported, "__self__": dict(obj.__dict__)})
@@ -254,11 +270,13 @@ def differs(exe: str, path: Path) -> tuple[str | None, str]:
                 return f"{tanny} is not stated: {got['detail'][:600]}", tanny
         if verdict == "ERROR":
             if endless and kind == "timeout":
-                summary = "endless"
+                if not summary or got["model"] == path.stem:
+                    summary = "endless"
                 continue
             why = re.sub(r"^.*?\.py:\d+:(\d+:)? *", "", got["detail"].splitlines()[0])
             why = re.sub(r"\b(xs|ys|zs|t|s|n|flag|who|act\d)\b", "_", why)
-            summary = f"{tanny}: {why[:110]}"
+            if not summary or not summary.startswith(("FAIL", "ERROR")):
+                summary = f"{tanny}: {why[:110]}"
             if kind in REFUSALS:
                 continue
             return f"{tanny}: {got['detail'][:600]}", tanny
@@ -268,7 +286,8 @@ def differs(exe: str, path: Path) -> tuple[str | None, str]:
         if why == "endless":
             if verdict == "PASS" and int(got["detail"].split(" states")[0]) < n:
                 return f"Python had {n} states and more, Tanny {got['detail']}", "endless"
-            summary = "endless"
+            if not summary:
+                summary = "endless"
             continue
         python = f"Python {ref}{f' {why}' if why else ''} at {n}"
         if ref != verdict:
@@ -279,7 +298,8 @@ def differs(exe: str, path: Path) -> tuple[str | None, str]:
         # that breaks a property does
         if ref == "FAIL" and len(got["trace"]) != n + (kind in BROKEN):
             return f"{got['model']}: {python} steps, Tanny {len(got['trace'])}: {got['trace']}", tanny
-        summary = tanny
+        if got["model"] == path.stem or not summary or (verdict == "FAIL" and not summary.startswith("FAIL")):
+            summary = tanny
     return None, summary
 
 
@@ -448,6 +468,79 @@ def class_of(rng: random.Random) -> str:
     return "\n".join(lines)
 
 
+def object_module_of(rng: random.Random) -> str:
+    """A random plain module with a module-level object (`bank = Box()`),
+    method calls, direct field access, properties, and occasional hazards."""
+    lines = ["from typing import TYPE_CHECKING, Literal", "", "class Box:"]
+    lines.append("    LIMIT = 2")
+    with_xs = rng.random() < 0.5
+    with_flag = rng.random() < 0.5
+    lines += ["", "    def __init__(self):", "        self.n = 0"]
+    if with_xs:
+        lines.append("        self.xs: list[int] = []")
+    if with_flag:
+        lines.append("        self.flag = False")
+    lines += ["", "    def _val(self) -> int:", "        return self.n"]
+    has_add = rng.random() < 0.8
+    if has_add:
+        lines += ["", "    def add(self, k: Literal[0, 1]):"]
+        if rng.random() < 0.7:
+            lines += ["        if self.n >= self.LIMIT:", "            return"]
+        lines.append("        self.n += k")
+    if with_xs:
+        lines += ["", "    def push(self, k: Literal[0, 1]):"]
+        lines += ["        if len(self.xs) >= self.LIMIT:", "            return"]
+        lines.append("        self.xs.append(k)")
+    lines += ["", "", "bank = Box()", ""]
+    with_count = rng.random() < 0.5
+    if with_count:
+        lines += ["count = 0", ""]
+    for i in range(rng.randint(1, 3)):
+        body = []
+        if with_count and rng.random() < 0.4:
+            body.append("global count")
+        if rng.random() < 0.02:
+            body.append("other = bank")
+        elif rng.random() < 0.02 and with_xs:
+            body += ["ys = bank.xs", "ys.append(k)"]
+        elif rng.random() < 0.02:
+            body.append("bank.extra = k")
+        elif has_add and rng.random() < 0.65:
+            body.append("bank.add(k)")
+            if with_count and rng.random() < 0.5:
+                body += ["if count < 2:", "    count += 1"]
+        elif with_xs and rng.random() < 0.6:
+            choice = rng.choice(["bank.push(k)", "bank.xs.pop()", "bank.xs.remove(k)"])
+            body.append(choice)
+        elif with_flag and rng.random() < 0.5:
+            body.append("bank.flag = not bank.flag")
+        else:
+            body += ["if bank.n < bank.LIMIT:", "    bank.n += k"]
+        if rng.random() < 0.35:
+            body.append(rng.choice(["assert bank.n <= bank.LIMIT", "assert bank._val() >= 0"]))
+        text = "\n    ".join(body)
+        lines += [f"def act{i}(k: Literal[0, 1]):", f"    {text}", ""]
+    if rng.random() < 0.8:
+        props = [
+            "bank.n <= bank.LIMIT",
+            "bank.n <= 1",
+            "bank._val() >= 0",
+            "prime(bank.n) >= bank.n",
+            "prime(bank.n) <= bank.n + 1",
+        ]
+        if with_xs:
+            props += ["len(bank.xs) <= bank.LIMIT", "len(prime(bank.xs)) <= len(bank.xs) + 1"]
+        if with_flag:
+            props += ["bank.flag or not bank.flag"]
+        if has_add and rng.random() < 0.03:
+            props = ["bank.add(0) is None"]
+        lines += ["if TYPE_CHECKING:", "    from tanny import always, prime", ""]
+        for i, p in enumerate(rng.sample(props, min(len(props), rng.randint(1, 2)))):
+            lines.append(f"    p{i} = always({p})")
+        lines.append("")
+    return "\n".join(lines)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("tanny")
@@ -466,7 +559,7 @@ def main() -> int:
     rng = random.Random(args.seed)
     tally: dict[str, int] = {}
     with tempfile.TemporaryDirectory() as tmp:
-        sources = [class_of(rng) if rng.random() < 0.5 else module_of(rng) for _ in range(args.runs)]
+        sources = [rng.choice((module_of, class_of, object_module_of))(rng) for _ in range(args.runs)]
         paths = [Path(tmp) / str(i) / "model.py" for i in range(args.runs)]
         for path, source in zip(paths, sources):
             path.parent.mkdir()

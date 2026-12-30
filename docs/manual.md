@@ -426,9 +426,14 @@ and is of every step: `FAIL action-invariant`. The block never runs.
   attributes set in `__init__(self)` are state, immutable class attributes
   are constants, public methods are actions, and private `_` methods are pure
   helpers. Class methods may not touch module state.
-- A module binds names to values written out, defines functions and plain
-  classes, and imports. Anything else it runs at import is `unsupported`, as
-  are imports of your own modules, module objects, `Enum`, inheritance,
+- Module objects (`bank = Bank()`) of a plain class defined earlier in the
+  module expand each `__init__` attribute into module state. Module functions
+  and `always(...)` properties may read `bank.attr` (and `prime(bank.attr)`
+  in step properties) and call pure `bank._helper(...)` methods; calling a
+  state-changing method in a property is refused.
+- A module binds names to values written out or plain class objects, defines
+  functions and plain classes, and imports. Anything else it runs at import
+  is `unsupported`, as are imports of your own modules, `Enum`, inheritance,
   decorators, and a function that reaches names by `globals()`, `exec` or
   `setattr`.
 - A list, set or dict that two names share is refused, as everywhere.
