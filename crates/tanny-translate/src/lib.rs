@@ -454,7 +454,8 @@ impl<'p> T<'p> {
         cx.fairness = kind == Pred::Fairness;
         cx.temporal = matches!(kind, Pred::Temporal | Pred::Fairness);
         cx.chooses = matches!(kind, Pred::Init | Pred::Next);
-        cx.step = matches!(kind, Pred::Step | Pred::Next | Pred::Temporal | Pred::Fairness);
+        // no formula of TLA⁺ holds a bare step, so a Property has no prime
+        cx.step = matches!(kind, Pred::Step | Pred::Next | Pred::Fairness);
         let rest = if state_first {
             cx.state = l.params.first().cloned();
             &l.params[1.min(l.params.len())..]

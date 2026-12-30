@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Refuse `prime` and `unchanged` in a `Property`, as `Property(lambda s: unchanged(s.x))`, as `level-error`: it was `ERROR internal`. Use `ActionInvariant` for what every step keeps.
 - Fixed: wrong `PASS` of `tanny check --plain`, in Tanny 0.14.1: it read what `if TYPE_CHECKING:` and `try: ... except ImportError:` hold as the module's own, so a name Python never binds had a value. A `try` when the module is imported is now `unsupported`, as is a `TYPE_CHECKING` block that holds more than imports.
 - `tanny check --plain` checks a function that assigns a module's name without `global`: the name is the function's own, as in Python, and reading it first is an error. It was `unsupported` ([#39](https://github.com/soasme/tanny/issues/39)).
 
