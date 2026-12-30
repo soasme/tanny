@@ -46,10 +46,12 @@ Each case that fails is written to .obj/fuzz/, with what differed;
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import random
 import re
+import resource
 import subprocess
 import sys
 import tempfile
@@ -70,6 +72,7 @@ OUT = ROOT / ".obj/fuzz"
 TIMEOUT = 60
 TLC_TIMEOUT = 600  # TLC with one worker, a JVM started for each case
 READ_TIMEOUT = 10  # what temporal-typing's front-end reads in well under a second
+REFERENCE_BYTES = 3 << 30  # what one case's reference may address
 REFUSALS = {"unsupported", "bad-arity", "unknown-name", "bad-write", "missing-domain", "vacuous", "level-error"}
 
 
@@ -147,13 +150,32 @@ def validated(exe: str, path: Path, model: str, got: dict, tally: Counter[str]) 
     return f"tanny's FAIL {got.get('kind')} trace is no behavior of the model by --trace: {found[:600]}"
 
 
+@contextlib.contextmanager
+def capped():
+    """A case whose values grow without end raises MemoryError here, instead of
+    taking the machine with it. Linux only: macOS has no such limit."""
+    if sys.platform != "linux":
+        yield
+        return
+    soft, hard = resource.getrlimit(resource.RLIMIT_AS)
+    resource.setrlimit(resource.RLIMIT_AS, (REFERENCE_BYTES, hard))
+    try:
+        yield
+    finally:
+        resource.setrlimit(resource.RLIMIT_AS, (soft, hard))  # tanny is not capped
+
+
 def judge(exe: str, path: Path, tally: Counter[str], model: str = "model") -> str | None:
     """What differs between tanny and the reference on ``path``, if anything;
     and, of a FAIL, whether its trace is a behavior of the model."""
     try:
-        ref = reference.check(path, model)
+        with capped():
+            ref = reference.check(path, model)
     except reference.Skip as s:
         tally[f"skipped: {s}"] += 1
+        return None
+    except MemoryError:
+        tally["skipped: out of memory"] += 1
         return None
     got = tanny(exe, path, model)
     why = compare(ref, got)

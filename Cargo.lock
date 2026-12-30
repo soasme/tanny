@@ -1251,7 +1251,7 @@ dependencies = [
 
 [[package]]
 name = "tanny"
-version = "0.15.0"
+version = "0.15.1"
 dependencies = [
  "clap",
  "dashu-int 0.6.4",
@@ -1272,7 +1272,7 @@ dependencies = [
 
 [[package]]
 name = "tanny-cli"
-version = "0.15.0"
+version = "0.15.1"
 dependencies = [
  "clap",
  "serde",
@@ -1281,7 +1281,7 @@ dependencies = [
 
 [[package]]
 name = "tanny-frontend"
-version = "0.15.0"
+version = "0.15.1"
 dependencies = [
  "ruff_python_ast",
  "ruff_python_parser",
@@ -1291,7 +1291,7 @@ dependencies = [
 
 [[package]]
 name = "tanny-ir"
-version = "0.15.0"
+version = "0.15.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -1300,7 +1300,7 @@ dependencies = [
 
 [[package]]
 name = "tanny-translate"
-version = "0.15.0"
+version = "0.15.1"
 dependencies = [
  "ruff_python_ast",
  "ruff_text_size",
