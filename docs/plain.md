@@ -65,9 +65,20 @@ annotation in `__init__`, a bare class-body annotation, or its initial
 value), immutable class attributes are constants, public methods are actions,
 and private `_` methods are pure helpers. A class method may not touch module
 state, call another public method, use `self` except as `self.name`, or write
-an attribute `__init__` did not set. `Enum`s, inheritance, decorators, dunder
-methods other than `__init__`, and module objects as `bank = Bank()` are not
-read yet: each is `ERROR unsupported`.
+an attribute `__init__` did not set.
+
+Module-level objects bound once as `bank = Bank()` (or `bank: Bank = Bank()`)
+of a plain class defined earlier in the module contribute one state variable
+per `__init__` attribute, one constant per immutable class attribute, and
+their private `_` helpers. Module functions may read or write `bank.attr`,
+call pure helpers `bank._helper(...)`, and call mutating methods
+`bank.method(...)` as statements (with early `if cond: return` guards
+supported in non-tail calls). Aliasing or rebinding a module object, using
+it bare, calling a mutating method as an expression, or discarding a return
+value is `ERROR unsupported`. So is a call of a method that has keyword-only
+parameters, reads a module name that the calling function binds too, or has
+local variables and is called in a loop. `Enum`s, inheritance, decorators, and dunder
+methods other than `__init__` are not read yet: each is `ERROR unsupported`.
 
 `--plain` is asked for, not guessed: a module with no `Model(...)` is
 checked today as having nothing to check, and helper modules are many.
@@ -87,13 +98,16 @@ if TYPE_CHECKING:
 ```
 
 `P` of `name = always(P)` is an expression over the module's state,
-constants and helpers. A state reached where it fails is `FAIL invariant`,
+constants, helpers, and any module object's fields (`bank.balance`) or pure
+helpers (`bank._total()`). A state reached where it fails is `FAIL invariant`,
 with the calls that lead there, none if it is the initial state. A predicate
-that calls an action, changes a value or binds a state's name inside it is
+that calls an action or a state-changing method (`bank.deposit(...)`),
+changes a value or binds a state's or object's name inside it is
 refused, as is any other line in the block: nothing there is skipped.
 
-With `prime` imported there too, `P` may read `prime(x)`, the value of the
-state variable `x` after a step:
+With `prime` imported there too, `P` may read `prime(x)` or
+`prime(bank.balance)`, the value of a state variable or object field after
+a step:
 
 ```python
     by_one = always(prime(free) - free in (-1, 1))

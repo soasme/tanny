@@ -1,7 +1,7 @@
 //! The properties a plain module states, in an `if TYPE_CHECKING:` block that
 //! never runs (docs/plain-properties.md).
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use super::*;
 use crate::SOME;
@@ -20,12 +20,21 @@ pub(super) fn from_tanny(s: &Stmt) -> bool {
     matches!(s, Stmt::ImportFrom(i) if i.level == 0 && i.module.as_ref().is_some_and(|m| m.id.as_str() == "tanny"))
 }
 
+/// What a module-level object exposes to a property predicate.
+pub(super) struct ObjectProps {
+    pub(super) attrs: BTreeMap<String, String>,
+    pub(super) consts: BTreeMap<String, String>,
+    pub(super) ops: BTreeMap<String, String>,
+    pub(super) methods: BTreeSet<String>,
+}
+
 /// What the module has that a property is read against.
 pub(super) struct Module<'a> {
     pub(super) bound: BTreeSet<&'a str>,
     pub(super) state: &'a BTreeSet<String>,
     pub(super) actions: &'a BTreeSet<String>,
     pub(super) classes: BTreeSet<&'a str>,
+    pub(super) objects: &'a BTreeMap<String, ObjectProps>,
     /// Each action's parameters' values, in order.
     pub(super) calls: BTreeMap<&'a str, Vec<&'a [Value]>>,
 }
@@ -215,9 +224,22 @@ impl Reader {
     }
 }
 
-/// Each `prime(x)` of a state variable's name as `PRIME`'s.
+fn self_attr(name: &str, range: TextRange, ctx: ast::ExprContext) -> Expr {
+    let this = ast::ExprName { id: "self".into(), ctx: ast::ExprContext::Load, range, node_index: Default::default() };
+    Expr::Attribute(ast::ExprAttribute {
+        value: Box::new(Expr::Name(this)),
+        attr: ast::Identifier::new(name.to_string(), range),
+        ctx,
+        range,
+        node_index: Default::default(),
+    })
+}
+
+/// Each `prime(x)` of a state variable or `prime(obj.attr)` of an object's
+/// state attribute as `PRIME`'s.
 struct Primes<'a> {
     state: &'a BTreeSet<String>,
+    objects: &'a BTreeMap<String, ObjectProps>,
     found: Cell<bool>,
 }
 
@@ -225,14 +247,113 @@ impl Transformer for Primes<'_> {
     fn visit_expr(&self, e: &mut Expr) {
         if let Expr::Call(c) = e
             && c.arguments.keywords.is_empty()
-            && let [Expr::Name(x)] = &*c.arguments.args
-            && self.state.contains(x.id.as_str())
-            && let Expr::Name(f) = &mut *c.func
+            && let [arg] = &mut *c.arguments.args
+            && let Expr::Name(f) = &*c.func
             && f.id.as_str() == "prime"
         {
-            f.id = spelled("prime").into();
-            self.found.set(true);
-            return;
+            match arg {
+                Expr::Name(x) if self.state.contains(x.id.as_str()) => {
+                    if let Expr::Name(f) = &mut *c.func {
+                        f.id = spelled("prime").into();
+                    }
+                    self.found.set(true);
+                    return;
+                }
+                Expr::Attribute(a)
+                    if let Expr::Name(o) = &*a.value
+                        && let Some(info) = self.objects.get(o.id.as_str())
+                        && let Some(mangled) = info.attrs.get(a.attr.id.as_str()) =>
+                {
+                    *arg = self_attr(mangled, a.range, a.ctx);
+                    if let Expr::Name(f) = &mut *c.func {
+                        f.id = spelled("prime").into();
+                    }
+                    self.found.set(true);
+                    return;
+                }
+                _ => {}
+            }
+        }
+        transform_expr(self, e);
+    }
+}
+
+/// Rewrite object field reads and pure helper calls in a property predicate,
+/// failing closed on state-changing methods, bare object references, or
+/// unknown attributes.
+struct ObjPropsRewrite<'a> {
+    objects: &'a BTreeMap<String, ObjectProps>,
+    error: RefCell<Option<String>>,
+}
+
+impl ObjPropsRewrite<'_> {
+    fn fail(&self, message: String) {
+        let mut err = self.error.borrow_mut();
+        if err.is_none() {
+            *err = Some(message);
+        }
+    }
+}
+
+impl Transformer for ObjPropsRewrite<'_> {
+    fn visit_expr(&self, e: &mut Expr) {
+        match e {
+            Expr::Call(c) => {
+                if let Expr::Attribute(a) = &*c.func
+                    && let Expr::Name(o) = &*a.value
+                    && let Some(info) = self.objects.get(o.id.as_str())
+                {
+                    let obj = o.id.as_str();
+                    let attr = a.attr.id.as_str();
+                    if let Some(op_name) = info.ops.get(attr) {
+                        for arg in &mut c.arguments.args {
+                            self.visit_expr(arg);
+                        }
+                        for kw in &mut c.arguments.keywords {
+                            self.visit_expr(&mut kw.value);
+                        }
+                        *c.func = self_attr(op_name, a.range, a.ctx);
+                        return;
+                    }
+                    if info.methods.contains(attr) {
+                        self.fail(format!("it calls {obj}.{attr}, a method that changes state"));
+                        return;
+                    }
+                    if info.attrs.contains_key(attr) || info.consts.contains_key(attr) {
+                        self.fail(format!("{obj}.{attr} is not callable"));
+                        return;
+                    }
+                    self.fail(format!("{obj} has no attribute {attr}"));
+                    return;
+                }
+            }
+            Expr::Attribute(a) => {
+                if let Expr::Name(o) = &*a.value
+                    && let Some(info) = self.objects.get(o.id.as_str())
+                {
+                    let obj = o.id.as_str();
+                    let attr = a.attr.id.as_str();
+                    if let Some(mangled) = info.attrs.get(attr).or_else(|| info.consts.get(attr)) {
+                        *e = self_attr(mangled, a.range, a.ctx);
+                        return;
+                    }
+                    if info.methods.contains(attr) {
+                        self.fail(format!("it references {obj}.{attr}, a method that changes state"));
+                        return;
+                    }
+                    if info.ops.contains_key(attr) {
+                        self.fail(format!("{obj}.{attr} is a helper; call it as {obj}.{attr}(...)"));
+                        return;
+                    }
+                    self.fail(format!("{obj} has no attribute {attr}"));
+                    return;
+                }
+            }
+            Expr::Name(n) if self.objects.contains_key(n.id.as_str()) => {
+                self.fail(format!("{} is only used as {}.name", n.id, n.id));
+                return;
+            }
+            _ => {}
         }
         transform_expr(self, e);
     }
@@ -255,14 +376,13 @@ fn predicate_of(e: &Expr, module: &Module, prime: bool) -> Result<(Expr, ClauseK
     if let Some(n) = uses.named.iter().find(|n| module.actions.contains(*n)) {
         return Err(format!("it calls {n}, an action"));
     }
-    // a module has no objects of its classes yet: one made here is no state
     if let Some(n) = uses.named.iter().find(|n| module.classes.contains(n.as_str())) {
         return Err(format!("{n} is a class: a property is of the module's variables"));
     }
     if uses.named.contains("self") {
         return Err("name it other than self".into());
     }
-    if let Some(n) = uses.inner.iter().find(|n| module.state.contains(*n)) {
+    if let Some(n) = uses.inner.iter().find(|n| module.state.contains(*n) || module.objects.contains_key(*n)) {
         return Err(format!("it binds {n}, a state variable's name, inside it"));
     }
     let mut body = e.clone();
@@ -271,7 +391,7 @@ fn predicate_of(e: &Expr, module: &Module, prime: bool) -> Result<(Expr, ClauseK
         if !prime || module.bound.contains("prime") || uses.inner.contains("prime") {
             return Err("prime is the one imported from tanny, and no other".into());
         }
-        let primes = Primes { state: module.state, found: Cell::new(false) };
+        let primes = Primes { state: module.state, objects: module.objects, found: Cell::new(false) };
         primes.visit_expr(&mut body);
         let mut left = Uses::default();
         left.visit_expr(&body);
@@ -279,6 +399,11 @@ fn predicate_of(e: &Expr, module: &Module, prime: bool) -> Result<(Expr, ClauseK
             return Err("prime is of one state variable's name, as prime(x): what no function changes has no next value".into());
         }
         kind = ClauseKind::ActionInvariant;
+    }
+    let obj_rewrite = ObjPropsRewrite { objects: module.objects, error: RefCell::new(None) };
+    obj_rewrite.visit_expr(&mut body);
+    if let Some(err) = obj_rewrite.error.into_inner() {
+        return Err(err);
     }
     AsMethod { state: module.state }.visit_expr(&mut body);
     Ok((body, kind))

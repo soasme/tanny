@@ -276,6 +276,575 @@ fn plain_bases(c: &ast::StmtClassDef) -> bool {
     }
 }
 
+/// A class method preserved so module objects can inline calls to it.
+struct PlainMethod {
+    name: String,
+    params: Vec<String>,
+    locals: BTreeSet<String>,
+    body: Vec<Stmt>,
+    self_written: BTreeSet<String>,
+    has_return_value: bool,
+    /// Names it takes from the module, which a caller's own must not hide.
+    free: BTreeSet<String>,
+    keyword_only: bool,
+}
+
+/// Parsed structure of a plain class, shared by standalone class models and
+/// module-level object instances (`bank = Bank()`).
+struct PlainClass {
+    name: String,
+    qualname: String,
+    loc: Loc,
+    range: TextRange,
+    variables: Vec<Field>,
+    constants: Vec<Field>,
+    model_consts: Vec<(String, Value)>,
+    operators: Vec<Operator>,
+    actions: Vec<Action>,
+    domains: Vec<(String, Vec<Value>)>,
+    raw_methods: Vec<PlainMethod>,
+    has_public_methods: bool,
+    structural_refusals: Vec<(TextRange, &'static str, String)>,
+    standalone_refusals: Vec<(TextRange, &'static str, String)>,
+}
+
+/// Mangled names for one module-level object instance (`obj = Cls()`).
+struct ObjectInfo {
+    attrs: BTreeMap<String, String>,
+    consts: BTreeMap<String, String>,
+    ops: BTreeMap<String, String>,
+    methods: BTreeMap<String, usize>,
+    cls_idx: usize,
+}
+
+fn fresh_name(taken: &mut BTreeSet<String>, base: String) -> String {
+    let mut name = base.clone();
+    let mut i = 1;
+    while !taken.insert(name.clone()) {
+        name = format!("{base}_{i}");
+        i += 1;
+    }
+    name
+}
+
+fn ctor_call(e: &Expr, defined_classes: &BTreeSet<String>) -> Option<String> {
+    let Expr::Call(c) = e else { return None };
+    if !c.arguments.is_empty() {
+        return None;
+    }
+    let Expr::Name(n) = &*c.func else { return None };
+    defined_classes.contains(n.id.as_str()).then(|| n.id.to_string())
+}
+
+fn make_self_attr(name: &str, range: TextRange, ctx: ast::ExprContext) -> Expr {
+    let this = ast::ExprName { id: "self".into(), ctx: ast::ExprContext::Load, range, node_index: Default::default() };
+    Expr::Attribute(ast::ExprAttribute {
+        value: Box::new(Expr::Name(this)),
+        attr: ast::Identifier::new(name.to_string(), range),
+        ctx,
+        range,
+        node_index: Default::default(),
+    })
+}
+
+fn has_return_value(body: &[Stmt]) -> bool {
+    struct V(bool);
+    impl<'a> Visitor<'a> for V {
+        fn visit_stmt(&mut self, s: &'a Stmt) {
+            if let Stmt::Return(r) = s
+                && r.value.is_some()
+            {
+                self.0 = true;
+            }
+            if !matches!(s, Stmt::FunctionDef(_) | Stmt::ClassDef(_)) {
+                walk_stmt(self, s);
+            }
+        }
+    }
+    let mut v = V(false);
+    v.visit_body(body);
+    v.0
+}
+
+fn has_any_return(body: &[Stmt]) -> bool {
+    struct V(bool);
+    impl<'a> Visitor<'a> for V {
+        fn visit_stmt(&mut self, s: &'a Stmt) {
+            if matches!(s, Stmt::Return(_)) {
+                self.0 = true;
+            }
+            if !matches!(s, Stmt::FunctionDef(_) | Stmt::ClassDef(_)) {
+                walk_stmt(self, s);
+            }
+        }
+    }
+    let mut v = V(false);
+    v.visit_body(body);
+    v.0
+}
+
+/// Convert leading `if cond: return` guards into nested `if not (cond): rest`.
+fn guard_to_if(stmts: &[Stmt]) -> Option<Vec<Stmt>> {
+    let Some((first, rest)) = stmts.split_first() else { return Some(Vec::new()) };
+    if let Stmt::If(i) = first
+        && i.elif_else_clauses.is_empty()
+        && matches!(&i.body[..], [Stmt::Return(r)] if r.value.is_none())
+    {
+        if has_any_return(std::slice::from_ref(first)) && matches!(&*i.test, Expr::Named(_)) {
+            return None;
+        }
+        let body = guard_to_if(rest)?;
+        if body.is_empty() {
+            // keep the test evaluated in case it can fail at runtime
+            return Some(vec![Stmt::If(ast::StmtIf {
+                test: i.test.clone(),
+                body: vec![Stmt::Pass(ast::StmtPass { range: i.range, node_index: Default::default() })].into(),
+                elif_else_clauses: Vec::new(),
+                range: i.range,
+                node_index: Default::default(),
+            })]);
+        }
+        let neg = Expr::UnaryOp(ast::ExprUnaryOp {
+            op: ast::UnaryOp::Not,
+            operand: i.test.clone(),
+            range: i.test.range(),
+            node_index: Default::default(),
+        });
+        return Some(vec![Stmt::If(ast::StmtIf {
+            test: Box::new(neg),
+            body: body.into(),
+            elif_else_clauses: Vec::new(),
+            range: i.range,
+            node_index: Default::default(),
+        })]);
+    }
+    if has_any_return(std::slice::from_ref(first)) {
+        return None;
+    }
+    let mut out = vec![first.clone()];
+    out.extend(guard_to_if(rest)?);
+    Some(out)
+}
+
+/// Rewrite `self.<attr>` and `self.<helper>(...)` using an object's mangled names.
+struct RewriteSelf<'a> {
+    attrs: &'a BTreeMap<String, String>,
+    consts: &'a BTreeMap<String, String>,
+    ops: &'a BTreeMap<String, String>,
+}
+
+impl Transformer for RewriteSelf<'_> {
+    fn visit_stmt(&self, s: &mut Stmt) {
+        if let Stmt::Raise(r) = s {
+            let no = Expr::BooleanLiteral(ast::ExprBooleanLiteral { value: false, range: r.range, node_index: Default::default() });
+            *s = Stmt::Assert(ast::StmtAssert { test: Box::new(no), msg: None, range: r.range, node_index: Default::default() });
+            return;
+        }
+        transform_stmt(self, s);
+    }
+
+    fn visit_expr(&self, e: &mut Expr) {
+        match e {
+            Expr::Call(c) => {
+                if let Expr::Attribute(a) = &*c.func
+                    && is_self(&a.value)
+                    && let Some(op_name) = self.ops.get(a.attr.id.as_str())
+                {
+                    for arg in &mut c.arguments.args {
+                        self.visit_expr(arg);
+                    }
+                    for kw in &mut c.arguments.keywords {
+                        self.visit_expr(&mut kw.value);
+                    }
+                    *c.func = make_self_attr(op_name, a.range, a.ctx);
+                    return;
+                }
+            }
+            Expr::Attribute(a) if is_self(&a.value) => {
+                if let Some(mangled) = self.attrs.get(a.attr.id.as_str()).or_else(|| self.consts.get(a.attr.id.as_str())) {
+                    *e = make_self_attr(mangled, a.range, a.ctx);
+                    return;
+                }
+            }
+            _ => {}
+        }
+        transform_expr(self, e);
+    }
+}
+
+/// Rename an inlined method's parameters and local variables to avoid clashes.
+struct RenameLocals<'a> {
+    names: &'a BTreeSet<String>,
+    prefix: &'a str,
+}
+
+impl Transformer for RenameLocals<'_> {
+    fn visit_expr(&self, e: &mut Expr) {
+        if let Expr::Name(n) = e
+            && self.names.contains(n.id.as_str())
+        {
+            n.id = format!("{}{}", self.prefix, n.id).into();
+            return;
+        }
+        transform_expr(self, e);
+    }
+}
+
+/// What a module function does with module-level objects (`obj.attr`, `obj.m()`).
+struct ObjUses<'a> {
+    objs: &'a BTreeSet<String>,
+    read: BTreeSet<(String, String)>,
+    written: BTreeSet<(String, String)>,
+    called: Vec<(String, String, TextRange, bool)>,
+    stmt_call: Option<TextRange>,
+    hidden: Vec<(TextRange, String)>,
+}
+
+impl<'a> ObjUses<'a> {
+    fn of(d: &ast::StmtFunctionDef, objs: &'a BTreeSet<String>) -> ObjUses<'a> {
+        let mut uses =
+            ObjUses { objs, read: BTreeSet::new(), written: BTreeSet::new(), called: Vec::new(), stmt_call: None, hidden: Vec::new() };
+        if !objs.is_empty() {
+            uses.visit_body(&d.body);
+        }
+        uses
+    }
+
+    fn root(&mut self, e: &Expr) {
+        match e {
+            Expr::Attribute(a)
+                if let Expr::Name(o) = &*a.value
+                    && self.objs.contains(o.id.as_str()) =>
+            {
+                self.written.insert((o.id.to_string(), a.attr.id.to_string()));
+            }
+            Expr::Attribute(a) => self.root(&a.value),
+            Expr::Subscript(s) => self.root(&s.value),
+            Expr::Name(n) if self.objs.contains(n.id.as_str()) => {
+                self.hidden.push((n.range, format!("{} is only used as {}.name", n.id, n.id)));
+            }
+            _ => {}
+        }
+    }
+
+    fn target(&mut self, e: &Expr) {
+        match e {
+            Expr::Tuple(t) => t.elts.iter().for_each(|e| self.target(e)),
+            Expr::List(l) => l.elts.iter().for_each(|e| self.target(e)),
+            Expr::Starred(s) => self.target(&s.value),
+            Expr::Name(n) if self.objs.contains(n.id.as_str()) => {
+                self.hidden.push((n.range, format!("cannot rebind module object {}", n.id)));
+            }
+            e => self.root(e),
+        }
+    }
+}
+
+impl<'a> Visitor<'a> for ObjUses<'_> {
+    fn visit_stmt(&mut self, s: &'a Stmt) {
+        match s {
+            Stmt::Expr(e) => {
+                if let Expr::Call(c) = &*e.value {
+                    let prev = self.stmt_call;
+                    self.stmt_call = Some(c.range());
+                    self.visit_expr(&e.value);
+                    self.stmt_call = prev;
+                    return;
+                }
+            }
+            Stmt::Assign(a) => a.targets.iter().for_each(|t| self.target(t)),
+            Stmt::AugAssign(a) => self.target(&a.target),
+            Stmt::AnnAssign(a) => self.target(&a.target),
+            Stmt::Delete(d) => {
+                for t in &d.targets {
+                    if let Expr::Attribute(a) = t
+                        && let Expr::Name(o) = &*a.value
+                        && self.objs.contains(o.id.as_str())
+                    {
+                        self.hidden.push((t.range(), format!("deleting an attribute of {} is not supported", o.id)));
+                    }
+                    self.target(t);
+                }
+            }
+            Stmt::For(f) => self.target(&f.target),
+            _ => {}
+        }
+        walk_stmt(self, s);
+    }
+
+    fn visit_expr(&mut self, e: &'a Expr) {
+        let is_stmt = self.stmt_call == Some(e.range());
+        let prev = self.stmt_call;
+        self.stmt_call = None;
+        match e {
+            Expr::Call(c) => {
+                if let Expr::Attribute(a) = &*c.func {
+                    if let Expr::Name(o) = &*a.value
+                        && self.objs.contains(o.id.as_str())
+                    {
+                        self.called.push((o.id.to_string(), a.attr.id.to_string(), c.range(), is_stmt));
+                        self.visit_arguments(&c.arguments);
+                        self.stmt_call = prev;
+                        return;
+                    }
+                    if MUTATORS.contains(&a.attr.id.as_str()) {
+                        self.root(&a.value);
+                    }
+                }
+            }
+            Expr::Attribute(a)
+                if let Expr::Name(o) = &*a.value
+                    && self.objs.contains(o.id.as_str()) =>
+            {
+                self.read.insert((o.id.to_string(), a.attr.id.to_string()));
+                self.stmt_call = prev;
+                return;
+            }
+            Expr::Name(n) if self.objs.contains(n.id.as_str()) => {
+                self.hidden.push((n.range, format!("{} is only used as {}.name", n.id, n.id)));
+                self.stmt_call = prev;
+                return;
+            }
+            _ => {}
+        }
+        walk_expr(self, e);
+        self.stmt_call = prev;
+    }
+}
+
+/// Rewrite `obj.attr` and `obj.helper(...)` inside an expression.
+fn rewrite_obj_expr(
+    e: &mut Expr,
+    objects: &BTreeMap<String, ObjectInfo>,
+    local_objs: &BTreeSet<String>,
+    refusals: &mut Vec<(TextRange, &'static str, String)>,
+) {
+    struct R<'a> {
+        objects: &'a BTreeMap<String, ObjectInfo>,
+        local_objs: &'a BTreeSet<String>,
+        refusals: std::cell::RefCell<&'a mut Vec<(TextRange, &'static str, String)>>,
+    }
+    impl Transformer for R<'_> {
+        fn visit_expr(&self, e: &mut Expr) {
+            match e {
+                Expr::Call(c) => {
+                    if let Expr::Attribute(a) = &*c.func
+                        && let Expr::Name(o) = &*a.value
+                        && !self.local_objs.contains(o.id.as_str())
+                        && let Some(info) = self.objects.get(o.id.as_str())
+                    {
+                        let obj = o.id.as_str();
+                        let attr = a.attr.id.as_str();
+                        if let Some(op_name) = info.ops.get(attr) {
+                            for arg in &mut c.arguments.args {
+                                self.visit_expr(arg);
+                            }
+                            for kw in &mut c.arguments.keywords {
+                                self.visit_expr(&mut kw.value);
+                            }
+                            *c.func = make_self_attr(op_name, a.range, a.ctx);
+                            return;
+                        }
+                        if info.methods.contains_key(attr) {
+                            self.refusals.borrow_mut().push((c.range(), "unsupported", format!("call {obj}.{attr} as a statement")));
+                            return;
+                        }
+                    }
+                }
+                Expr::Attribute(a)
+                    if let Expr::Name(o) = &*a.value
+                        && !self.local_objs.contains(o.id.as_str())
+                        && let Some(info) = self.objects.get(o.id.as_str()) =>
+                {
+                    let obj = o.id.as_str();
+                    let attr = a.attr.id.as_str();
+                    if let Some(mangled) = info.attrs.get(attr).or_else(|| info.consts.get(attr)) {
+                        *e = make_self_attr(mangled, a.range, a.ctx);
+                        return;
+                    }
+                    if info.methods.contains_key(attr) {
+                        self.refusals.borrow_mut().push((a.range, "unsupported", format!("cannot read method {obj}.{attr} as a value")));
+                        return;
+                    }
+                }
+                _ => {}
+            }
+            transform_expr(self, e);
+        }
+    }
+    let r = R { objects, local_objs, refusals: std::cell::RefCell::new(refusals) };
+    r.visit_expr(e);
+}
+
+/// Rewrite object attribute accesses and inline statement method calls in a
+/// module action body, collecting every mangled state field the calls write.
+#[allow(clippy::too_many_arguments)]
+fn rewrite_objects_body(
+    stmts: &mut Vec<Stmt>,
+    in_tail: bool,
+    objects: &BTreeMap<String, ObjectInfo>,
+    classes: &[PlainClass],
+    local_objs: &BTreeSet<String>,
+    caller: &BTreeSet<String>,
+    looped: bool,
+    counter: &mut usize,
+    writes: &mut BTreeSet<String>,
+    refusals: &mut Vec<(TextRange, &'static str, String)>,
+) {
+    let original = std::mem::take(stmts);
+    let len = original.len();
+    for (idx, mut s) in original.into_iter().enumerate() {
+        let stmt_tail = in_tail && idx + 1 == len;
+        if let Stmt::Expr(ref e) = s
+            && let Expr::Call(c) = &*e.value
+            && let Expr::Attribute(a) = &*c.func
+            && let Expr::Name(o) = &*a.value
+            && !local_objs.contains(o.id.as_str())
+            && let Some(info) = objects.get(o.id.as_str())
+            && let Some(&midx) = info.methods.get(a.attr.id.as_str())
+        {
+            let obj = o.id.as_str();
+            let method = &classes[info.cls_idx].raw_methods[midx];
+            let call_range = c.range();
+            if !c.arguments.keywords.is_empty() {
+                refusals.push((call_range, "unsupported", format!("{obj}.{}: keyword arguments are not supported", method.name)));
+                continue;
+            }
+            if c.arguments.args.len() != method.params.len() {
+                refusals.push((call_range, "bad-arity", format!("{obj}.{} takes {} arguments", method.name, method.params.len())));
+                continue;
+            }
+            if method.has_return_value {
+                refusals.push((call_range, "unsupported", "a value computed and thrown away is not supported".into()));
+                continue;
+            }
+            // the body is read as the caller's, so it must mean there what it means here
+            if method.keyword_only {
+                refusals.push((call_range, "unsupported", format!("{obj}.{}: keyword-only parameters are not supported", method.name)));
+                continue;
+            }
+            if let Some(n) = method.free.iter().find(|n| caller.contains(*n)) {
+                let message = format!("{obj}.{} reads {n}, which its caller binds: rename one", method.name);
+                refusals.push((call_range, "unsupported", message));
+                continue;
+            }
+            if looped && !method.locals.is_empty() {
+                let message = format!("{obj}.{} has local variables: calling it in a loop is not supported", method.name);
+                refusals.push((call_range, "unsupported", message));
+                continue;
+            }
+            for attr in &method.self_written {
+                if let Some(mangled) = info.attrs.get(attr) {
+                    writes.insert(mangled.clone());
+                }
+            }
+            *counter += 1;
+            let prefix = format!("__m{counter}_");
+            for (param, arg) in method.params.iter().zip(c.arguments.args.iter()) {
+                let mut val = arg.clone();
+                rewrite_obj_expr(&mut val, objects, local_objs, refusals);
+                let target = Expr::Name(ast::ExprName {
+                    id: format!("{prefix}{param}").into(),
+                    ctx: ast::ExprContext::Store,
+                    range: call_range,
+                    node_index: Default::default(),
+                });
+                stmts.push(Stmt::Assign(ast::StmtAssign {
+                    targets: vec![target],
+                    value: Box::new(val),
+                    range: call_range,
+                    node_index: Default::default(),
+                }));
+            }
+            let mut body = method.body.clone();
+            let mut rename: BTreeSet<String> = method.params.iter().cloned().collect();
+            rename.extend(method.locals.iter().cloned());
+            RenameLocals { names: &rename, prefix: &prefix }.visit_body(&mut body);
+            RewriteSelf { attrs: &info.attrs, consts: &info.consts, ops: &info.ops }.visit_body(&mut body);
+            if stmt_tail || !has_any_return(&body) {
+                stmts.extend(body);
+            } else if let Some(converted) = guard_to_if(&body) {
+                stmts.extend(converted);
+            } else {
+                let message = format!("early return inside a non-tail call to {obj}.{} is not supported", method.name);
+                refusals.push((call_range, "unsupported", message));
+            }
+            continue;
+        }
+        macro_rules! rewrite_sub {
+            ($b:expr, $tail:expr, $looped:expr) => {{
+                let mut v: Vec<Stmt> = std::mem::take($b).into_iter().collect();
+                rewrite_objects_body(&mut v, $tail, objects, classes, local_objs, caller, $looped, counter, writes, refusals);
+                *$b = v.into();
+            }};
+        }
+        match &mut s {
+            Stmt::If(i) => {
+                rewrite_obj_expr(&mut i.test, objects, local_objs, refusals);
+                rewrite_sub!(&mut i.body, stmt_tail, looped);
+                for clause in &mut i.elif_else_clauses {
+                    if let Some(t) = &mut clause.test {
+                        rewrite_obj_expr(t, objects, local_objs, refusals);
+                    }
+                    rewrite_sub!(&mut clause.body, stmt_tail, looped);
+                }
+            }
+            Stmt::For(f) => {
+                rewrite_obj_expr(&mut f.iter, objects, local_objs, refusals);
+                rewrite_sub!(&mut f.body, false, true);
+                rewrite_sub!(&mut f.orelse, stmt_tail, looped);
+            }
+            Stmt::While(w) => {
+                rewrite_obj_expr(&mut w.test, objects, local_objs, refusals);
+                rewrite_sub!(&mut w.body, false, true);
+                rewrite_sub!(&mut w.orelse, stmt_tail, looped);
+            }
+            Stmt::Assign(a) => {
+                for t in &mut a.targets {
+                    rewrite_obj_expr(t, objects, local_objs, refusals);
+                }
+                rewrite_obj_expr(&mut a.value, objects, local_objs, refusals);
+            }
+            Stmt::AugAssign(a) => {
+                rewrite_obj_expr(&mut a.target, objects, local_objs, refusals);
+                rewrite_obj_expr(&mut a.value, objects, local_objs, refusals);
+            }
+            Stmt::AnnAssign(a) => {
+                rewrite_obj_expr(&mut a.target, objects, local_objs, refusals);
+                if let Some(v) = &mut a.value {
+                    rewrite_obj_expr(v, objects, local_objs, refusals);
+                }
+            }
+            Stmt::Delete(d) => {
+                for t in &mut d.targets {
+                    rewrite_obj_expr(t, objects, local_objs, refusals);
+                }
+            }
+            Stmt::Assert(a) => {
+                rewrite_obj_expr(&mut a.test, objects, local_objs, refusals);
+                if let Some(m) = &mut a.msg {
+                    rewrite_obj_expr(m, objects, local_objs, refusals);
+                }
+            }
+            Stmt::Return(r) => {
+                if let Some(v) = &mut r.value {
+                    rewrite_obj_expr(v, objects, local_objs, refusals);
+                }
+            }
+            Stmt::Expr(e) => {
+                rewrite_obj_expr(&mut e.value, objects, local_objs, refusals);
+            }
+            Stmt::Raise(r) => {
+                if let Some(v) = &mut r.exc {
+                    rewrite_obj_expr(v, objects, local_objs, refusals);
+                }
+            }
+            _ => {}
+        }
+        stmts.push(s);
+    }
+}
+
 /// An action's body as a method's: the state's names as `self.name`, each
 /// keeping its place, `global` gone, and `raise` as the failure it is.
 struct AsMethod<'a> {
@@ -483,9 +1052,10 @@ impl Reader {
         params
     }
 
-    /// Read a plain class definition into its own `Spec` and `Model`.
+    /// Parse a plain class definition into `PlainClass` metadata for standalone
+    /// checking and for module-level object instantiation (`bank = Bank()`).
     #[allow(clippy::too_many_arguments)]
-    fn plain_class(
+    fn parse_plain_class(
         &mut self,
         file: usize,
         module: &str,
@@ -494,25 +1064,27 @@ impl Reader {
         mod_bound: &[(String, Option<&Expr>, &Expr, TextRange)],
         mod_state: &BTreeSet<String>,
         mod_stateful: &BTreeSet<String>,
+        mod_objects: &BTreeSet<String>,
         file_refusals: &mut Vec<(TextRange, &'static str, String)>,
-    ) {
+    ) -> PlainClass {
         let cls_name = c.name.id.to_string();
         let qualname = format!("{module}.{cls_name}");
         let unit = Some(qualname.clone());
         let cls_loc = self.loc(file, c.name.range.start());
-        let mut refusals: Vec<(TextRange, &'static str, String)> = Vec::new();
+        let mut structural_refusals: Vec<(TextRange, &'static str, String)> = Vec::new();
+        let mut standalone_refusals: Vec<(TextRange, &'static str, String)> = Vec::new();
 
         if cls_name.starts_with('_') {
-            refusals.push((c.name.range, "unsupported", format!("{cls_name}: private classes are not read yet")));
+            structural_refusals.push((c.name.range, "unsupported", format!("{cls_name}: private classes are not read yet")));
         }
         if !c.decorator_list.is_empty() {
-            refusals.push((c.name.range, "unsupported", format!("{cls_name}: decorated classes are not read yet")));
+            structural_refusals.push((c.name.range, "unsupported", format!("{cls_name}: decorated classes are not read yet")));
         }
         if c.type_params.is_some() {
-            refusals.push((c.name.range, "unsupported", format!("{cls_name}: generic classes are not read yet")));
+            structural_refusals.push((c.name.range, "unsupported", format!("{cls_name}: generic classes are not read yet")));
         }
         if !plain_bases(c) {
-            refusals.push((c.name.range, "unsupported", format!("{cls_name}: classes with bases are not read yet")));
+            structural_refusals.push((c.name.range, "unsupported", format!("{cls_name}: classes with bases are not read yet")));
         }
 
         let mut class_hints: Vec<(String, &Expr, TextRange)> = Vec::new();
@@ -531,89 +1103,88 @@ impl Reader {
                     (Expr::Name(n), None) => {
                         let attr = n.id.to_string();
                         if !seen_hints.insert(attr.clone()) {
-                            refusals.push((a.range, "unsupported", format!("{cls_name}.{attr} is annotated twice")));
+                            structural_refusals.push((a.range, "unsupported", format!("{cls_name}.{attr} is annotated twice")));
                         }
                         class_hints.push((attr, &*a.annotation, a.range));
                     }
                     (Expr::Name(n), Some(v)) if written(v, true) => {
                         let attr = n.id.to_string();
                         if !seen_attrs.insert(attr.clone()) {
-                            refusals.push((a.range, "unsupported", format!("{cls_name}.{attr} is bound again")));
+                            structural_refusals.push((a.range, "unsupported", format!("{cls_name}.{attr} is bound again")));
                         }
                         class_consts.push((attr, Some(&*a.annotation), v, a.range));
                     }
                     (Expr::Name(n), Some(_)) => {
                         let message = format!("{cls_name}.{}: set mutable attributes on self in __init__", n.id);
-                        refusals.push((a.range, "unsupported", message));
+                        structural_refusals.push((a.range, "unsupported", message));
                     }
-                    _ => refusals.push((a.range, "unsupported", format!("{cls_name}: unsupported class attribute"))),
+                    _ => structural_refusals.push((a.range, "unsupported", format!("{cls_name}: unsupported class attribute"))),
                 },
                 Stmt::Assign(a) => match &a.targets[..] {
                     [Expr::Name(n)] if written(&a.value, true) => {
                         let attr = n.id.to_string();
                         if !seen_attrs.insert(attr.clone()) {
-                            refusals.push((a.range, "unsupported", format!("{cls_name}.{attr} is bound again")));
+                            structural_refusals.push((a.range, "unsupported", format!("{cls_name}.{attr} is bound again")));
                         }
                         class_consts.push((attr, None, &*a.value, a.range));
                     }
                     [Expr::Name(n)] => {
                         let message = format!("{cls_name}.{}: set mutable attributes on self in __init__", n.id);
-                        refusals.push((a.range, "unsupported", message));
+                        structural_refusals.push((a.range, "unsupported", message));
                     }
-                    _ => refusals.push((a.range, "unsupported", format!("{cls_name}: bind one class attribute to a value written out"))),
+                    _ => structural_refusals.push((
+                        a.range,
+                        "unsupported",
+                        format!("{cls_name}: bind one class attribute to a value written out"),
+                    )),
                 },
                 Stmt::FunctionDef(d) => {
                     let mname = d.name.id.to_string();
                     if !seen_methods.insert(mname.clone()) {
-                        refusals.push((d.name.range, "unsupported", format!("{cls_name}.{mname} is defined again")));
+                        structural_refusals.push((d.name.range, "unsupported", format!("{cls_name}.{mname} is defined again")));
                         continue;
                     }
                     let mut defaults = d.parameters.iter_non_variadic_params().filter_map(|p| p.default.as_deref());
                     if d.is_async || !d.decorator_list.is_empty() || !defaults.all(|e| written(e, true)) {
                         let message = format!("{cls_name}.{mname}: methods must be plain def with literal defaults");
-                        refusals.push((d.name.range, "unsupported", message));
+                        structural_refusals.push((d.name.range, "unsupported", message));
                         continue;
                     }
                     if !has_self_param(d) {
                         let message = format!("{cls_name}.{mname}: first parameter must be self with no default");
-                        refusals.push((d.name.range, "unsupported", message));
+                        structural_refusals.push((d.name.range, "unsupported", message));
                         continue;
                     }
                     if mname == "__init__" {
                         init_def = Some(d);
                     } else if mname.starts_with("__") && mname.ends_with("__") {
-                        refusals.push((d.name.range, "unsupported", format!("{cls_name}.{mname}: dunder methods are not read yet")));
+                        structural_refusals.push((
+                            d.name.range,
+                            "unsupported",
+                            format!("{cls_name}.{mname}: dunder methods are not read yet"),
+                        ));
                     } else {
                         methods.push(d);
                     }
                 }
                 other => {
-                    refusals.push((other.range(), "unsupported", format!("{cls_name}: unsupported statement in class body")));
+                    structural_refusals.push((other.range(), "unsupported", format!("{cls_name}: unsupported statement in class body")));
                 }
             }
         }
 
-        let mut spec = Spec {
-            name: cls_name.clone(),
-            qualname: qualname.clone(),
-            constants: Vec::new(),
-            variables: Vec::new(),
-            unread: Vec::new(),
-            bodied: Vec::new(),
-            clauses: Vec::new(),
-            actions: Vec::new(),
-            operators: Vec::new(),
-            refinements: Vec::new(),
-            bases: Vec::new(),
-            loc: cls_loc.clone(),
-        };
+        let mut variables: Vec<Field> = Vec::new();
+        let mut constants: Vec<Field> = Vec::new();
         let mut model_consts: Vec<(String, Value)> = Vec::new();
+        let mut operators: Vec<Operator> = Vec::new();
+        let mut actions: Vec<Action> = Vec::new();
+        let mut raw_methods: Vec<PlainMethod> = Vec::new();
 
         // read __init__(self): only plain self.attr = literal assignments
         let mut init_vars = BTreeSet::new();
         if let Some(init) = init_def {
             if init.parameters.iter_non_variadic_params().count() != 1 {
-                refusals.push((init.name.range, "unsupported", format!("{cls_name}.__init__ may take only self")));
+                structural_refusals.push((init.name.range, "unsupported", format!("{cls_name}.__init__ may take only self")));
             }
             for s in docstring_dropped(&init.body) {
                 let (attr, ann, value, range) = match s {
@@ -622,34 +1193,42 @@ impl Reader {
                     Stmt::Assign(a) => match &a.targets[..] {
                         [Expr::Attribute(at)] if is_self(&at.value) => (at.attr.id.to_string(), None, &*a.value, a.range),
                         _ => {
-                            refusals.push((a.range, "unsupported", format!("{cls_name}.__init__: assign only self.attr = value")));
+                            structural_refusals.push((
+                                a.range,
+                                "unsupported",
+                                format!("{cls_name}.__init__: assign only self.attr = value"),
+                            ));
                             continue;
                         }
                     },
                     Stmt::AnnAssign(a) => match (&*a.target, a.value.as_deref()) {
                         (Expr::Attribute(at), Some(v)) if is_self(&at.value) => (at.attr.id.to_string(), Some(&*a.annotation), v, a.range),
                         _ => {
-                            refusals.push((a.range, "unsupported", format!("{cls_name}.__init__: assign only self.attr = value")));
+                            structural_refusals.push((
+                                a.range,
+                                "unsupported",
+                                format!("{cls_name}.__init__: assign only self.attr = value"),
+                            ));
                             continue;
                         }
                     },
                     other => {
                         let message = format!("{cls_name}.__init__: only self.attr = value statements are supported");
-                        refusals.push((other.range(), "unsupported", message));
+                        structural_refusals.push((other.range(), "unsupported", message));
                         continue;
                     }
                 };
                 if !init_vars.insert(attr.clone()) {
-                    refusals.push((range, "unsupported", format!("{cls_name}.{attr} is set twice in __init__")));
+                    structural_refusals.push((range, "unsupported", format!("{cls_name}.{attr} is set twice in __init__")));
                     continue;
                 }
                 if seen_methods.contains(&attr) {
-                    refusals.push((range, "unsupported", format!("{cls_name}.{attr} has the name of a method")));
+                    structural_refusals.push((range, "unsupported", format!("{cls_name}.{attr} has the name of a method")));
                     continue;
                 }
                 if !written(value, false) {
                     let message = format!("{cls_name}.{attr}: initial value must be written out, as 0, [] or set()");
-                    refusals.push((value.range(), "unsupported", message));
+                    structural_refusals.push((value.range(), "unsupported", message));
                     continue;
                 }
                 let computed = self.value(file, value);
@@ -661,9 +1240,9 @@ impl Reader {
                 match (ty, computed) {
                     (Ok(ty), Ok(v)) => {
                         let loc = self.loc(file, range.start());
-                        spec.variables.push(Field { name: attr, role: Role::State, ty, default: Some(value.clone()), value: Some(v), loc });
+                        variables.push(Field { name: attr, role: Role::State, ty, default: Some(value.clone()), value: Some(v), loc });
                     }
-                    (Err(m), _) | (_, Err(m)) => refusals.push((range, "unsupported", format!("{cls_name}.{attr}: {m}"))),
+                    (Err(m), _) | (_, Err(m)) => structural_refusals.push((range, "unsupported", format!("{cls_name}.{attr}: {m}"))),
                 }
             }
         }
@@ -680,11 +1259,11 @@ impl Reader {
                 continue;
             }
             if seen_methods.contains(cname) {
-                refusals.push((*range, "unsupported", format!("{cls_name}.{cname} has the name of a method")));
+                structural_refusals.push((*range, "unsupported", format!("{cls_name}.{cname} has the name of a method")));
                 continue;
             }
             if all_written.contains(cname) {
-                refusals.push((*range, "unsupported", format!("{cls_name}.{cname}: set {cname} in __init__")));
+                structural_refusals.push((*range, "unsupported", format!("{cls_name}.{cname}: set {cname} in __init__")));
                 continue;
             }
             let computed = self.value(file, value);
@@ -696,7 +1275,7 @@ impl Reader {
                 (Ok(ty), Ok(v)) => {
                     let loc = self.loc(file, range.start());
                     model_consts.push((cname.clone(), v.clone()));
-                    spec.constants.push(Field {
+                    constants.push(Field {
                         name: cname.clone(),
                         role: Role::Constant,
                         ty,
@@ -705,7 +1284,7 @@ impl Reader {
                         loc,
                     });
                 }
-                (Err(m), _) | (_, Err(m)) => refusals.push((*range, "unsupported", format!("{cls_name}.{cname}: {m}"))),
+                (Err(m), _) | (_, Err(m)) => structural_refusals.push((*range, "unsupported", format!("{cls_name}.{cname}: {m}"))),
             }
         }
 
@@ -714,10 +1293,11 @@ impl Reader {
         };
 
         let mut public_actions: BTreeSet<String> = BTreeSet::new();
+        let mut has_public_methods = false;
         for (d, u) in &method_uses {
             let mname = d.name.id.to_string();
             for (range, why) in &u.hidden {
-                refusals.push((*range, "unsupported", format!("{cls_name}.{mname}: {why}")));
+                structural_refusals.push((*range, "unsupported", format!("{cls_name}.{mname}: {why}")));
             }
             // module-state isolation: refuse at file level so every model fails closed
             if !u.global.is_empty() {
@@ -734,6 +1314,10 @@ impl Reader {
                 let message = format!("{cls_name}.{mname} calls module action {called}");
                 file_refusals.push((d.name.range, "unsupported", message));
             }
+            if let Some(obj) = mod_objects.iter().find(|o| u.named.contains(*o) && !local_name(d, u, o)) {
+                let message = format!("{cls_name}.{mname} uses module object {obj}");
+                file_refusals.push((d.name.range, "unsupported", message));
+            }
             for (n, _, value, _) in mod_bound {
                 if u.named.contains(n) && !local_name(d, u, n) && (mod_state.contains(n) || !written(value, true)) {
                     let message = format!("{cls_name}.{mname} reads module state {n}");
@@ -742,33 +1326,42 @@ impl Reader {
             }
             if u.named.contains(&cls_name) && !local_name(d, u, &cls_name) {
                 let message = format!("{cls_name}.{mname}: use self.name instead of {cls_name}");
-                refusals.push((d.name.range, "unsupported", message));
+                structural_refusals.push((d.name.range, "unsupported", message));
             }
             for attr in &u.self_written {
                 if !init_vars.contains(attr) && !const_names.contains(attr) {
-                    refusals.push((d.name.range, "unsupported", format!("{cls_name}.{mname} sets {attr}, which __init__ does not set")));
+                    structural_refusals.push((
+                        d.name.range,
+                        "unsupported",
+                        format!("{cls_name}.{mname} sets {attr}, which __init__ does not set"),
+                    ));
                 }
             }
             for attr in &u.self_read {
                 if !init_vars.contains(attr) && !const_names.contains(attr) && !all_method_names.contains(attr) {
-                    refusals.push((d.name.range, "unknown-name", format!("{cls_name} has no attribute {attr}")));
+                    structural_refusals.push((d.name.range, "unknown-name", format!("{cls_name} has no attribute {attr}")));
                 }
             }
             if mname.starts_with('_') {
                 if !u.self_written.is_empty() {
-                    refusals.push((
+                    structural_refusals.push((
                         d.name.range,
                         "unsupported",
                         format!("{cls_name}.{mname} is a helper that changes self: only an action may"),
                     ));
                 }
                 if u.has_assert_or_raise {
-                    refusals.push((d.name.range, "unsupported", format!("{cls_name}.{mname} is a helper that asserts or raises")));
+                    structural_refusals.push((
+                        d.name.range,
+                        "unsupported",
+                        format!("{cls_name}.{mname} is a helper that asserts or raises"),
+                    ));
                 }
                 if let Some(called) = u.self_called.iter().find(|m| !m.starts_with('_')) {
-                    refusals.push((d.name.range, "unsupported", format!("{cls_name}.{mname} calls action {called}")));
+                    structural_refusals.push((d.name.range, "unsupported", format!("{cls_name}.{mname} calls action {called}")));
                 }
             } else {
+                has_public_methods = true;
                 let uses_self = !u.self_read.is_empty() || !u.self_written.is_empty() || !u.self_called.is_empty();
                 if uses_self || self.callable_params(file, d, true) {
                     public_actions.insert(mname);
@@ -792,7 +1385,11 @@ impl Reader {
                 for p in d.parameters.iter_non_variadic_params().skip(1) {
                     let pname = p.parameter.name.id.to_string();
                     let Some(ann) = p.parameter.annotation.as_deref() else {
-                        refusals.push((p.parameter.range, "unsupported", format!("{cls_name}.{mname}.{pname}: add a type hint")));
+                        structural_refusals.push((
+                            p.parameter.range,
+                            "unsupported",
+                            format!("{cls_name}.{mname}.{pname}: add a type hint"),
+                        ));
                         ok = false;
                         continue;
                     };
@@ -802,7 +1399,7 @@ impl Reader {
                             params.push(Param { name: pname, ty: widened(ty), written });
                         }
                         Err(m) => {
-                            refusals.push((p.parameter.range, "unsupported", format!("{cls_name}.{mname}.{pname}: {m}")));
+                            structural_refusals.push((p.parameter.range, "unsupported", format!("{cls_name}.{mname}.{pname}: {m}")));
                             ok = false;
                         }
                     }
@@ -811,19 +1408,19 @@ impl Reader {
                     Some(r) => match self.ty(file, r) {
                         Ok(t) => t,
                         Err(m) => {
-                            refusals.push((r.range(), "unsupported", format!("{cls_name}.{mname}: {m}")));
+                            structural_refusals.push((r.range(), "unsupported", format!("{cls_name}.{mname}: {m}")));
                             ok = false;
                             Type::Var("_".into())
                         }
                     },
                     None => {
-                        refusals.push((d.name.range, "unsupported", format!("{cls_name}.{mname}: add a return type hint")));
+                        structural_refusals.push((d.name.range, "unsupported", format!("{cls_name}.{mname}: add a return type hint")));
                         ok = false;
                         Type::Var("_".into())
                     }
                 };
                 if ok {
-                    spec.operators.push(Operator {
+                    operators.push(Operator {
                         name: mname,
                         params,
                         body: d.body.to_vec(),
@@ -837,20 +1434,37 @@ impl Reader {
             }
             if let Some(called) = u.self_called.iter().find(|m| !m.starts_with('_')) {
                 let message = format!("{cls_name}.{mname} calls {called}, an action: move what they share to a helper");
-                refusals.push((d.name.range, "unsupported", message));
+                structural_refusals.push((d.name.range, "unsupported", message));
             }
+            let param_names: Vec<String> =
+                d.parameters.iter_non_variadic_params().skip(1).map(|p| p.parameter.name.id.to_string()).collect();
+            let param_set: BTreeSet<&str> = param_names.iter().map(String::as_str).collect();
+            let locals: BTreeSet<String> =
+                u.assigned.iter().filter(|n| n.as_str() != "self" && !param_set.contains(n.as_str())).cloned().collect();
+            let self_written: BTreeSet<String> = u.self_written.iter().filter(|a| init_vars.contains(*a)).cloned().collect();
+            let free = u.named.iter().filter(|n| n.as_str() != "self" && !param_set.contains(n.as_str()) && !locals.contains(*n));
+            raw_methods.push(PlainMethod {
+                name: mname.clone(),
+                free: free.cloned().collect(),
+                keyword_only: !d.parameters.kwonlyargs.is_empty(),
+                params: param_names,
+                locals,
+                body: d.body.to_vec(),
+                self_written: self_written.clone(),
+                has_return_value: has_return_value(&d.body),
+            });
             if !public_actions.contains(&mname) {
                 continue;
             }
-            let params = self.action_params(file, &cls_name, d, true, &mut domains, &mut refusals);
+            let params = self.action_params(file, &cls_name, d, true, &mut domains, &mut standalone_refusals);
             let returns = match d.returns.as_deref() {
                 Some(r) => self.ty(file, r).unwrap_or(Type::Var("_".into())),
                 None => Type::Var("_".into()),
             };
             let mut body = d.body.to_vec();
             AsMethod { state: &BTreeSet::new() }.visit_body(&mut body);
-            let writes: Vec<String> = u.self_written.iter().filter(|a| init_vars.contains(*a)).cloned().collect();
-            spec.actions.push(Action {
+            let writes: Vec<String> = self_written.into_iter().collect();
+            actions.push(Action {
                 name: mname,
                 params,
                 requires: Vec::new(),
@@ -864,23 +1478,61 @@ impl Reader {
                 loc: self.loc(file, d.name.range.start()),
             });
         }
-        if spec.actions.is_empty() && refusals.is_empty() {
-            refusals.push((c.name.range, "no-actions", format!("{cls_name} has no public method to check")));
+        PlainClass {
+            name: cls_name,
+            qualname,
+            loc: cls_loc,
+            range: c.name.range,
+            variables,
+            constants,
+            model_consts,
+            operators,
+            actions,
+            domains,
+            raw_methods,
+            has_public_methods,
+            structural_refusals,
+            standalone_refusals,
+        }
+    }
+
+    /// Emit a standalone `Spec` and `Model` for a parsed plain class.
+    fn emit_plain_class(&mut self, file: usize, cls: &PlainClass) {
+        let unit = Some(cls.qualname.clone());
+        let mut refusals: Vec<(TextRange, &str, String)> = Vec::new();
+        refusals.extend(cls.structural_refusals.iter().cloned());
+        refusals.extend(cls.standalone_refusals.iter().cloned());
+        if cls.actions.is_empty() && refusals.is_empty() {
+            refusals.push((cls.range, "no-actions", format!("{} has no public method to check", cls.name)));
         }
         for (range, code, message) in refusals {
             let at = self.loc(file, range.start());
             self.diag(code, at, message, unit.clone());
         }
+        let spec = Spec {
+            name: cls.name.clone(),
+            qualname: cls.qualname.clone(),
+            constants: cls.constants.clone(),
+            variables: cls.variables.clone(),
+            unread: Vec::new(),
+            bodied: Vec::new(),
+            clauses: Vec::new(),
+            actions: cls.actions.clone(),
+            operators: cls.operators.clone(),
+            refinements: Vec::new(),
+            bases: Vec::new(),
+            loc: cls.loc.clone(),
+        };
         self.program.models.push(Model {
-            name: cls_name,
-            loc: cls_loc,
-            unit: Some(Unit::Spec(qualname)),
+            name: cls.name.clone(),
+            loc: cls.loc.clone(),
+            unit: Some(Unit::Spec(cls.qualname.clone())),
             actions: spec.actions.iter().map(|a| a.name.clone()).collect(),
             invariants: Vec::new(),
             properties: Vec::new(),
-            constants: model_consts,
+            constants: cls.model_consts.clone(),
             symmetry: Vec::new(),
-            domains,
+            domains: cls.domains.clone(),
             types: Vec::new(),
             state_constraint: None,
             action_constraint: None,
@@ -897,11 +1549,13 @@ impl Reader {
         let unit = Some(module.clone());
         let body = self.files[file].body.clone();
         let loc = self.loc(file, Default::default());
-        let mut refusals: Vec<(TextRange, &str, String)> = Vec::new();
-        let mut file_refusals: Vec<(TextRange, &str, String)> = Vec::new();
+        let mut refusals: Vec<(TextRange, &'static str, String)> = Vec::new();
+        let mut file_refusals: Vec<(TextRange, &'static str, String)> = Vec::new();
 
         // the names the module binds, each with its annotation and value
         let mut bound: Vec<(String, Option<&Expr>, &Expr, TextRange)> = Vec::new();
+        let mut objects: Vec<(String, String, TextRange)> = Vec::new();
+        let mut defined_classes: BTreeSet<String> = BTreeSet::new();
         let mut defs: Vec<&ast::StmtFunctionDef> = Vec::new();
         let mut classes: Vec<&ast::StmtClassDef> = Vec::new();
         let mut blocks: Vec<&ast::StmtIf> = Vec::new();
@@ -916,6 +1570,10 @@ impl Reader {
                         binds.push((n.id.to_string(), a.range));
                         bound.push((n.id.to_string(), None, &*a.value, a.range));
                     }
+                    [Expr::Name(n)] if let Some(cls) = ctor_call(&a.value, &defined_classes) => {
+                        binds.push((n.id.to_string(), a.range));
+                        objects.push((n.id.to_string(), cls, a.range));
+                    }
                     _ => refusals.push((a.range, "unsupported", format!("{unread}: bind one name to a value written out"))),
                 },
                 Stmt::AnnAssign(a) => match (&*a.target, a.value.as_deref()) {
@@ -923,6 +1581,13 @@ impl Reader {
                     (Expr::Name(n), Some(v)) if inert(v) => {
                         binds.push((n.id.to_string(), a.range));
                         bound.push((n.id.to_string(), Some(&*a.annotation), v, a.range));
+                    }
+                    (Expr::Name(n), Some(v))
+                        if let Some(cls) = ctor_call(v, &defined_classes)
+                            && matches!(&*a.annotation, Expr::Name(ann) if ann.id.as_str() == cls) =>
+                    {
+                        binds.push((n.id.to_string(), a.range));
+                        objects.push((n.id.to_string(), cls, a.range));
                     }
                     _ => refusals.push((a.range, "unsupported", format!("{unread}: bind one name to a value written out"))),
                 },
@@ -936,6 +1601,7 @@ impl Reader {
                     defs.push(d);
                 }
                 Stmt::ClassDef(c) => {
+                    defined_classes.insert(c.name.id.to_string());
                     binds.push((c.name.id.to_string(), c.name.range));
                     classes.push(c);
                 }
@@ -966,6 +1632,7 @@ impl Reader {
             }
         }
         let names: BTreeSet<String> = bound.iter().map(|b| b.0.clone()).collect();
+        let obj_names: BTreeSet<String> = objects.iter().map(|o| o.0.clone()).collect();
 
         // what each function writes of the module's names
         let uses: Vec<(&ast::StmtFunctionDef, Uses)> = defs.iter().map(|d| (*d, Uses::of(d))).collect();
@@ -983,6 +1650,10 @@ impl Reader {
                 }
                 if names.contains(n) {
                     state.insert(n.clone());
+                } else if obj_names.contains(n) {
+                    if u.global.contains(n) || u.assigned.contains(n) {
+                        refusals.push((d.name.range, "unsupported", format!("{}: cannot rebind module object {n}", d.name.id)));
+                    }
                 } else {
                     let message = format!("{} changes {n}, which this module does not bind to a value", d.name.id);
                     refusals.push((d.name.range, "unsupported", message));
@@ -996,12 +1667,16 @@ impl Reader {
             }
         }
 
-        // a second name of a state's value changes with it, read or not
+        // a second name of a state's value or object changes with it, read or not
         for (n, _, value, range) in &bound {
             let mut named = Uses::default();
             named.visit_expr(value);
             if let Some(shared) = named.named.iter().find(|x| state.contains(*x)) {
                 let message = format!("{n} shares the value of {shared}: bind it a value written out");
+                refusals.push((*range, "unsupported", message));
+            }
+            if let Some(shared) = named.named.iter().find(|x| obj_names.contains(*x)) {
+                let message = format!("{n} shares the object {shared}: do not alias module objects");
                 refusals.push((*range, "unsupported", message));
             }
         }
@@ -1020,6 +1695,7 @@ impl Reader {
             bases: Vec::new(),
             loc: loc.clone(),
         };
+        let mut model_consts: Vec<(String, Value)> = Vec::new();
         for var in &state {
             let Some((_, annotation, value, range)) = bound.iter().find(|b| &b.0 == var) else { continue };
             let value = *value;
@@ -1043,19 +1719,94 @@ impl Reader {
             }
         }
 
-        // every public function is an action; a helper, named with `_`, is not,
-        // and may not use state
+        // every public function is an action; compute stateful names first so
+        // class methods know which module functions are actions
         let mut actions: BTreeSet<String> = BTreeSet::new();
         let mut stateful: BTreeSet<String> = BTreeSet::new();
+        let mut non_local_obj_uses: Vec<ObjUses> = Vec::new();
+        let mut local_obj_sets: Vec<BTreeSet<String>> = Vec::new();
         for (d, u) in &uses {
-            let used = state.iter().find(|n| u.named.contains(*n) && !local(d, u, n));
+            let local_objs: BTreeSet<String> = obj_names.iter().filter(|o| local(d, u, o)).cloned().collect();
+            local_obj_sets.push(local_objs);
+        }
+        // parse classes once so we can expand module objects into module state
+        let mut parsed_classes: Vec<PlainClass> = Vec::new();
+        for c in &classes {
+            parsed_classes.push(self.parse_plain_class(
+                file,
+                &module,
+                c,
+                &names,
+                &bound,
+                &state,
+                &stateful,
+                &obj_names,
+                &mut file_refusals,
+            ));
+        }
+        let mut taken_names: BTreeSet<String> = binds.iter().map(|b| b.0.clone()).collect();
+        let mut obj_infos: BTreeMap<String, ObjectInfo> = BTreeMap::new();
+        let mut instantiated: BTreeSet<String> = BTreeSet::new();
+        for (obj_name, cls_name, range) in &objects {
+            instantiated.insert(cls_name.clone());
+            let Some(cls_idx) = parsed_classes.iter().position(|pc| &pc.name == cls_name) else {
+                refusals.push((*range, "unsupported", format!("{obj_name}: class {cls_name} is not defined")));
+                continue;
+            };
+            let pc = &parsed_classes[cls_idx];
+            if !pc.structural_refusals.is_empty() {
+                refusals.extend(pc.structural_refusals.iter().cloned());
+            }
+            let mut attrs = BTreeMap::new();
+            for v in &pc.variables {
+                let mangled = fresh_name(&mut taken_names, format!("{obj_name}__{}", v.name));
+                state.insert(mangled.clone());
+                spec.variables.push(Field { name: mangled.clone(), ..v.clone() });
+                attrs.insert(v.name.clone(), mangled);
+            }
+            let mut consts = BTreeMap::new();
+            for cfield in &pc.constants {
+                let mangled = fresh_name(&mut taken_names, format!("{obj_name}__{}", cfield.name));
+                spec.constants.push(Field { name: mangled.clone(), ..cfield.clone() });
+                if let Some(val) = &cfield.value {
+                    model_consts.push((mangled.clone(), val.clone()));
+                }
+                consts.insert(cfield.name.clone(), mangled);
+            }
+            let mut ops = BTreeMap::new();
+            for op in &pc.operators {
+                let mangled = fresh_name(&mut taken_names, format!("{obj_name}__{}", op.name));
+                ops.insert(op.name.clone(), mangled);
+            }
+            for op in &pc.operators {
+                let mut body = op.body.clone();
+                RewriteSelf { attrs: &attrs, consts: &consts, ops: &ops }.visit_body(&mut body);
+                spec.operators.push(Operator { name: ops[&op.name].clone(), body, ..op.clone() });
+            }
+            let methods: BTreeMap<String, usize> = pc.raw_methods.iter().enumerate().map(|(i, m)| (m.name.clone(), i)).collect();
+            obj_infos.insert(obj_name.clone(), ObjectInfo { attrs, consts, ops, methods, cls_idx });
+        }
+
+        // validate module function uses against module state AND module objects
+        let mut active_sets: Vec<BTreeSet<String>> = Vec::new();
+        for (i, (_, _)) in uses.iter().enumerate() {
+            let active: BTreeSet<String> = obj_names.iter().filter(|o| !local_obj_sets[i].contains(*o)).cloned().collect();
+            active_sets.push(active);
+        }
+        for (i, (d, u)) in uses.iter().enumerate() {
+            let ou = ObjUses::of(d, &active_sets[i]);
+            let used_obj = !ou.read.is_empty() || !ou.written.is_empty() || !ou.called.is_empty();
+            let used_state = state.iter().find(|n| u.named.contains(*n) && !local(d, u, n));
             let name = d.name.id.to_string();
             if name.starts_with('_') {
-                if let Some(n) = used {
+                if let Some(n) = used_state {
                     let message = format!("{name} is a helper that uses {n}: only an action may");
                     refusals.push((d.name.range, "unsupported", message));
+                } else if used_obj {
+                    let message = format!("{name} is a helper that uses a module object: only an action may");
+                    refusals.push((d.name.range, "unsupported", message));
                 }
-            } else if used.is_some() {
+            } else if used_state.is_some() || used_obj {
                 stateful.insert(name.clone());
                 actions.insert(name);
             } else if self.callable(file, d) {
@@ -1065,10 +1816,67 @@ impl Reader {
                 let at = self.loc(file, d.name.range.start());
                 self.warn("not-checked", at, message, unit.clone());
             }
+            non_local_obj_uses.push(ou);
         }
+        // re-check class methods now that module `stateful` actions are known
+        for pc in &parsed_classes {
+            if let Some(c) = classes.iter().find(|c| c.name.id.as_str() == pc.name) {
+                for m in c.body.iter().filter_map(|s| s.as_function_def_stmt()) {
+                    let u = ClassUses::of(m);
+                    let local_m =
+                        |n: &str| m.parameters.iter().any(|p| p.name().as_str() == n) || (u.assigned.contains(n) && !u.global.contains(n));
+                    if let Some(called) = stateful.iter().find(|a| u.named.contains(*a) && !local_m(a)) {
+                        file_refusals.push((
+                            m.name.range,
+                            "unsupported",
+                            format!("{}.{} calls module action {called}", pc.name, m.name.id),
+                        ));
+                    }
+                }
+            }
+        }
+
         let mut domains = Vec::new();
-        for (d, u) in &uses {
+        let mut inline_counter = 0usize;
+        for (i, (d, u)) in uses.iter().enumerate() {
             let action = d.name.id.to_string();
+            let ou = &non_local_obj_uses[i];
+            for (range, why) in &ou.hidden {
+                refusals.push((*range, "unsupported", format!("{action}: {why}")));
+            }
+            let mut direct_writes: BTreeSet<String> = BTreeSet::new();
+            for (obj, attr) in &ou.written {
+                if let Some(info) = obj_infos.get(obj) {
+                    if let Some(mangled) = info.attrs.get(attr) {
+                        direct_writes.insert(mangled.clone());
+                    } else if info.consts.contains_key(attr) {
+                        refusals.push((d.name.range, "unsupported", format!("{action} writes constant {obj}.{attr}")));
+                    } else {
+                        refusals.push((d.name.range, "unsupported", format!("{action} sets {obj}.{attr}, which __init__ does not set")));
+                    }
+                }
+            }
+            for (obj, attr) in &ou.read {
+                if let Some(info) = obj_infos.get(obj)
+                    && !info.attrs.contains_key(attr)
+                    && !info.consts.contains_key(attr)
+                    && !info.ops.contains_key(attr)
+                    && !info.methods.contains_key(attr)
+                {
+                    refusals.push((d.name.range, "unknown-name", format!("{obj} has no attribute {attr}")));
+                }
+            }
+            for (obj, attr, range, is_stmt) in &ou.called {
+                if let Some(info) = obj_infos.get(obj) {
+                    if info.methods.contains_key(attr) {
+                        if !is_stmt {
+                            refusals.push((*range, "unsupported", format!("call {obj}.{attr} as a statement")));
+                        }
+                    } else if !info.ops.contains_key(attr) {
+                        refusals.push((*range, "unknown-name", format!("{obj} has no method {attr}")));
+                    }
+                }
+            }
             if let Some(called) = stateful.iter().find(|a| u.named.contains(*a)) {
                 let message = format!("{action} calls {called}, an action: move what they share to a helper");
                 refusals.push((d.name.range, "unsupported", message));
@@ -1078,6 +1886,9 @@ impl Reader {
             }
             if let Some(n) = state.iter().find(|n| u.inner.contains(*n)) {
                 refusals.push((d.name.range, "unsupported", format!("{action} binds {n}, a state variable's name, inside it")));
+            }
+            if let Some(o) = active_sets[i].iter().find(|o| u.inner.contains(*o)) {
+                refusals.push((d.name.range, "unsupported", format!("{action} binds {o}, a module object's name, inside it")));
             }
             let ps = &d.parameters;
             if d.is_async || !d.decorator_list.is_empty() || ps.vararg.is_some() || ps.kwarg.is_some() {
@@ -1092,8 +1903,27 @@ impl Reader {
             };
             let locals: BTreeSet<String> = state.iter().filter(|n| !local(d, u, n)).cloned().collect();
             let mut body = d.body.to_vec();
+            let mut writes_set: BTreeSet<String> =
+                locals.iter().filter(|n| u.assigned.contains(*n) || u.changed.contains(*n)).cloned().collect();
+            writes_set.extend(direct_writes);
+            if !obj_infos.is_empty() {
+                let mut caller: BTreeSet<String> = u.assigned.difference(&u.global).cloned().collect();
+                caller.extend(d.parameters.iter().map(|p| p.name().to_string()));
+                rewrite_objects_body(
+                    &mut body,
+                    true,
+                    &obj_infos,
+                    &parsed_classes,
+                    &local_obj_sets[i],
+                    &caller,
+                    false,
+                    &mut inline_counter,
+                    &mut writes_set,
+                    &mut refusals,
+                );
+            }
             AsMethod { state: &locals }.visit_body(&mut body);
-            let writes: Vec<String> = locals.iter().filter(|n| u.assigned.contains(*n) || u.changed.contains(*n)).cloned().collect();
+            let writes: Vec<String> = writes_set.into_iter().collect();
             spec.actions.push(Action {
                 name: action,
                 params,
@@ -1113,6 +1943,20 @@ impl Reader {
         for f in self.program.functions.iter_mut().filter(|f| f.qualname.starts_with(&prefix)) {
             f.params.iter_mut().for_each(|p| p.ty = widened(p.ty.clone()));
         }
+        let obj_props: BTreeMap<String, properties::ObjectProps> = obj_infos
+            .iter()
+            .map(|(k, info)| {
+                (
+                    k.clone(),
+                    properties::ObjectProps {
+                        attrs: info.attrs.clone(),
+                        consts: info.consts.clone(),
+                        ops: info.ops.clone(),
+                        methods: info.methods.keys().cloned().collect(),
+                    },
+                )
+            })
+            .collect();
         let taken = binds.iter().map(|b| b.0.as_str()).collect();
         let classed = classes.iter().map(|c| c.name.id.as_str()).collect();
         let values = |action: &str, p: &Param| {
@@ -1121,9 +1965,10 @@ impl Reader {
         };
         let calls: BTreeMap<&str, Vec<&[Value]>> =
             spec.actions.iter().map(|a| (a.name.as_str(), a.params.iter().map(|p| values(&a.name, p)).collect())).collect();
-        let against = properties::Module { bound: taken, state: &state, actions: &actions, classes: classed, calls };
+        let against = properties::Module { bound: taken, state: &state, actions: &actions, classes: classed, objects: &obj_props, calls };
         spec.clauses = self.properties(file, &blocks, &against, &mut refusals);
         let has_module = classes.is_empty()
+            || !objects.is_empty()
             || !blocks.is_empty()
             || !state.is_empty()
             || defs.iter().any(|d| !d.name.id.starts_with('_'))
@@ -1133,8 +1978,11 @@ impl Reader {
         if !classes.is_empty() {
             file_refusals.append(&mut refusals);
         }
-        for c in &classes {
-            self.plain_class(file, &module, c, &names, &bound, &state, &stateful, &mut file_refusals);
+        let has_file_refusals = !file_refusals.is_empty();
+        for pc in &parsed_classes {
+            if pc.has_public_methods || !instantiated.contains(&pc.name) {
+                self.emit_plain_class(file, pc);
+            }
         }
         for (range, code, message) in file_refusals {
             let at = self.loc(file, range.start());
@@ -1143,7 +1991,7 @@ impl Reader {
         if !has_module {
             return;
         }
-        if spec.actions.is_empty() && refusals.is_empty() {
+        if spec.actions.is_empty() && refusals.is_empty() && !has_file_refusals {
             refusals.push((Default::default(), "no-actions", format!("{name} has no function that uses a variable it changes")));
         }
         for (range, code, message) in refusals {
@@ -1161,7 +2009,7 @@ impl Reader {
             actions: spec.actions.iter().map(|a| a.name.clone()).collect(),
             invariants,
             properties,
-            constants: Vec::new(),
+            constants: model_consts,
             symmetry: Vec::new(),
             domains,
             types: Vec::new(),
