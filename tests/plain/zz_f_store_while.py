@@ -25,7 +25,7 @@ class F:
 
 @dataclass
 class W:
-    p: P = field(default_factory=P)
+    p: P
 
 
 @dataclass

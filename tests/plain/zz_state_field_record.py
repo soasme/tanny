@@ -25,7 +25,7 @@ class F:
 
 @dataclass
 class W:
-    p: P = field(default_factory=P)
+    p: P
 
 
 @dataclass
@@ -34,7 +34,7 @@ class G:
 
 
 p = P()
-w = W()
+w = W(P())
 
 def f():
     w.p = p

@@ -25,7 +25,7 @@ class F:
 
 @dataclass
 class W:
-    p: P = field(default_factory=P)
+    p: P
 
 
 @dataclass
@@ -37,7 +37,7 @@ p = P()
 
 def f():
     if p.x == 0:
-        w = W()
+        w = W(P())
         w.p = p
         w.p.x = 1
         assert p.x == 0
