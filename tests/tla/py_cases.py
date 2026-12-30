@@ -69,6 +69,12 @@ def py_remove(s, x):
     return frozenset(s)
 
 
+def py_seq_remove(s, x):
+    xs = list(s)
+    xs.remove(x)
+    return tuple(xs)
+
+
 # name, Python, arguments, and how the case applies it if not alone: each
 # operator of Py.tla that gives a value
 CASES = [
@@ -91,6 +97,7 @@ CASES = [
     ("PyTimes", lambda s, n: s * n, itertools.product(SEQS, range(-1, 3))),
     ("PyPop", lambda s: s[:-1] if s else [].pop(), ((s,) for s in SEQS)),
     ("PyLast", lambda s: s[-1] if s else [].pop(), ((s,) for s in SEQS)),
+    ("PySeqRemove", py_seq_remove, itertools.product(SEQS, (0, 1, 2))),
     ("PyReversed", lambda s: tuple(reversed(s)), ((s,) for s in SEQS)),
     ("PyEnumerate", lambda s: tuple(enumerate(s)), ((s,) for s in SEQS)),
     ("PyZip", lambda a, b: tuple(zip(a, b)), itertools.product(SEQS[:6], SEQS[:6])),
