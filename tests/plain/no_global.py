@@ -1,8 +1,8 @@
 """Assigned without global, the name is the function's own: reading it first
-raises.
+is refused.
 
 Expected:
-    FAIL runtime
+    ERROR unknown-name
 """
 
 other = 0

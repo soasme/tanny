@@ -600,7 +600,11 @@ impl<'p> T<'p> {
         Err(crate::Error::User {
             code: "unknown-name",
             loc: self.program.locate(&cx.path, e.range().start().to_usize()),
-            message: format!("name {n} is not defined"),
+            message: if cx.assigned.iter().any(|a| a == n) {
+                format!("{n} is read before the function assigns it: a name a function assigns is its own, unless global says otherwise")
+            } else {
+                format!("name {n} is not defined")
+            },
         })
     }
 

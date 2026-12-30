@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- `tanny check --plain` checks a function that assigns a module's name without `global`: the name is the function's own, as in Python, and reading it first is `FAIL runtime`. It was `unsupported` ([#39](https://github.com/soasme/tanny/issues/39)).
+- `tanny check --plain` checks a function that assigns a module's name without `global`: the name is the function's own, as in Python, and reading it first is an error. It was `unsupported` ([#39](https://github.com/soasme/tanny/issues/39)).
 
 ## 0.14.1
 
