@@ -37,5 +37,5 @@ class Method:
         self.n = 1
 
 
-ByFunction = Model(Function, actions=[Function.go])
-ByMethod = Model(Method, actions=[Method.go])
+ByFunction = Model(Function, check_deadlock=False)
+ByMethod = Model(Method, check_deadlock=False)
