@@ -1,10 +1,26 @@
 # Changelog
 
-## Unreleased
+## 0.14.2
 
 - Refuse `prime` and `unchanged` in a `Property`, as `Property(lambda s: unchanged(s.x))`, as `level-error`: it was `ERROR internal`. Use `ActionInvariant` for what every step keeps.
-- Fixed: wrong `PASS` of `tanny check --plain`, in Tanny 0.14.1: it read what `if TYPE_CHECKING:` and `try: ... except ImportError:` hold as the module's own, so a name Python never binds had a value. A `try` when the module is imported is now `unsupported`, as is a `TYPE_CHECKING` block that holds more than imports.
+- Fixed: wrong `PASS` of `tanny check --plain`, in Tanny 0.14.1: it read what `if TYPE_CHECKING:` and `try: ... except ImportError:` hold as the module's own, so a name Python never binds had a value. A `try` when the module is imported is now `unsupported`, as is a `TYPE_CHECKING` block that holds more than imports. **Check again** a module that `--plain` 0.14.1 passed if it binds a constant or a helper only under `if TYPE_CHECKING:`, or in one branch of `try: ... except ImportError:`: that `PASS` may be wrong.
 - `tanny check --plain` checks a function that assigns a module's name without `global`: the name is the function's own, as in Python, and reading it first is an error. It was `unsupported` ([#39](https://github.com/soasme/tanny/issues/39)).
+
+Release checks (GitHub Actions, ubuntu-latest):
+
+- `make check`: 501/501 verdicts as expected; 264 regression cases, 5751
+  matrix cases, 1581 shared-value cases, 300 random specifications, 66
+  front-end files, and 26 plain models with 1500 random modules agree with
+  Python, 0 differ; 23/23 planted bugs found in the TLA+ models.
+- `make fuzz RUNS=10000 SEED=31341`: 10000 random specifications, 0 differ;
+  10000 mutants, no crash or internal error (136 had no verdict in 60s and
+  ended with `--simulate`); 26 plain models and 10000 random modules, 0
+  differ.
+- `make coverage`: 90.83% of regions (floor 89%).
+- `make tla-oracle`: Manyan and TLC agree on MCByContract (128 states),
+  MCLowering (70545) and MCPy (7289); 23/23 planted bugs found.
+- `make bench-check`: 5 measured, 0 worse (two_phase 1.64 s, was 1.64 s;
+  counters 1.26 s, was 1.27 s).
 
 ## 0.14.1
 
