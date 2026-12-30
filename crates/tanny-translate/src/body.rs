@@ -9,7 +9,7 @@ use std::path::Path;
 use ruff_python_ast::visitor::{Visitor, walk_expr};
 use ruff_python_ast::{self as ast, Expr, Stmt};
 use ruff_text_size::Ranged;
-use tanny_frontend::{Program, Type};
+use tanny_frontend::{Program, RecordField, Type};
 
 use crate::expr::{ANY, Cx, Mode, elem, join};
 use crate::{Error, Result, T};
@@ -71,10 +71,20 @@ fn is_fresh(program: &Program, path: &Path, value: &Expr) -> bool {
         Expr::BoolOp(b) => b.values.iter().all(|v| is_fresh(program, path, v)),
         Expr::Subscript(s) => matches!(&*s.slice, Expr::Slice(_)),
         Expr::Call(c) => match &*c.func {
-            Expr::Name(n) => {
-                ["list", "tuple", "set", "frozenset", "dict", "sorted"].contains(&n.id.as_str())
-                    || program.record(path, n.id.as_str()).is_some()
-            }
+            Expr::Name(n) => match program.record(path, n.id.as_str()) {
+                // a field's value can be changed through the record, so what
+                // is given for one that can change must be fresh too
+                Some(rec) => {
+                    let fresh =
+                        |f: Option<&RecordField>, v: &Expr| f.is_some_and(|f| !mutable(program, path, &f.ty) || is_fresh(program, path, v));
+                    c.arguments.args.iter().enumerate().all(|(i, v)| fresh(rec.fields.get(i), v))
+                        && c.arguments
+                            .keywords
+                            .iter()
+                            .all(|k| fresh(rec.fields.iter().find(|f| Some(f.name.as_str()) == k.arg.as_deref()), &k.value))
+                }
+                None => ["list", "tuple", "set", "frozenset", "dict", "sorted"].contains(&n.id.as_str()),
+            },
             Expr::Attribute(a) => a.attr.id.as_str() == "copy" && !own_call(value),
             _ => false,
         },
@@ -239,10 +249,12 @@ fn stored(e: &Expr) -> Vec<String> {
 }
 
 /// What `value`, of type `ty`, holds is held where it is stored too: no
-/// local of those is alone with its value any more.
-fn share(program: &Program, cx: &mut Cx, value: &Expr, ty: &Type) {
+/// local of those is alone with its value any more, nor is a record one of
+/// whose fields is `target`, as it can be changed through the record.
+fn share(program: &Program, cx: &mut Cx, target: Option<&Expr>, value: &Expr, ty: &Type) {
     if !unshared(program, &cx.path, value, ty) {
-        let stored = stored(value);
+        let mut stored = stored(value);
+        stored.extend(target.filter(|t| t.is_attribute_expr()).and_then(root));
         cx.fresh.retain(|f| !stored.contains(f));
     }
 }
@@ -335,6 +347,7 @@ fn made_shared(program: &Program, path: &Path, body: &[Stmt], out: &mut Vec<Stri
         match e {
             Expr::Name(n) => out.push(n.id.to_string()),
             Expr::Tuple(t) => t.elts.iter().for_each(|x| names(x, out)),
+            Expr::Attribute(_) => out.extend(root(e)),
             _ => {}
         }
     }
@@ -354,7 +367,7 @@ fn made_shared(program: &Program, path: &Path, body: &[Stmt], out: &mut Vec<Stri
                 }
             }
             Stmt::Assign(a) => match a.targets.as_slice() {
-                [Expr::Name(_)] if is_fresh(program, path, &a.value) => {}
+                [Expr::Name(_) | Expr::Attribute(_)] if is_fresh(program, path, &a.value) => {}
                 ts => ts.iter().for_each(|t| names(t, out)),
             },
             Stmt::AnnAssign(a) if !a.value.as_deref().is_some_and(|v| is_fresh(program, path, v)) => names(&a.target, out),
@@ -450,8 +463,10 @@ impl<'p> T<'p> {
     /// which nothing changes it again.
     fn keeps(&self, cx: &Cx, place: &Place, item: bool, value: &Expr, ty: &Type) -> Result<()> {
         // `self.x = self.x` makes no second holder
-        let same = !item && matches!(place, Place::State(f) if root(value).is_some_and(|v| v.strip_prefix("self.") == Some(f)));
-        if same && value.is_attribute_expr() || unshared(self.program, &cx.path, value, ty) {
+        let same = !item
+            && matches!((place, value), (Place::State(f), Expr::Attribute(a))
+                if a.attr.id.as_str() == f && matches!(&*a.value, Expr::Name(n) if n.id.as_str() == "self"));
+        if same || unshared(self.program, &cx.path, value, ty) {
             return Ok(());
         }
         let changed = |n: &str, by: &[String]| reaches(cx.spec, n, by);
@@ -773,7 +788,7 @@ impl<'p> T<'p> {
                 let mut cx = cx.clone();
                 for (t, v) in t.elts.iter().zip(values) {
                     self.kept(&cx, t, v, &x)?;
-                    share(self.program, &mut cx, v, &x);
+                    share(self.program, &mut cx, Some(t), v, &x);
                 }
                 Ok(())
             }
@@ -784,7 +799,8 @@ impl<'p> T<'p> {
             }
             target if Self::is_nested_attr(target) => {
                 let (place, _, _) = self.attr_chain(cx, target, true)?;
-                self.keeps(cx, &place, true, value, ty)
+                // a field, unlike an item, can be changed in place
+                self.keeps(cx, &place, false, value, ty)
             }
             target => self.keeps(cx, &self.place(cx, target)?, false, value, ty),
         }
@@ -821,7 +837,7 @@ impl<'p> T<'p> {
                 _ => return Err(self.unsupported(cx, s, "method pop is not supported here")),
             };
             self.kept(cx, target, value, &val_ty)?;
-            share(self.program, cx, value, &val_ty);
+            share(self.program, cx, Some(target), value, &val_ty);
             let dst = if Self::is_nested_attr(target) { self.attr_chain(cx, target, true)?.0 } else { self.place(cx, target)? };
             let out = if dst.field() == src.field() && src_path.is_empty() && !Self::is_nested_attr(target) {
                 self.assign(cx, target, val_expr, val_ty, cur)?
@@ -856,7 +872,7 @@ impl<'p> T<'p> {
                         let (val, ty) = self.expr(cx, y)?;
                         let place = self.place(cx, x)?;
                         self.keeps(cx, &place, false, y, &ty)?;
-                        share(self.program, cx, y, &ty);
+                        share(self.program, cx, None, y, &ty);
                         fields.push((place, val));
                         types.push(ty);
                     }
@@ -874,7 +890,7 @@ impl<'p> T<'p> {
                 }
                 let (value, ty) = self.expr(cx, &a.value)?;
                 self.kept(cx, target, &a.value, &ty)?;
-                share(self.program, cx, &a.value, &ty);
+                share(self.program, cx, Some(target), &a.value, &ty);
                 let out = self.assign(cx, target, value, ty, cur)?;
                 set_fresh(cx, target, is_fresh(self.program, &cx.path, &a.value));
                 Ok((out, false))
@@ -886,7 +902,7 @@ impl<'p> T<'p> {
                     }
                     let (value, ty) = self.expr(cx, v)?;
                     self.kept(cx, &a.target, v, &ty)?;
-                    share(self.program, cx, v, &ty);
+                    share(self.program, cx, Some(&a.target), v, &ty);
                     let out = self.assign(cx, &a.target, value, ty, cur)?;
                     set_fresh(cx, &a.target, is_fresh(self.program, &cx.path, v));
                     Ok((out, false))
@@ -1052,7 +1068,7 @@ impl<'p> T<'p> {
                     };
                     if let Some(v) = &kept {
                         self.keeps(cx, &place, true, x, v)?;
-                        share(self.program, cx, x, v);
+                        share(self.program, cx, None, x, v);
                     }
                 }
                 // as an item assigned by subscript: a state variable's member
@@ -1165,7 +1181,7 @@ impl<'p> T<'p> {
                 // what is written in it
                 if nested(self.program, &cx.path, &st) && root(&f.iter).is_none() {
                     self.keeps(cx, &Place::Local(String::new()), false, &f.iter, &st)?;
-                    share(self.program, cx, &f.iter, &st);
+                    share(self.program, cx, None, &f.iter, &st);
                 }
                 let name = self.fresh("For");
                 let params: Vec<String> = cx.bound.iter().map(|b| b.1.clone()).collect();
