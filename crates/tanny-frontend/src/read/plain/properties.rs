@@ -35,6 +35,7 @@ pub(super) struct Module<'a> {
     pub(super) actions: &'a BTreeSet<String>,
     pub(super) classes: BTreeSet<&'a str>,
     pub(super) objects: &'a BTreeMap<String, ObjectProps>,
+    pub(super) enums: &'a BTreeSet<String>,
     /// Each action's parameters' values, in order.
     pub(super) calls: BTreeMap<&'a str, Vec<&'a [Value]>>,
 }
@@ -198,7 +199,10 @@ impl Reader {
             Some(args) => {
                 // a call the program never makes would be assumed made
                 let made = args.len() == domains.len()
-                    && args.iter().zip(domains).all(|(a, d)| written(a, true) && self.value(file, a).is_ok_and(|v| d.contains(&v)));
+                    && args
+                        .iter()
+                        .zip(domains)
+                        .all(|(a, d)| written(a, true, module.enums) && self.value(file, a).is_ok_and(|v| d.contains(&v)));
                 if !made {
                     return Err(format!("{op}({action}(...)) is of a call {action} takes, each argument a value of its hint written out"));
                 }

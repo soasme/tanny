@@ -131,7 +131,8 @@ def stated(source: str) -> Stated:
                         case ast.Name(action):
                             found.fair.append((op == "strong_fair", action, None))
                         case ast.Call(ast.Name(action), args, []):
-                            found.fair.append((op == "strong_fair", action, tuple(ast.literal_eval(a) for a in args)))
+                            compiled_args = tuple(compile(ast.fix_missing_locations(ast.Expression(a)), "model.py", "eval") for a in args)
+                            found.fair.append((op == "strong_fair", action, compiled_args))
                         case _:
                             raise LookupError(f"not judged here: {ast.unparse(line)}")
                 case ast.Assign([ast.Name(name)], value):
@@ -238,19 +239,23 @@ def holds_over_time(module: dict, properties: Stated, states: dict, edges: dict,
                 raise LookupError(f"a predicate over time fails: {e!r}") from e
         return out
 
+    fair = [
+        (strong, action, None if args is None else tuple(eval(a, module) for a in args))
+        for strong, action, args in properties.fair
+    ]
     for form, predicates in properties.live.values():
         p = where(predicates[0])
         not_p = states.keys() - p
         if form == "some time":
             region = reached({initial}, not_p, edges) if initial in not_p else set()
-            broken_by = any(fair_cycles(region, edges, properties.fair))
+            broken_by = any(fair_cycles(region, edges, fair))
         elif form == "infinitely often":
-            broken_by = any(fair_cycles(set(not_p), edges, properties.fair))
+            broken_by = any(fair_cycles(set(not_p), edges, fair))
         elif form == "from some point on":
-            broken_by = any(c & not_p for c in fair_cycles(set(states), edges, properties.fair))
+            broken_by = any(c & not_p for c in fair_cycles(set(states), edges, fair))
         else:
             not_q = states.keys() - where(predicates[1])
-            broken_by = any(fair_cycles(reached(p & not_q, not_q, edges), edges, properties.fair))
+            broken_by = any(fair_cycles(reached(p & not_q, not_q, edges), edges, fair))
         if broken_by:
             return False
     return True
@@ -429,7 +434,7 @@ def differs(exe: str, path: Path) -> tuple[str | None, str]:
                 continue
             why = re.sub(r"^.*?\.py:\d+:(\d+:)? *", "", got["detail"].splitlines()[0])
             why = re.sub(r"\b(xs|ys|zs|t|s|n|flag|who|act\d)\b", "_", why)
-            if not summary or not summary.startswith(("FAIL", "ERROR")):
+            if (got["model"] == path.stem and not summary.startswith("FAIL")) or not summary or not summary.startswith(("FAIL", "ERROR")):
                 summary = f"{tanny}: {why[:110]}"
             if kind in REFUSALS:
                 continue
@@ -753,7 +758,15 @@ def enum_module_of(rng: random.Random) -> str:
         lines.append("counts: dict[Color, int] = {}")
     lines.append("")
 
+    obj_hazard_kind = None
     if with_obj:
+        h = rng.random()
+        if h < 0.02:
+            obj_hazard_kind = "caller_binds"
+        elif h < 0.04:
+            obj_hazard_kind = "kw_only"
+        elif h < 0.06:
+            obj_hazard_kind = "loop_local"
         lines += [
             "class Lamp:",
             "    def __init__(self):",
@@ -762,11 +775,23 @@ def enum_module_of(rng: random.Random) -> str:
             "    def set_color(self, target: Color):",
             "        self.color = target",
             "",
-            "lamp = Lamp()",
-            "",
         ]
+        if obj_hazard_kind == "caller_binds":
+            lines += ["    def set_default(self):", "        self.color = Color.GREEN", ""]
+        elif obj_hazard_kind == "kw_only":
+            lines += ["    def set_kw(self, *, target: Color):", "        self.color = target", ""]
+        elif obj_hazard_kind == "loop_local":
+            lines += [
+                "    def step(self, first: bool):",
+                "        if first:",
+                "            picked = Color.GREEN",
+                "        self.color = picked",
+                "",
+            ]
+        lines += ["lamp = Lamp()", ""]
 
-    for i in range(rng.randint(1, 3)):
+    n_acts = rng.randint(1, 3)
+    for i in range(n_acts):
         param_ty = rng.choice(["Color", "Literal[Color.RED, Color.GREEN]"])
         globals_needed = ["c"]
         if with_opt:
@@ -775,6 +800,15 @@ def enum_module_of(rng: random.Random) -> str:
             globals_needed.append("seen")
         if with_dict:
             globals_needed.append("counts")
+        if i == 0 and obj_hazard_kind == "caller_binds":
+            lines += [f"def act{i}(Color: bool):", "    lamp.set_default()", ""]
+            continue
+        if i == 0 and obj_hazard_kind == "kw_only":
+            lines += [f"def act{i}(x: {param_ty}):", "    lamp.set_kw(x)", ""]
+            continue
+        if i == 0 and obj_hazard_kind == "loop_local":
+            lines += [f"def act{i}(x: {param_ty}):", "    for j in range(2):", "        lamp.step(j == 0)", ""]
+            continue
         body = [f"global {', '.join(globals_needed)}"]
         hazard = rng.random()
         if hazard < 0.02:
@@ -837,6 +871,13 @@ def enum_module_of(rng: random.Random) -> str:
         lines += ["if TYPE_CHECKING:", "    from tanny import always, prime", ""]
         for i, p in enumerate(rng.sample(props, min(len(props), rng.randint(1, 2)))):
             lines.append(f"    p{i} = always({p})")
+        if rng.random() < 0.4:
+            lines.insert(-2 if lines[-2].startswith("    p0") else -1, "    from tanny import eventually, fair, leads_to, strong_fair")
+            live_form = rng.choice(["eventually(c == Color.GREEN)", "leads_to(c == Color.RED, c == Color.GREEN)"])
+            lines.append(f"    q = {live_form}")
+            if rng.random() < 0.5:
+                op = rng.choice(["fair", "strong_fair"])
+                lines.append(f"    {op}(act0)")
         lines.append("")
     return "\n".join(lines)
 

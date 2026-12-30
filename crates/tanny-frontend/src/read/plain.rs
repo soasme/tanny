@@ -2148,7 +2148,15 @@ impl Reader {
         };
         let calls: BTreeMap<&str, Vec<&[Value]>> =
             spec.actions.iter().map(|a| (a.name.as_str(), a.params.iter().map(|p| values(&a.name, p)).collect())).collect();
-        let against = properties::Module { bound: taken, state: &state, actions: &actions, classes: classed, objects: &obj_props, calls };
+        let against = properties::Module {
+            bound: taken,
+            state: &state,
+            actions: &actions,
+            classes: classed,
+            objects: &obj_props,
+            enums: &all_enums,
+            calls,
+        };
         spec.clauses = self.properties(file, &blocks, &against, &mut refusals);
         let has_module = classes.is_empty()
             || !objects.is_empty()
