@@ -44,7 +44,7 @@ one at a time, in any order, with any arguments of their domains, forever.
 | State | Each module-level name bound once to a value written out, that a function rebinds under `global`, changes in place, or uses while it is a value that can change. |
 | Constant | A module-level value that cannot change and that nothing rebinds. |
 | Initial state | The values the module binds, one state. |
-| Action | Every public module-level function. One that uses no state and whose hints give no values to call it with is not checked, with the warning `not-checked`. A name starting with `_` is a helper, which may not use state. |
+| Action | Every public module-level function. One that uses no state and whose hints give no values to call it with is not checked, with the warning `not-checked`. A name starting with `_` is a pure helper, which may not use module state; omitted return or parameter type hints are inferred at each call site (recursive helpers need a return hint). |
 | Parameters | Every value of the hint: `bool`, `Literal[...]`, and unions of them with `None`. Another type, `int` among them, is `ERROR missing-domain`. |
 | Types | From the initial value; a hint, `owner: str \| None = None`, says more. A `None`, or an empty collection, with no hint is an error. |
 | Step | What a call does. A call that changes no state is not a step: the early return of a guard. |

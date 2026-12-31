@@ -301,6 +301,8 @@ pub struct Operator {
     pub params: Vec<Param>,
     pub body: Vec<Stmt>,
     pub returns: Type,
+    /// Its return type was omitted and must be inferred at each call site.
+    pub inferred_return: bool,
     pub property: bool,
     /// It has a keyword-only parameter, which tanny would bind by position: a
     /// call of it is refused.
@@ -361,6 +363,8 @@ pub struct Function {
     pub ensures: Vec<Lambda>,
     pub body: Vec<Stmt>,
     pub returns: Type,
+    /// Its return type was omitted and must be inferred at each call site.
+    pub inferred_return: bool,
     pub loc: Loc,
     /// A parameter of a type tanny cannot read, as `float`: where it is, and
     /// why. A call to the function is refused saying so (#4).
