@@ -444,11 +444,17 @@ own is the fairness they assume. The block never runs.
   mapping (with `**rest`) patterns, plus guards. Class patterns, binding a
   `global` in a pattern, and bool/sequence/mapping patterns over unknown or
   mixed union types are refused.
+- `@dataclass` subclasses declare record value types (data-only) or classes
+  with defaults (`field(default=..., default_factory=list|set|dict|frozenset)`),
+  value equality (`==`, `!=`), and `frozen=True` (refusing field assignment
+  and allowing hashing when fields are immutable). Options like `eq=False`,
+  `order=True`, `init=False`, `slots=True`, and mutable bare defaults are
+  refused.
 - A module binds names to values written out or plain class objects, defines
-  functions, plain classes, and plain `Enum` subclasses, and imports.
-  Anything else it runs at import is `unsupported`, as are imports of your
-  own modules, inheritance, decorators, and a function that reaches names by
-  `globals()`, `exec` or `setattr`.
+  functions, plain classes, `@dataclass` subclasses, and plain `Enum`
+  subclasses, and imports. Anything else it runs at import is `unsupported`,
+  as are imports of your own modules, inheritance, other decorators, and a
+  function that reaches names by `globals()`, `exec` or `setattr`.
 - A list, set or dict that two names share is refused, as everywhere.
 
 [docs/plain.md](plain.md) gives the whole contract.
@@ -1126,7 +1132,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: soasme/tanny@v0.15.0
+      - uses: soasme/tanny@v0.15.2
         with:
           root: src/
           paths: specs/
@@ -1161,7 +1167,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0       # the base commit, for its worktree
-      - uses: soasme/tanny@v0.15.0
+      - uses: soasme/tanny@v0.15.2
         with:
           root: src/
           paths: specs/
@@ -1199,7 +1205,7 @@ Add Tanny to `.pre-commit-config.yaml`. The hook lives in [tanny-pre-commit](htt
 ```yaml
 repos:
   - repo: https://github.com/soasme/tanny-pre-commit
-    rev: v0.15.0
+    rev: v0.15.2
     hooks:
       - id: tanny
         args: [--root, src/]

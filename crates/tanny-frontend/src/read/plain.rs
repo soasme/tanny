@@ -336,6 +336,7 @@ struct PlainClass {
     domains: Vec<(String, Vec<Value>)>,
     raw_methods: Vec<PlainMethod>,
     has_public_methods: bool,
+    frozen: bool,
     structural_refusals: Vec<(TextRange, &'static str, String)>,
     standalone_refusals: Vec<(TextRange, &'static str, String)>,
 }
@@ -346,6 +347,7 @@ struct ObjectInfo {
     consts: BTreeMap<String, String>,
     ops: BTreeMap<String, String>,
     methods: BTreeMap<String, usize>,
+    frozen: bool,
     cls_idx: usize,
 }
 
@@ -1041,21 +1043,36 @@ fn type_checking(module: &[Stmt], test: &Expr) -> bool {
 }
 
 /// Whether evaluating an expression runs nothing that could change a value:
-/// no call but of an empty collection.
-fn inert(e: &Expr) -> bool {
-    struct Calls(bool);
-    impl<'a> Visitor<'a> for Calls {
+/// no call but of an empty collection or a plain dataclass constructor.
+fn inert(e: &Expr, records: &BTreeSet<String>) -> bool {
+    struct Calls<'a> {
+        records: &'a BTreeSet<String>,
+        impure: bool,
+    }
+    impl<'a> Visitor<'a> for Calls<'_> {
         fn visit_expr(&mut self, e: &'a Expr) {
             match e {
                 Expr::Call(c) if empty(c) => {}
-                Expr::Call(_) | Expr::Named(_) | Expr::Await(_) | Expr::Yield(_) | Expr::YieldFrom(_) => self.0 = true,
+                Expr::Call(c)
+                    if matches!(&*c.func, Expr::Name(n) if self.records.contains(n.id.as_str()))
+                        && !c.arguments.args.iter().any(|a| matches!(a, Expr::Starred(_)))
+                        && c.arguments.keywords.iter().all(|k| k.arg.is_some()) =>
+                {
+                    for a in &c.arguments.args {
+                        self.visit_expr(a);
+                    }
+                    for kw in &c.arguments.keywords {
+                        self.visit_expr(&kw.value);
+                    }
+                }
+                Expr::Call(_) | Expr::Named(_) | Expr::Await(_) | Expr::Yield(_) | Expr::YieldFrom(_) => self.impure = true,
                 _ => walk_expr(self, e),
             }
         }
     }
-    let mut calls = Calls(false);
+    let mut calls = Calls { records, impure: false };
     calls.visit_expr(e);
-    !calls.0
+    !calls.impure
 }
 
 /// `set()`, `list()`, `dict()` and `frozenset()`.
@@ -1074,6 +1091,7 @@ enum EnumKey {
     List(Vec<EnumKey>),
     Set(Vec<EnumKey>),
     Dict(Vec<(EnumKey, EnumKey)>),
+    Record(String, Vec<(String, EnumKey)>),
 }
 
 fn enum_value_key(v: &Value) -> EnumKey {
@@ -1087,24 +1105,44 @@ fn enum_value_key(v: &Value) -> EnumKey {
         Value::List(xs) => EnumKey::List(xs.iter().map(enum_value_key).collect()),
         Value::Set(xs) => EnumKey::Set(xs.iter().map(enum_value_key).collect()),
         Value::Dict(kvs) => EnumKey::Dict(kvs.iter().map(|(k, x)| (enum_value_key(k), enum_value_key(x))).collect()),
+        Value::Record { name, fields } => {
+            EnumKey::Record(name.clone(), fields.iter().map(|(k, x)| (k.clone(), enum_value_key(x))).collect())
+        }
     }
 }
 
 /// Whether a value is written out, so that nothing else holds it; `whole`
 /// where nothing can change it either.
-fn written(e: &Expr, whole: bool, enums: &BTreeSet<String>) -> bool {
-    let all = |xs: &[Expr]| xs.iter().all(|x| written(x, whole, enums));
+fn written(e: &Expr, whole: bool, enums: &BTreeSet<String>, records: &BTreeMap<String, bool>) -> bool {
+    let all = |xs: &[Expr]| xs.iter().all(|x| written(x, whole, enums, records));
     match e {
         Expr::NumberLiteral(_) | Expr::BooleanLiteral(_) | Expr::NoneLiteral(_) | Expr::StringLiteral(_) => true,
         Expr::Attribute(a) => matches!(&*a.value, Expr::Name(n) if enums.contains(n.id.as_str())),
-        Expr::UnaryOp(u) => written(&u.operand, whole, enums),
+        Expr::UnaryOp(u) => written(&u.operand, whole, enums, records),
         Expr::Tuple(t) => all(&t.elts),
         Expr::List(l) => !whole && all(&l.elts),
         Expr::Set(s) => !whole && all(&s.elts),
         Expr::Dict(d) => {
-            !whole && d.items.iter().all(|i| i.key.as_ref().is_some_and(|k| written(k, true, enums)) && written(&i.value, false, enums))
+            !whole
+                && d.items
+                    .iter()
+                    .all(|i| i.key.as_ref().is_some_and(|k| written(k, true, enums, records)) && written(&i.value, false, enums, records))
         }
-        Expr::Call(c) => empty(c) && (!whole || matches!(&*c.func, Expr::Name(n) if n.id.as_str() == "frozenset")),
+        Expr::Call(c) => {
+            if empty(c) && (!whole || matches!(&*c.func, Expr::Name(n) if n.id.as_str() == "frozenset")) {
+                return true;
+            }
+            if let Expr::Name(n) = &*c.func
+                && let Some(&immut) = records.get(n.id.as_str())
+                && (!whole || immut)
+                && !c.arguments.args.iter().any(|a| matches!(a, Expr::Starred(_)))
+                && c.arguments.keywords.iter().all(|k| k.arg.is_some())
+            {
+                return c.arguments.args.iter().all(|a| written(a, whole, enums, records))
+                    && c.arguments.keywords.iter().all(|kw| written(&kw.value, whole, enums, records));
+            }
+            false
+        }
         _ => false,
     }
 }
@@ -1122,6 +1160,7 @@ fn type_of(v: &Value) -> Option<Type> {
         Value::Int(_) => Type::Int,
         Value::Str(_) => Type::Str,
         Value::Enum { sort, .. } => Type::Enum(sort.clone()),
+        Value::Record { name, .. } => Type::Record(name.clone()),
         Value::Tuple(xs) => Type::Seq { elem: Box::new(one(&mut xs.iter())?), list: false },
         Value::List(xs) => Type::Seq { elem: Box::new(one(&mut xs.iter())?), list: true },
         Value::Set(xs) => Type::Set { elem: Box::new(one(&mut xs.iter())?), frozen: false },
@@ -1154,6 +1193,254 @@ impl Reader {
     fn is_auto_call(&self, file: usize, e: &Expr) -> bool {
         let Expr::Call(c) = e else { return false };
         c.arguments.is_empty() && self.enum_lib(file, &c.func).as_deref() == Some("auto")
+    }
+
+    fn parse_dataclass_decorator(&self, file: usize, c: &ast::StmtClassDef) -> Option<Result<bool, (TextRange, String)>> {
+        let has_dc = c.decorator_list.iter().any(|d| {
+            let named = match &d.expression {
+                Expr::Call(call) => &*call.func,
+                e => e,
+            };
+            self.dataclass_lib(file, named).as_deref() == Some("dataclass")
+        });
+        if !has_dc {
+            return None;
+        }
+        let cls_name = c.name.id.as_str();
+        if c.decorator_list.len() != 1 {
+            return Some(Err((c.name.range, format!("{cls_name}: only @dataclass is supported on a class"))));
+        }
+        let dec = &c.decorator_list[0].expression;
+        let Expr::Call(call) = dec else { return Some(Ok(false)) };
+        if !call.arguments.args.is_empty() {
+            return Some(Err((call.range(), format!("{cls_name}: @dataclass takes keyword arguments only"))));
+        }
+        let mut frozen = false;
+        for kw in &call.arguments.keywords {
+            let Some(arg) = kw.arg.as_ref() else {
+                return Some(Err((kw.value.range(), format!("{cls_name}: **kwargs in @dataclass is not supported"))));
+            };
+            let Expr::BooleanLiteral(b) = &kw.value else {
+                return Some(Err((kw.value.range(), format!("{cls_name}: @dataclass({arg}=...) expects True or False"))));
+            };
+            match (arg.id.as_str(), b.value) {
+                ("frozen", v) => frozen = v,
+                ("eq", true) | ("repr", _) | ("order", false) | ("init", true) | ("slots", false) | ("kw_only", false) => {}
+                (other, v) => {
+                    return Some(Err((kw.range(), format!("{cls_name}: @dataclass({other}={v}) is not supported"))));
+                }
+            }
+        }
+        Some(Ok(frozen))
+    }
+
+    fn parse_dataclass_field_default(
+        &self,
+        file: usize,
+        expr: &Expr,
+        enums: &BTreeSet<String>,
+        records: &BTreeMap<String, bool>,
+    ) -> Result<Expr, (TextRange, String)> {
+        if let Expr::Call(c) = expr
+            && self.dataclass_lib(file, &c.func).as_deref() == Some("field")
+        {
+            if !c.arguments.args.is_empty() {
+                return Err((c.range(), "field() takes keyword arguments only".into()));
+            }
+            let mut default_expr: Option<Expr> = None;
+            let mut factory_expr: Option<Expr> = None;
+            for kw in &c.arguments.keywords {
+                let Some(arg) = kw.arg.as_ref() else {
+                    return Err((kw.value.range(), "**kwargs in field() is not supported".into()));
+                };
+                match arg.id.as_str() {
+                    "default" => {
+                        if !written(&kw.value, true, enums, records) {
+                            return Err((kw.value.range(), "field(default=...) must be an immutable literal".into()));
+                        }
+                        default_expr = Some(kw.value.clone());
+                    }
+                    "default_factory" => {
+                        let Expr::Name(n) = &kw.value else {
+                            return Err((kw.value.range(), "field(default_factory=...) supports list, set, dict, or frozenset".into()));
+                        };
+                        if !matches!(n.id.as_str(), "list" | "set" | "dict" | "frozenset") {
+                            return Err((kw.value.range(), "field(default_factory=...) supports list, set, dict, or frozenset".into()));
+                        }
+                        factory_expr = Some(Expr::Call(ast::ExprCall {
+                            func: Box::new(kw.value.clone()),
+                            arguments: ast::Arguments {
+                                args: Default::default(),
+                                keywords: Default::default(),
+                                range: kw.value.range(),
+                                node_index: Default::default(),
+                            },
+                            range_start: kw.value.range().start(),
+                            node_index: Default::default(),
+                        }));
+                    }
+                    other => {
+                        return Err((kw.range(), format!("field({other}=...) is not supported")));
+                    }
+                }
+            }
+            return match (default_expr, factory_expr) {
+                (Some(d), None) => Ok(d),
+                (None, Some(f)) => Ok(f),
+                _ => Err((c.range(), "field() requires either default= or default_factory=".into())),
+            };
+        }
+        if !written(expr, true, enums, records) {
+            return Err((expr.range(), "dataclass field default must be immutable; use field(default_factory=...)".into()));
+        }
+        Ok(expr.clone())
+    }
+
+    fn is_immutable_type(&self, file: usize, ty: &Type) -> bool {
+        match ty.bare() {
+            Type::Int | Type::Bool | Type::Str | Type::None | Type::Enum(_) | Type::Model(_) | Type::Literal(_) => true,
+            Type::Seq { elem, list: false } => self.is_immutable_type(file, elem),
+            Type::Set { elem, frozen: true } => self.is_immutable_type(file, elem),
+            Type::Union(ps) => ps.iter().all(|p| self.is_immutable_type(file, p)),
+            Type::Record(name) => self
+                .program
+                .record(&self.files[file].path, name)
+                .is_some_and(|r| r.frozen && r.fields.iter().all(|f| self.is_immutable_type(file, &f.ty))),
+            _ => false,
+        }
+    }
+
+    fn record_immutability(&self, file: usize) -> BTreeMap<String, bool> {
+        let path = &self.files[file].path;
+        self.program
+            .records
+            .iter()
+            .filter(|(p, _)| p == path)
+            .map(|(_, r)| (r.name.clone(), r.frozen && r.fields.iter().all(|f| self.is_immutable_type(file, &f.ty))))
+            .collect()
+    }
+
+    fn is_data_record(&self, file: usize, c: &ast::StmtClassDef) -> bool {
+        self.parse_dataclass_decorator(file, c).is_some() && !c.body.iter().any(|s| matches!(s, Stmt::FunctionDef(_)))
+    }
+
+    /// Collect and validate plain data-only `@dataclass` definitions before
+    /// reading module globals so `Point(0, 0)` resolves as a value.
+    pub(super) fn collect_plain_records(&mut self, file: usize) {
+        let body = self.files[file].body.clone();
+        let path = self.files[file].path.clone();
+        let all_enums: BTreeSet<String> = self.program.enums.iter().filter(|(p, _, _)| p == &path).map(|(_, cls, _)| cls.clone()).collect();
+        let mut seen_records = BTreeSet::new();
+        let mut refusals: Vec<(TextRange, &'static str, String)> = Vec::new();
+
+        for s in docstring_dropped(&body) {
+            let Stmt::ClassDef(c) = s else { continue };
+            let Some(dec) = self.parse_dataclass_decorator(file, c) else { continue };
+            if c.body.iter().any(|stmt| matches!(stmt, Stmt::FunctionDef(_))) {
+                continue;
+            }
+            let cls_name = c.name.id.to_string();
+            if !seen_records.insert(cls_name.clone()) {
+                continue;
+            }
+            let before = refusals.len();
+            let frozen = match dec {
+                Ok(f) => f,
+                Err((range, msg)) => {
+                    refusals.push((range, "unsupported", msg));
+                    false
+                }
+            };
+            if cls_name.starts_with('_') {
+                refusals.push((c.name.range, "unsupported", format!("{cls_name}: private dataclasses are not read yet")));
+            }
+            if c.type_params.is_some() {
+                refusals.push((c.name.range, "unsupported", format!("{cls_name}: generic dataclasses are not read yet")));
+            }
+            if !plain_bases(c) {
+                refusals.push((c.name.range, "unsupported", format!("{cls_name}: dataclasses with bases are not read yet")));
+            }
+            let immut = self.record_immutability(file);
+            let mut fields: Vec<RecordField> = Vec::new();
+            let mut seen_fields: BTreeSet<String> = BTreeSet::new();
+            let mut saw_default = false;
+            for stmt in docstring_dropped(&c.body) {
+                match stmt {
+                    Stmt::Pass(_) => {}
+                    Stmt::Expr(e) if e.value.is_string_literal_expr() => {}
+                    Stmt::AnnAssign(a) => {
+                        let Expr::Name(n) = &*a.target else {
+                            refusals.push((a.range, "unsupported", format!("{cls_name}: unsupported dataclass field")));
+                            continue;
+                        };
+                        let fname = n.id.to_string();
+                        if fname.starts_with('_') || !fname.is_ascii() {
+                            refusals.push((
+                                a.range,
+                                "unsupported",
+                                format!("{cls_name}.{fname}: private, dunder, or non-ASCII field names are not supported"),
+                            ));
+                            continue;
+                        }
+                        if !seen_fields.insert(fname.clone()) {
+                            refusals.push((a.range, "unsupported", format!("{cls_name}.{fname} is defined twice")));
+                            continue;
+                        }
+                        let ty = match self.ty(file, &a.annotation) {
+                            Ok(ty) => ty,
+                            Err(m) => {
+                                refusals.push((a.annotation.range(), "unsupported", format!("{cls_name}.{fname}: {m}")));
+                                continue;
+                            }
+                        };
+                        let (default, value) = match a.value.as_deref() {
+                            Some(raw) => {
+                                saw_default = true;
+                                match self.parse_dataclass_field_default(file, raw, &all_enums, &immut) {
+                                    Ok(def_expr) => match self.value(file, &def_expr) {
+                                        Ok(val) => {
+                                            if !ty.holds(&val) {
+                                                let msg = format!("{cls_name}.{fname}: default value is not of its declared type");
+                                                refusals.push((raw.range(), "unsupported", msg));
+                                                continue;
+                                            }
+                                            (Some(def_expr), Some(val))
+                                        }
+                                        Err(m) => {
+                                            refusals.push((raw.range(), "unsupported", format!("{cls_name}.{fname}: {m}")));
+                                            continue;
+                                        }
+                                    },
+                                    Err((range, msg)) => {
+                                        refusals.push((range, "unsupported", format!("{cls_name}.{fname}: {msg}")));
+                                        continue;
+                                    }
+                                }
+                            }
+                            None => {
+                                if saw_default {
+                                    let msg = format!("{cls_name}.{fname}: non-default field cannot follow default field");
+                                    refusals.push((a.range, "unsupported", msg));
+                                    continue;
+                                }
+                                (None, None)
+                            }
+                        };
+                        fields.push(RecordField { name: fname, ty, default, value });
+                    }
+                    other => {
+                        refusals.push((other.range(), "unsupported", format!("{cls_name}: unsupported statement in dataclass body")));
+                    }
+                }
+            }
+            if refusals.len() == before {
+                self.program.records.push((path.clone(), RecordDef { name: cls_name, frozen, fields }));
+            }
+        }
+        for (range, code, message) in refusals {
+            let at = self.loc(file, range.start());
+            self.diag(code, at, message, None);
+        }
     }
 
     fn enum_domains(&self, file: usize) -> Vec<(String, Vec<Value>)> {
@@ -1243,7 +1530,7 @@ impl Reader {
                         continue;
                     }
                     used_auto = Some(false);
-                    if !written(value, true, &empty_enums) {
+                    if !written(value, true, &empty_enums, &BTreeMap::new()) {
                         let message = format!("{cls_name}.{member}: Enum values must be immutable literals or auto()");
                         refusals.push((value.range(), "unsupported", message));
                         continue;
@@ -1362,6 +1649,7 @@ impl Reader {
         mod_stateful: &BTreeSet<String>,
         mod_objects: &BTreeSet<String>,
         mod_enums: &BTreeSet<String>,
+        mod_records: &BTreeMap<String, bool>,
         file_refusals: &mut Vec<(TextRange, &'static str, String)>,
     ) -> PlainClass {
         let cls_name = c.name.id.to_string();
@@ -1374,9 +1662,20 @@ impl Reader {
         if cls_name.starts_with('_') {
             structural_refusals.push((c.name.range, "unsupported", format!("{cls_name}: private classes are not read yet")));
         }
-        if !c.decorator_list.is_empty() {
-            structural_refusals.push((c.name.range, "unsupported", format!("{cls_name}: decorated classes are not read yet")));
-        }
+        let dc_frozen = match self.parse_dataclass_decorator(file, c) {
+            Some(Ok(f)) => Some(f),
+            Some(Err((range, msg))) => {
+                structural_refusals.push((range, "unsupported", msg));
+                Some(false)
+            }
+            None => {
+                if !c.decorator_list.is_empty() {
+                    structural_refusals.push((c.name.range, "unsupported", format!("{cls_name}: decorated classes are not read yet")));
+                }
+                None
+            }
+        };
+        let frozen = dc_frozen.unwrap_or(false);
         if c.type_params.is_some() {
             structural_refusals.push((c.name.range, "unsupported", format!("{cls_name}: generic classes are not read yet")));
         }
@@ -1386,6 +1685,7 @@ impl Reader {
 
         let mut class_hints: Vec<(String, &Expr, TextRange)> = Vec::new();
         let mut class_consts: Vec<(String, Option<&Expr>, &Expr, TextRange)> = Vec::new();
+        let mut dc_fields: Vec<(String, &Expr, Option<&Expr>, TextRange)> = Vec::new();
         let mut init_def: Option<&ast::StmtFunctionDef> = None;
         let mut methods: Vec<&ast::StmtFunctionDef> = Vec::new();
         let mut seen_methods = BTreeSet::new();
@@ -1396,6 +1696,16 @@ impl Reader {
             match s {
                 Stmt::Pass(_) => {}
                 Stmt::Expr(e) if e.value.is_string_literal_expr() => {}
+                Stmt::AnnAssign(a) if dc_frozen.is_some() => match &*a.target {
+                    Expr::Name(n) => {
+                        let attr = n.id.to_string();
+                        if !seen_attrs.insert(attr.clone()) {
+                            structural_refusals.push((a.range, "unsupported", format!("{cls_name}.{attr} is bound again")));
+                        }
+                        dc_fields.push((attr, &*a.annotation, a.value.as_deref(), a.range));
+                    }
+                    _ => structural_refusals.push((a.range, "unsupported", format!("{cls_name}: unsupported class attribute"))),
+                },
                 Stmt::AnnAssign(a) => match (&*a.target, a.value.as_deref()) {
                     (Expr::Name(n), None) => {
                         let attr = n.id.to_string();
@@ -1404,7 +1714,7 @@ impl Reader {
                         }
                         class_hints.push((attr, &*a.annotation, a.range));
                     }
-                    (Expr::Name(n), Some(v)) if written(v, true, mod_enums) => {
+                    (Expr::Name(n), Some(v)) if written(v, true, mod_enums, mod_records) => {
                         let attr = n.id.to_string();
                         if !seen_attrs.insert(attr.clone()) {
                             structural_refusals.push((a.range, "unsupported", format!("{cls_name}.{attr} is bound again")));
@@ -1418,7 +1728,7 @@ impl Reader {
                     _ => structural_refusals.push((a.range, "unsupported", format!("{cls_name}: unsupported class attribute"))),
                 },
                 Stmt::Assign(a) => match &a.targets[..] {
-                    [Expr::Name(n)] if written(&a.value, true, mod_enums) => {
+                    [Expr::Name(n)] if written(&a.value, true, mod_enums, mod_records) => {
                         let attr = n.id.to_string();
                         if !seen_attrs.insert(attr.clone()) {
                             structural_refusals.push((a.range, "unsupported", format!("{cls_name}.{attr} is bound again")));
@@ -1442,7 +1752,7 @@ impl Reader {
                         continue;
                     }
                     let mut defaults = d.parameters.iter_non_variadic_params().filter_map(|p| p.default.as_deref());
-                    if d.is_async || !d.decorator_list.is_empty() || !defaults.all(|e| written(e, true, mod_enums)) {
+                    if d.is_async || !d.decorator_list.is_empty() || !defaults.all(|e| written(e, true, mod_enums, mod_records)) {
                         let message = format!("{cls_name}.{mname}: methods must be plain def with literal defaults");
                         structural_refusals.push((d.name.range, "unsupported", message));
                         continue;
@@ -1452,7 +1762,10 @@ impl Reader {
                         structural_refusals.push((d.name.range, "unsupported", message));
                         continue;
                     }
-                    if mname == "__init__" {
+                    if dc_frozen.is_some() && matches!(mname.as_str(), "__init__" | "__post_init__") {
+                        let message = format!("{cls_name}.{mname}: custom {mname} on @dataclass is not supported");
+                        structural_refusals.push((d.name.range, "unsupported", message));
+                    } else if mname == "__init__" {
                         init_def = Some(d);
                     } else if mname.starts_with("__") && mname.ends_with("__") {
                         structural_refusals.push((
@@ -1477,8 +1790,37 @@ impl Reader {
         let mut actions: Vec<Action> = Vec::new();
         let mut raw_methods: Vec<PlainMethod> = Vec::new();
 
-        // read __init__(self): only plain self.attr = literal assignments
+        // read __init__(self) or @dataclass fields
         let mut init_vars = BTreeSet::new();
+        if dc_frozen.is_some() {
+            for (attr, ann, raw_default, range) in dc_fields {
+                if !init_vars.insert(attr.clone()) {
+                    continue;
+                }
+                if seen_methods.contains(&attr) {
+                    structural_refusals.push((range, "unsupported", format!("{cls_name}.{attr} has the name of a method")));
+                    continue;
+                }
+                let Some(raw) = raw_default else {
+                    structural_refusals.push((range, "unsupported", format!("{cls_name}.{attr}: dataclass field needs a default")));
+                    continue;
+                };
+                let def_expr = match self.parse_dataclass_field_default(file, raw, mod_enums, mod_records) {
+                    Ok(e) => e,
+                    Err((r, m)) => {
+                        structural_refusals.push((r, "unsupported", format!("{cls_name}.{attr}: {m}")));
+                        continue;
+                    }
+                };
+                match (self.ty(file, ann), self.value(file, &def_expr)) {
+                    (Ok(ty), Ok(v)) => {
+                        let loc = self.loc(file, range.start());
+                        variables.push(Field { name: attr, role: Role::State, ty, default: Some(def_expr), value: Some(v), loc });
+                    }
+                    (Err(m), _) | (_, Err(m)) => structural_refusals.push((range, "unsupported", format!("{cls_name}.{attr}: {m}"))),
+                }
+            }
+        }
         if let Some(init) = init_def {
             if init.parameters.iter_non_variadic_params().count() != 1 {
                 structural_refusals.push((init.name.range, "unsupported", format!("{cls_name}.__init__ may take only self")));
@@ -1523,7 +1865,7 @@ impl Reader {
                     structural_refusals.push((range, "unsupported", format!("{cls_name}.{attr} has the name of a method")));
                     continue;
                 }
-                if !written(value, false, mod_enums) {
+                if !written(value, false, mod_enums, mod_records) {
                     let message = format!("{cls_name}.{attr}: initial value must be written out, as 0, [] or set()");
                     structural_refusals.push((value.range(), "unsupported", message));
                     continue;
@@ -1619,7 +1961,7 @@ impl Reader {
                 file_refusals.push((d.name.range, "unsupported", message));
             }
             for (n, _, value, _) in mod_bound {
-                if u.named.contains(n) && !local_name(d, u, n) && (mod_state.contains(n) || !written(value, true, mod_enums)) {
+                if u.named.contains(n) && !local_name(d, u, n) && (mod_state.contains(n) || !written(value, true, mod_enums, mod_records)) {
                     let message = format!("{cls_name}.{mname} reads module state {n}");
                     file_refusals.push((d.name.range, "unsupported", message));
                 }
@@ -1634,6 +1976,12 @@ impl Reader {
                         d.name.range,
                         "unsupported",
                         format!("{cls_name}.{mname} sets {attr}, which __init__ does not set"),
+                    ));
+                } else if frozen && init_vars.contains(attr) {
+                    structural_refusals.push((
+                        d.name.range,
+                        "unsupported",
+                        format!("cannot assign to field {attr} of frozen dataclass {cls_name}"),
                     ));
                 }
             }
@@ -1791,6 +2139,7 @@ impl Reader {
             domains,
             raw_methods,
             has_public_methods,
+            frozen,
             structural_refusals,
             standalone_refusals,
         }
@@ -1857,8 +2206,10 @@ impl Reader {
         let mut objects: Vec<(String, String, TextRange)> = Vec::new();
         let all_enums: BTreeSet<String> =
             self.program.enums.iter().filter(|(p, _, _)| p == &self.files[file].path).map(|(_, cls, _)| cls.clone()).collect();
+        let all_records: BTreeMap<String, bool> = self.record_immutability(file);
         let mut defined_classes: BTreeSet<String> = BTreeSet::new();
         let mut defined_enums: BTreeSet<String> = BTreeSet::new();
+        let mut defined_records: BTreeSet<String> = BTreeSet::new();
         let mut defs: Vec<&ast::StmtFunctionDef> = Vec::new();
         let mut classes: Vec<&ast::StmtClassDef> = Vec::new();
         let mut blocks: Vec<&ast::StmtIf> = Vec::new();
@@ -1869,7 +2220,7 @@ impl Reader {
         for s in docstring_dropped(&body) {
             match s {
                 Stmt::Assign(a) => match &a.targets[..] {
-                    [Expr::Name(n)] if inert(&a.value) => {
+                    [Expr::Name(n)] if inert(&a.value, &defined_records) => {
                         binds.push((n.id.to_string(), a.range));
                         bound.push((n.id.to_string(), None, &*a.value, a.range));
                     }
@@ -1881,7 +2232,7 @@ impl Reader {
                 },
                 Stmt::AnnAssign(a) => match (&*a.target, a.value.as_deref()) {
                     (_, None) => {}
-                    (Expr::Name(n), Some(v)) if inert(v) => {
+                    (Expr::Name(n), Some(v)) if inert(v, &defined_records) => {
                         binds.push((n.id.to_string(), a.range));
                         bound.push((n.id.to_string(), Some(&*a.annotation), v, a.range));
                     }
@@ -1897,7 +2248,7 @@ impl Reader {
                 Stmt::FunctionDef(d) => {
                     binds.push((d.name.id.to_string(), d.name.range));
                     let mut defaults = d.parameters.iter_non_variadic_params().filter_map(|p| p.default.as_deref());
-                    if !d.decorator_list.is_empty() || !defaults.all(|e| written(e, true, &all_enums)) {
+                    if !d.decorator_list.is_empty() || !defaults.all(|e| written(e, true, &all_enums, &all_records)) {
                         let message = format!("{}: {unread}: a decorator or a default that is not a value written out", d.name.id);
                         refusals.push((d.name.range, "unsupported", message));
                     }
@@ -1907,6 +2258,8 @@ impl Reader {
                     binds.push((c.name.id.to_string(), c.name.range));
                     if self.is_enum_class(file, c) {
                         defined_enums.insert(c.name.id.to_string());
+                    } else if self.is_data_record(file, c) {
+                        defined_records.insert(c.name.id.to_string());
                     } else {
                         defined_classes.insert(c.name.id.to_string());
                         classes.push(c);
@@ -1973,7 +2326,7 @@ impl Reader {
             }
             // a value that can change is state, however it is reached
             for (n, _, value, _) in &bound {
-                if u.named.contains(n) && !local(d, u, n) && !written(value, true, &defined_enums) {
+                if u.named.contains(n) && !local(d, u, n) && !written(value, true, &defined_enums, &all_records) {
                     state.insert(n.clone());
                 }
             }
@@ -2011,7 +2364,7 @@ impl Reader {
         for var in &state {
             let Some((_, annotation, value, range)) = bound.iter().find(|b| &b.0 == var) else { continue };
             let value = *value;
-            if !written(value, false, &all_enums) {
+            if !written(value, false, &all_enums, &all_records) {
                 let message = format!("{var} is state: its initial value is written out, as 0, [] or set()");
                 refusals.push((value.range(), "unsupported", message));
                 continue;
@@ -2054,6 +2407,7 @@ impl Reader {
                 &stateful,
                 &obj_names,
                 &all_enums,
+                &all_records,
                 &mut file_refusals,
             ));
         }
@@ -2097,7 +2451,7 @@ impl Reader {
                 spec.operators.push(Operator { name: ops[&op.name].clone(), body, ..op.clone() });
             }
             let methods: BTreeMap<String, usize> = pc.raw_methods.iter().enumerate().map(|(i, m)| (m.name.clone(), i)).collect();
-            obj_infos.insert(obj_name.clone(), ObjectInfo { attrs, consts, ops, methods, cls_idx });
+            obj_infos.insert(obj_name.clone(), ObjectInfo { attrs, consts, ops, methods, frozen: pc.frozen, cls_idx });
         }
 
         // validate module function uses against module state AND module objects
@@ -2161,7 +2515,16 @@ impl Reader {
             for (obj, attr) in &ou.written {
                 if let Some(info) = obj_infos.get(obj) {
                     if let Some(mangled) = info.attrs.get(attr) {
-                        direct_writes.insert(mangled.clone());
+                        if info.frozen {
+                            let cls_name = &parsed_classes[info.cls_idx].name;
+                            refusals.push((
+                                d.name.range,
+                                "unsupported",
+                                format!("cannot assign to field {attr} of frozen dataclass {cls_name}"),
+                            ));
+                        } else {
+                            direct_writes.insert(mangled.clone());
+                        }
                     } else if info.consts.contains_key(attr) {
                         refusals.push((d.name.range, "unsupported", format!("{action} writes constant {obj}.{attr}")));
                     } else {
@@ -2285,6 +2648,7 @@ impl Reader {
             classes: classed,
             objects: &obj_props,
             enums: &all_enums,
+            records: &all_records,
             calls,
         };
         spec.clauses = self.properties(file, &blocks, &against, &mut refusals);

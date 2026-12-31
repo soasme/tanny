@@ -60,7 +60,8 @@ def encode(v, seen: dict[int, int] | None):
             return ("ref", seen[id(v)])
         seen[id(v)] = len(seen)
     if hasattr(v, "__dict__") and not isinstance(v, (type, types.ModuleType, enum.Enum)):
-        if seen is not None:
+        is_frozen_dc = dataclasses.is_dataclass(v) and getattr(getattr(v, "__dataclass_params__", None), "frozen", False)
+        if seen is not None and not is_frozen_dc:
             if id(v) in seen:
                 return ("ref", seen[id(v)])
             seen[id(v)] = len(seen)
@@ -340,7 +341,20 @@ def method_calls(cls) -> list:
 
 def explore_all(source: str, model_name: str = "model") -> dict[str, tuple[str, str | None, int]]:
     """Verdict, failure kind, and states or trace steps for each model in `source`."""
-    module: dict = {"__name__": "model"}
+    mod = types.ModuleType("model")
+    module = mod.__dict__
+    prev_mod = sys.modules.get("model")
+    sys.modules["model"] = mod
+    try:
+        return _explore_all_in(source, model_name, module)
+    finally:
+        if prev_mod is None:
+            sys.modules.pop("model", None)
+        else:
+            sys.modules["model"] = prev_mod
+
+
+def _explore_all_in(source: str, model_name: str, module: dict) -> dict[str, tuple[str, str | None, int]]:
     exec(compile(source, "model.py", "exec"), module)
     properties = stated(source)
     data = [
@@ -349,7 +363,14 @@ def explore_all(source: str, model_name: str = "model") -> dict[str, tuple[str, 
     ]
     classes = [
         v for n, v in module.items()
-        if not n.startswith("__") and inspect.isclass(v) and v.__module__ == "model" and not issubclass(v, enum.Enum)
+        if not n.startswith("__")
+        and inspect.isclass(v)
+        and v.__module__ == "model"
+        and not issubclass(v, enum.Enum)
+        and not (
+            dataclasses.is_dataclass(v)
+            and not any(not mn.startswith("_") for mn, _ in inspect.getmembers(v, predicate=inspect.isfunction))
+        )
     ]
     fn_calls = []
     for name, f in list(module.items()):
@@ -1109,6 +1130,119 @@ def match_module_of(rng: random.Random) -> str:
             if rng.random() < 0.5:
                 op = rng.choice(["fair", "strong_fair"])
                 lines.append(f"    {op}(act0)")
+    return "\n".join(lines)
+
+
+def dataclass_module_of(rng: random.Random) -> str:
+    """A random plain module using @dataclass records (mutable and frozen),
+    defaults, field(default_factory=...), equality, properties, and hazards."""
+    frozen = rng.random() < 0.45
+    style = rng.choice(["from", "from_field", "import"])
+    lines = ["from typing import TYPE_CHECKING, Literal"]
+    if style == "from":
+        lines.append("from dataclasses import dataclass")
+    elif style == "from_field":
+        lines.append("from dataclasses import dataclass, field")
+    else:
+        lines.append("import dataclasses")
+    lines.append("")
+
+    dc = "dataclasses.dataclass" if style == "import" else "dataclass"
+    fld = "dataclasses.field" if style == "import" else "field"
+    hazard = rng.random()
+    eq_false = hazard < 0.02
+    mut_default = 0.02 <= hazard < 0.04
+    with_xs = (style != "from") and rng.random() < 0.4
+    if eq_false:
+        dec = f"@{dc}(eq=False)"
+    elif frozen:
+        dec = f"@{dc}(frozen=True)"
+    else:
+        dec = f"@{dc}"
+    lines += [dec, "class Point:", "    x: int = 0", "    y: int = 0"]
+    if mut_default:
+        lines.append("    xs: list[int] = []")
+    elif with_xs and not frozen:
+        lines.append(f"    xs: list[int] = {fld}(default_factory=list)")
+    elif style == "from_field" and rng.random() < 0.5:
+        lines.append(f"    tag: str = {fld}(default='a')")
+    lines.append("")
+
+    two_types = rng.random() < 0.35
+    if two_types:
+        lines += [f"@{dc}(frozen=True)", "class Other:", "    x: int = 0", "    y: int = 0", ""]
+
+    use_set = frozen and rng.random() < 0.5
+    use_opt = rng.random() < 0.35
+    lines.append("p = Point(0, 0)")
+    if use_set:
+        lines.append("seen: set[Point] = set()")
+    if use_opt:
+        lines.append("opt: Point | None = None")
+    lines.append("")
+
+    for i in range(rng.randint(1, 3)):
+        globals_needed = ["p"]
+        if use_opt:
+            globals_needed.append("opt")
+        body = [f"global {', '.join(globals_needed)}"]
+        h = rng.random()
+        if h < 0.02 and frozen:
+            body.append("p.x = k")
+        elif h < 0.04:
+            body.append("assert p.missing == 0")
+        elif h < 0.06 and not frozen:
+            body += ["q = p", "q.x = k"]
+        elif frozen:
+            choice = rng.choice(["replace", "kw", "seen", "opt", "eq"])
+            if choice == "seen" and use_set:
+                body.append("seen.add(Point(k, p.y))")
+            elif choice == "opt" and use_opt:
+                body.append("opt = None if opt == p else Point(k, 0)")
+            elif choice == "kw":
+                body.append("p = Point(x=k, y=p.y)")
+            else:
+                body.append("if p.x < 2:")
+                body.append("    p = Point(p.x + k, p.y)")
+        else:
+            choice = rng.choice(["mutate", "aug", "replace", "xs", "opt"])
+            if choice == "xs" and with_xs and not mut_default:
+                body.append("if len(p.xs) < 2:")
+                body.append("    p.xs.append(k)")
+            elif choice == "mutate":
+                body.append("if p.x < 2:")
+                body.append("    p.x = p.x + k")
+            elif choice == "aug":
+                body.append("if p.x < 2:")
+                body.append("    p.x += k")
+            elif choice == "opt" and use_opt:
+                body.append("opt = None if opt is not None else Point(k, 0)")
+            else:
+                body.append("p = Point(k, p.y)")
+        if rng.random() < 0.35:
+            checks = ["assert p.x <= 2", "assert p == Point(p.x, p.y)", "assert p != (p.x, p.y)"]
+            if two_types:
+                checks.append("assert p != Other(p.x, p.y)")
+            body.append(rng.choice(checks))
+        text = "\n    ".join(body)
+        lines += [f"def act{i}(k: Literal[0, 1]):", f"    {text}", ""]
+
+    if rng.random() < 0.8:
+        props = ["p.x <= 2", "p.x <= 1", "prime(p.x) >= p.x", "prime(p).x <= p.x + 1", "p == Point(p.x, p.y)"]
+        if use_set:
+            props.append("len(seen) <= 3")
+        if use_opt:
+            props.append("opt is None or opt.x <= 2")
+        if two_types:
+            props.append("p != Other(0, 0)")
+        lines += ["if TYPE_CHECKING:", "    from tanny import always, prime", ""]
+        for i, pr_expr in enumerate(rng.sample(props, min(len(props), rng.randint(1, 2)))):
+            lines.append(f"    p{i} = always({pr_expr})")
+        if rng.random() < 0.35:
+            lines.insert(-2 if lines[-2].startswith("    p0") else -1, "    from tanny import eventually, fair, leads_to")
+            lines.append(f"    q = {rng.choice(['eventually(p.x == 1)', 'leads_to(p.x == 0, p.x == 1)'])}")
+            if rng.random() < 0.5:
+                lines.append("    fair(act0)")
         lines.append("")
     return "\n".join(lines)
 
@@ -1131,7 +1265,10 @@ def main() -> int:
     rng = random.Random(args.seed)
     tally: dict[str, int] = {}
     with tempfile.TemporaryDirectory() as tmp:
-        sources = [rng.choice((module_of, class_of, object_module_of, enum_module_of, match_module_of))(rng) for _ in range(args.runs)]
+        sources = [
+            rng.choice((module_of, class_of, object_module_of, enum_module_of, dataclass_module_of, match_module_of))(rng)
+            for _ in range(args.runs)
+        ]
         paths = [Path(tmp) / str(i) / "model.py" for i in range(args.runs)]
         for path, source in zip(paths, sources):
             path.parent.mkdir()

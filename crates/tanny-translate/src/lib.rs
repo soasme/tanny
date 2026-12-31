@@ -55,6 +55,8 @@ pub struct Translation {
     pub variables: Vec<(String, String, Type)>,
     /// Each model value's TLA⁺ name and Python value.
     pub model_values: Vec<(String, Value)>,
+    /// Plain data-only `@dataclass` definitions in scope for formatting.
+    pub records: Vec<tanny_frontend::RecordDef>,
     /// Each action the model selects: its operator name and Python name.
     /// `Step_name` is its steps, quantified over its parameters' domains.
     pub actions: Vec<(String, String)>,
@@ -77,6 +79,12 @@ pub struct Translation {
     pub unread: Vec<(String, String)>,
     /// What an inductive check ranges the state over, or why it cannot.
     pub typed: Result<Typed>,
+}
+
+impl Translation {
+    pub fn program_record(&self, name: &str) -> Option<&tanny_frontend::RecordDef> {
+        self.records.iter().find(|r| r.name == name)
+    }
 }
 
 /// Every state of the variables' types, within the model's domains by type.
@@ -126,6 +134,13 @@ pub(crate) fn tla_value(v: &Value) -> String {
         Value::Dict(kvs) => {
             format!("({})", kvs.iter().map(|(k, v)| format!("{} :> {}", tla_value(k), tla_value(v))).collect::<Vec<_>>().join(" @@ "))
         }
+        Value::Record { name, fields } => {
+            let mut parts = vec![format!("t__ |-> \"{name}\"")];
+            for (k, v) in fields {
+                parts.push(format!("f_{k} |-> {}", tla_value(v)));
+            }
+            format!("[{}]", parts.join(", "))
+        }
     }
 }
 
@@ -172,6 +187,7 @@ pub(crate) fn model_values_in(v: &Value, out: &mut BTreeSet<(String, String)>) {
             model_values_in(k, out);
             model_values_in(v, out)
         }),
+        Value::Record { fields, .. } => fields.iter().for_each(|(_, v)| model_values_in(v, out)),
         _ => {}
     }
 }
@@ -886,6 +902,7 @@ impl<'p> T<'p> {
             obligations,
             variables: spec.variables.iter().map(|v| (v.name.clone(), var(&v.name), v.ty.clone())).collect(),
             model_values: self.model_values_list(),
+            records: self.program.records.iter().filter(|(p, _)| p == &self.model.loc.path).map(|(_, r)| r.clone()).collect(),
             actions: spec
                 .actions
                 .iter()
@@ -947,6 +964,7 @@ impl<'p> T<'p> {
                 format!("UNION {{[{ks} -> {}] : {ks} \\in SUBSET {}}}", self.type_set(v, used)?, self.type_set(k, used)?)
             }
             Type::Seq { .. } | Type::Values(_) => return Err(("unsupported", "a sequence's length has no bound".into())),
+            Type::Record(_) => return Err(("unsupported", "a dataclass has no finite domain here".into())),
         })
     }
 
@@ -1057,6 +1075,7 @@ impl<'p> T<'p> {
                 .chain([("result".to_string(), "result".to_string(), f.returns.clone())])
                 .collect(),
             model_values: self.model_values_list(),
+            records: self.program.records.iter().filter(|(p, _)| p == &self.model.loc.path).map(|(_, r)| r.clone()).collect(),
             actions: Vec::new(),
             domains: model.domains.clone(),
             marks: Vec::new(),
