@@ -113,6 +113,15 @@ defaults, `eq=False`, `order=True`, `init=False`, `slots=True`,
 inheritance, non-dataclass decorators, and dunder methods other than
 `__init__` on plain classes are not read yet: each is `ERROR unsupported`.
 
+`typing.NamedTuple` subclasses declare immutable tuple-backed record types
+with field access (`p.x`), indexing (`p[0]`, `p[-1]`), unpacking
+(`a, b = p`), sequence `match`/`case` patterns, slicing, concatenation,
+repetition, `len`, `in`, `index`, `count`, tuple equality (`Point(1, 2) == (1, 2)`
+and equal-valued `NamedTuple` instances), immutable bare defaults, and
+hashing when all field types are immutable. Empty `NamedTuple` instances
+are falsy. Methods, decorators, extra bases, mutable defaults, private or
+non-ASCII field names, and field or index assignment are `ERROR unsupported`.
+
 `--plain` is asked for, not guessed: a module with no `Model(...)` is
 checked today as having nothing to check, and helper modules are many.
 

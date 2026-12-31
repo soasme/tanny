@@ -37,7 +37,7 @@ pub struct Diagnostic {
     pub unit: Option<String>,
 }
 
-/// A field of a plain `@dataclass` record value type.
+/// A field of a plain `@dataclass` or `NamedTuple` record value type.
 #[derive(Debug, Clone)]
 pub struct RecordField {
     pub name: String,
@@ -46,11 +46,12 @@ pub struct RecordField {
     pub value: Option<Value>,
 }
 
-/// A plain data-only `@dataclass` definition.
+/// A plain data-only `@dataclass` or `NamedTuple` definition.
 #[derive(Debug, Clone)]
 pub struct RecordDef {
     pub name: String,
     pub frozen: bool,
+    pub is_tuple: bool,
     pub fields: Vec<RecordField>,
 }
 
@@ -81,7 +82,7 @@ pub enum Type {
     Model(String),
     /// A plain `Enum` subclass, by name.
     Enum(String),
-    /// A plain data-only `@dataclass` subclass, by name.
+    /// A plain data-only `@dataclass` or `NamedTuple` subclass, by name.
     Record(String),
     /// A `TypeVar`, by name.
     Var(String),
@@ -148,9 +149,10 @@ pub enum Value {
         sort: String,
         name: String,
     },
-    /// A plain `@dataclass` value: its class name and field values in order.
+    /// A plain `@dataclass` or `NamedTuple` value: its class name and field values in order.
     Record {
         name: String,
+        is_tuple: bool,
         fields: Vec<(String, Value)>,
     },
     Tuple(Vec<Value>),
@@ -177,7 +179,7 @@ impl std::fmt::Display for Value {
             Value::None => f.write_str("None"),
             Value::Model { sort, name } => write!(f, "{sort}('{name}')"),
             Value::Enum { sort, name } => write!(f, "{sort}.{name}"),
-            Value::Record { name, fields } => {
+            Value::Record { name, fields, .. } => {
                 write!(f, "{name}(")?;
                 for (i, (k, v)) in fields.iter().enumerate() {
                     if i > 0 {

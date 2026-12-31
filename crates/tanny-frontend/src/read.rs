@@ -2759,7 +2759,7 @@ impl Reader {
                                 }
                                 fields.push((f.name.clone(), val));
                             }
-                            return Ok(Value::Record { name: rec.name, fields });
+                            return Ok(Value::Record { name: rec.name, is_tuple: rec.is_tuple, fields });
                         }
                         Err(format!("{}(...) is no value a model can give", n.id))
                     }
