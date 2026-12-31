@@ -11,8 +11,54 @@ use ruff_python_ast::{self as ast, Expr, Stmt};
 use ruff_text_size::Ranged;
 use tanny_frontend::{Program, RecordField, Type};
 
-use crate::expr::{ANY, Cx, Mode, elem, join};
+use crate::expr::{ANY, Cx, Mode, any, elem, hashable_with, is_bool, is_int, join, never_equal, parts};
 use crate::{Error, Result, T};
+
+/// Names a `match` pattern binds, in source order.
+fn pattern_locals(p: &ast::Pattern, out: &mut Vec<String>) {
+    fn push(out: &mut Vec<String>, id: &ast::Identifier) {
+        let name = id.id.to_string();
+        if !out.contains(&name) {
+            out.push(name);
+        }
+    }
+    match p {
+        ast::Pattern::MatchAs(m) => {
+            if let Some(inner) = &m.pattern {
+                pattern_locals(inner, out);
+            }
+            if let Some(n) = &m.name {
+                push(out, n);
+            }
+        }
+        ast::Pattern::MatchStar(m) => {
+            if let Some(n) = &m.name {
+                push(out, n);
+            }
+        }
+        ast::Pattern::MatchSequence(s) => s.patterns.iter().for_each(|x| pattern_locals(x, out)),
+        ast::Pattern::MatchMapping(m) => {
+            for item in &m.items {
+                match item {
+                    ast::MappingPatternItem::KeyPatternPair { pattern, .. } => pattern_locals(pattern, out),
+                    ast::MappingPatternItem::Rest(n) => push(out, n),
+                }
+            }
+        }
+        ast::Pattern::MatchOr(o) => o.patterns.iter().for_each(|x| pattern_locals(x, out)),
+        ast::Pattern::MatchClass(c) => c.arguments.items.iter().for_each(|x| pattern_locals(x.pattern(), out)),
+        ast::Pattern::MatchValue(_) | ast::Pattern::MatchSingleton(_) => {}
+    }
+}
+
+/// Whether a `match` pattern matches every value.
+fn irrefutable(p: &ast::Pattern) -> bool {
+    match p {
+        ast::Pattern::MatchAs(m) => m.pattern.as_deref().is_none_or(irrefutable),
+        ast::Pattern::MatchOr(o) => o.patterns.iter().any(irrefutable),
+        _ => false,
+    }
+}
 
 /// The locals a body assigns, in order.
 pub fn locals(body: &[Stmt]) -> Vec<String> {
@@ -37,6 +83,12 @@ pub fn locals(body: &[Stmt]) -> Vec<String> {
                 Stmt::If(i) => {
                     walk(&i.body, out);
                     for c in &i.elif_else_clauses {
+                        walk(&c.body, out);
+                    }
+                }
+                Stmt::Match(m) => {
+                    for c in &m.cases {
+                        pattern_locals(&c.pattern, out);
                         walk(&c.body, out);
                     }
                 }
@@ -320,6 +372,7 @@ fn changed(body: &[Stmt]) -> Vec<String> {
                     walk(&i.body, out);
                     i.elif_else_clauses.iter().for_each(|c| walk(&c.body, out));
                 }
+                Stmt::Match(m) => m.cases.iter().for_each(|c| walk(&c.body, out)),
                 _ => {}
             }
         }
@@ -380,6 +433,19 @@ fn made_shared(program: &Program, path: &Path, body: &[Stmt], out: &mut Vec<Stri
                 made_shared(program, path, &i.body, out);
                 i.elif_else_clauses.iter().for_each(|c| made_shared(program, path, &c.body, out));
             }
+            Stmt::Match(m) => {
+                let mut pnames = Vec::new();
+                for c in &m.cases {
+                    pattern_locals(&c.pattern, &mut pnames);
+                }
+                if !pnames.is_empty() {
+                    out.extend(stored(&m.subject));
+                    out.extend(pnames);
+                }
+                for c in &m.cases {
+                    made_shared(program, path, &c.body, out);
+                }
+            }
             _ => {}
         }
     }
@@ -410,6 +476,7 @@ pub(crate) fn raises(body: &[Stmt]) -> bool {
         Stmt::If(i) => raises(&i.body) || i.elif_else_clauses.iter().any(|c| raises(&c.body)),
         Stmt::For(f) => raises(&f.body),
         Stmt::While(w) => raises(&w.body),
+        Stmt::Match(m) => m.cases.iter().any(|c| raises(&c.body)),
         _ => false,
     })
 }
@@ -422,6 +489,9 @@ fn ends(body: &[Stmt]) -> bool {
             ends(&i.body)
                 && i.elif_else_clauses.last().is_some_and(|c| c.test.is_none())
                 && i.elif_else_clauses.iter().all(|c| ends(&c.body))
+        }
+        Some(Stmt::Match(m)) => {
+            m.cases.iter().any(|c| c.guard.is_none() && irrefutable(&c.pattern)) && m.cases.iter().all(|c| ends(&c.body))
         }
         _ => false,
     }
@@ -1223,7 +1293,13 @@ impl<'p> T<'p> {
                 "try is not supported in a body: test with if what would raise; a raise outside try disables the step",
             )),
             Stmt::With(_) => Err(self.unsupported(cx, s, "with is not supported in a body")),
-            Stmt::Match(_) => Err(self.unsupported(cx, s, "match is not supported in a body: write it as if and elif")),
+            Stmt::Match(m) => {
+                let (subj_expr, subj_ty, subj_shape) = self.subject_shape(cx, &m.subject)?;
+                let subj_var = self.fresh("m_");
+                let subj = Subject { tla: subj_var.clone(), ty: subj_ty, shape: subj_shape, ast: Some(&m.subject) };
+                let body = self.match_cases(cx, &subj, &m.cases, cur)?;
+                Ok((format!("(LET {subj_var} == {subj_expr} IN Strict({subj_var}, {body}))"), true))
+            }
             Stmt::Global(_) | Stmt::Nonlocal(_) => {
                 Err(self.unsupported(cx, s, "global and nonlocal are not supported in a body: keep the value in a State field"))
             }
@@ -1254,4 +1330,582 @@ impl<'p> T<'p> {
             },
         }
     }
+
+    fn subject_shape<'a>(&self, cx: &Cx, e: &'a Expr) -> Result<(String, Type, SubjectShape<'a>)> {
+        let elts = match e {
+            Expr::Tuple(t) if !t.elts.iter().any(Expr::is_starred_expr) => Some((&t.elts[..], false)),
+            Expr::List(l) if !l.elts.iter().any(Expr::is_starred_expr) => Some((&l.elts[..], true)),
+            _ => None,
+        };
+        if let Some((elts, list)) = elts {
+            let mut tla_parts = Vec::with_capacity(elts.len());
+            let mut items = Vec::with_capacity(elts.len());
+            let mut elem_ty = ANY;
+            for x in elts {
+                let (t, ty, shape) = self.subject_shape(cx, x)?;
+                elem_ty = if items.is_empty() { ty.clone() } else { join(elem_ty, ty.clone()) };
+                tla_parts.push(t);
+                items.push((ty, shape, Some(x)));
+            }
+            let ty = Type::Seq { elem: Box::new(elem_ty), list };
+            return Ok((format!("<<{}>>", tla_parts.join(", ")), ty, SubjectShape::Seq(items)));
+        }
+        let (t, ty) = self.expr(cx, e)?;
+        Ok((t, ty, SubjectShape::Single))
+    }
+
+    fn match_pattern<'a>(&self, cx: &Cx, subj: &Subject<'a>, pat: &ast::Pattern) -> Result<PatMatch<'a>> {
+        use ast::Pattern as P;
+        match pat {
+            P::MatchAs(m) => {
+                let mut pm = match &m.pattern {
+                    None => PatMatch::always(),
+                    Some(inner) => self.match_pattern(cx, subj, inner)?,
+                };
+                if let Some(n) = &m.name {
+                    let b = PatBinds::Single { name: n.id.to_string(), tla: subj.tla.clone(), ty: subj.ty.clone(), ast: subj.ast };
+                    pm.binds = PatBinds::and(pm.binds, b);
+                }
+                Ok(pm)
+            }
+            P::MatchSingleton(s) => match s.value {
+                ast::Singleton::None => {
+                    if any(&subj.ty) {
+                        return Ok(PatMatch::cond(format!("({} = None)", subj.tla)));
+                    }
+                    let (has_bool, has_none, has_other) = singleton_kinds(&subj.ty);
+                    if !has_none {
+                        Ok(PatMatch::cond("FALSE".into()))
+                    } else if !has_bool && !has_other {
+                        Ok(PatMatch::always())
+                    } else {
+                        Ok(PatMatch::cond(format!("({} = None)", subj.tla)))
+                    }
+                }
+                ast::Singleton::True | ast::Singleton::False => {
+                    if any(&subj.ty) {
+                        return Err(self.unsupported(cx, pat, "bool singleton pattern requires a known subject type"));
+                    }
+                    let (has_bool, _, has_other) = singleton_kinds(&subj.ty);
+                    if !has_bool {
+                        Ok(PatMatch::cond("FALSE".into()))
+                    } else if !has_other {
+                        let b = if matches!(s.value, ast::Singleton::True) { "TRUE" } else { "FALSE" };
+                        Ok(PatMatch::cond(format!("({} = {b})", subj.tla)))
+                    } else {
+                        Err(self.unsupported(cx, pat, "bool singleton pattern over a mixed union type is not supported"))
+                    }
+                }
+            },
+            P::MatchValue(v) => {
+                let (val_tla, val_ty) = self.expr(cx, &v.value)?;
+                let sb = is_single_bool(&subj.ty);
+                let si = is_single_int(&subj.ty);
+                let vb = is_single_bool(&val_ty);
+                let vi = is_single_int(&val_ty);
+                if (sb && vi) || (si && vb) {
+                    let lhs = if sb { format!("(IF {} THEN 1 ELSE 0)", subj.tla) } else { subj.tla.clone() };
+                    let rhs = if vb { format!("(IF {val_tla} THEN 1 ELSE 0)") } else { val_tla };
+                    return Ok(PatMatch::cond(format!("({lhs} = {rhs})")));
+                }
+                if never_equal(&subj.ty, &val_ty) {
+                    return Ok(PatMatch::cond(format!("Strict({val_tla}, FALSE)")));
+                }
+                self.comparable(cx, &*v.value, &subj.ty, &val_ty)?;
+                Ok(PatMatch::cond(format!("({} = {val_tla})", subj.tla)))
+            }
+            P::MatchOr(o) => {
+                let mut alts: Vec<PatMatch> = Vec::with_capacity(o.patterns.len());
+                for p in &o.patterns {
+                    alts.push(self.match_pattern(cx, subj, p)?);
+                }
+                let has_binds = alts.iter().any(|a| !a.binds.is_empty());
+                if !has_binds {
+                    let cond = alts.into_iter().rev().fold("FALSE".to_string(), |acc, a| match (a.cond.as_str(), acc.as_str()) {
+                        ("TRUE", _) => "TRUE".into(),
+                        ("FALSE", _) => acc,
+                        (_, "FALSE") => a.cond,
+                        _ => format!("(IF {} THEN TRUE ELSE {acc})", a.cond),
+                    });
+                    return Ok(PatMatch::cond(cond));
+                }
+                let live: Vec<PatMatch> = alts.into_iter().filter(|a| a.cond != "FALSE").collect();
+                if live.is_empty() {
+                    return Ok(PatMatch::cond("FALSE".into()));
+                }
+                let cond = live.iter().rev().fold("FALSE".to_string(), |acc, a| match (a.cond.as_str(), acc.as_str()) {
+                    ("TRUE", _) => "TRUE".into(),
+                    (_, "FALSE") => a.cond.clone(),
+                    _ => format!("(IF {} THEN TRUE ELSE {acc})", a.cond),
+                });
+                let binds = PatBinds::Or(live.into_iter().map(|a| (a.cond, a.binds)).collect());
+                Ok(PatMatch { cond, binds })
+            }
+            P::MatchSequence(seq) => {
+                if any(&subj.ty) {
+                    return Err(self.unsupported(cx, pat, "sequence pattern requires a known subject type"));
+                }
+                let ps = parts(&subj.ty);
+                let has_seq = ps.iter().any(|p| matches!(p.bare(), Type::Seq { .. }));
+                if !has_seq {
+                    return Ok(PatMatch::cond("FALSE".into()));
+                }
+                let all_seq_or_none = ps.iter().all(|p| matches!(p.bare(), Type::Seq { .. } | Type::None));
+                if !all_seq_or_none {
+                    return Err(self.unsupported(cx, pat, "sequence pattern over a mixed union type is not supported"));
+                }
+                let needs_none = ps.iter().any(|p| matches!(p.bare(), Type::None));
+                let seq_elem = ps
+                    .iter()
+                    .filter_map(|p| match p.bare() {
+                        Type::Seq { elem, .. } => Some((**elem).clone()),
+                        _ => None,
+                    })
+                    .reduce(join)
+                    .unwrap_or(ANY);
+                let star_idx = seq.patterns.iter().position(|p| matches!(p, P::MatchStar(_)));
+                let shape_items = match &subj.shape {
+                    SubjectShape::Seq(items) => Some(items.as_slice()),
+                    SubjectShape::Single => None,
+                };
+                let (len_ok, len_check) = match star_idx {
+                    None => {
+                        let n = seq.patterns.len();
+                        let ok = shape_items.is_none_or(|items| items.len() == n);
+                        (ok, format!("(Len({}) = {n})", subj.tla))
+                    }
+                    Some(_) => {
+                        let min_len = seq.patterns.len() - 1;
+                        let ok = shape_items.is_none_or(|items| items.len() >= min_len);
+                        (ok, format!("(Len({}) >= {min_len})", subj.tla))
+                    }
+                };
+                if !len_ok {
+                    return Ok(PatMatch::cond("FALSE".into()));
+                }
+                let mut inner_conds: Vec<String> = Vec::new();
+                let mut binds = PatBinds::None;
+                let mut match_item = |binds: &mut PatBinds<'a>,
+                                      p: &ast::Pattern,
+                                      idx_tla: String,
+                                      item_info: Option<&(Type, SubjectShape<'a>, Option<&'a Expr>)>|
+                 -> Result<()> {
+                    let (ty, shape, ast_opt) = match item_info {
+                        Some((t, sh, a)) => (t.clone(), sh.clone(), *a),
+                        None => (seq_elem.clone(), SubjectShape::Single, None),
+                    };
+                    let sub = Subject { tla: idx_tla, ty, shape, ast: ast_opt };
+                    let pm = self.match_pattern(cx, &sub, p)?;
+                    if pm.cond != "TRUE" {
+                        inner_conds.push(pm.cond);
+                    }
+                    let prev = std::mem::replace(binds, PatBinds::None);
+                    *binds = PatBinds::and(prev, pm.binds);
+                    Ok(())
+                };
+                match star_idx {
+                    None => {
+                        for (i, p) in seq.patterns.iter().enumerate() {
+                            match_item(&mut binds, p, format!("{}[{}]", subj.tla, i + 1), shape_items.and_then(|it| it.get(i)))?;
+                        }
+                    }
+                    Some(si) => {
+                        let pre = &seq.patterns[..si];
+                        let post = &seq.patterns[si + 1..];
+                        for (i, p) in pre.iter().enumerate() {
+                            match_item(&mut binds, p, format!("{}[{}]", subj.tla, i + 1), shape_items.and_then(|it| it.get(i)))?;
+                        }
+                        if let P::MatchStar(star) = &seq.patterns[si]
+                            && let Some(n) = &star.name
+                        {
+                            let star_tla = format!("SubSeq({}, {}, Len({}) - {})", subj.tla, pre.len() + 1, subj.tla, post.len());
+                            let star_ty = Type::Seq { elem: Box::new(seq_elem.clone()), list: true };
+                            binds =
+                                PatBinds::and(binds, PatBinds::Single { name: n.id.to_string(), tla: star_tla, ty: star_ty, ast: None });
+                        }
+                        for (j, p) in post.iter().enumerate() {
+                            let off = post.len() - j - 1;
+                            let idx = if off == 0 {
+                                format!("{}[Len({})]", subj.tla, subj.tla)
+                            } else {
+                                format!("{}[Len({}) - {off}]", subj.tla, subj.tla)
+                            };
+                            let info = shape_items.and_then(|it| it.get(it.len() - post.len() + j));
+                            match_item(&mut binds, p, idx, info)?;
+                        }
+                    }
+                }
+                let body_cond = chain_and(&inner_conds);
+                let mut cond = match (shape_items.is_some(), body_cond.as_str()) {
+                    (_, "FALSE") => "FALSE".into(),
+                    (true, c) => c.to_string(),
+                    (false, "TRUE") => len_check,
+                    (false, c) => format!("(IF {len_check} THEN {c} ELSE FALSE)"),
+                };
+                if needs_none && cond != "FALSE" {
+                    cond = format!("(IF ({} # None) THEN {cond} ELSE FALSE)", subj.tla);
+                }
+                if cond == "FALSE" {
+                    binds = PatBinds::None;
+                }
+                Ok(PatMatch { cond, binds })
+            }
+            P::MatchMapping(map) => {
+                if any(&subj.ty) {
+                    return Err(self.unsupported(cx, pat, "mapping pattern requires a known subject type"));
+                }
+                let ps = parts(&subj.ty);
+                let has_dict = ps.iter().any(|p| matches!(p.bare(), Type::Dict(..)));
+                if !has_dict {
+                    return Ok(PatMatch::cond("FALSE".into()));
+                }
+                let all_dict_or_none = ps.iter().all(|p| matches!(p.bare(), Type::Dict(..) | Type::None));
+                if !all_dict_or_none {
+                    return Err(self.unsupported(cx, pat, "mapping pattern over a mixed union type is not supported"));
+                }
+                let needs_none = ps.iter().any(|p| matches!(p.bare(), Type::None));
+                let (dk, dv) = ps
+                    .iter()
+                    .filter_map(|p| match p.bare() {
+                        Type::Dict(k, v) => Some(((**k).clone(), (**v).clone())),
+                        _ => None,
+                    })
+                    .reduce(|(k1, v1), (k2, v2)| (join(k1, k2), join(v1, v2)))
+                    .unwrap_or((ANY, ANY));
+                let mut key_tlas: Vec<String> = Vec::new();
+                let mut checks: Vec<(String, String)> = Vec::new();
+                let mut binds = PatBinds::None;
+                for item in &map.items {
+                    if let ast::MappingPatternItem::KeyPatternPair { key, pattern } = item {
+                        let (k_tla, k_ty) = self.expr(cx, key)?;
+                        if !hashable_with(self.program, &cx.path, &k_ty, 0) {
+                            return Err(self.unsupported(cx, key, "unhashable key in mapping pattern"));
+                        }
+                        if never_equal(&dk, &k_ty) {
+                            return Ok(PatMatch::cond(format!("Strict({k_tla}, FALSE)")));
+                        }
+                        self.comparable(cx, key, &dk, &k_ty)?;
+                        let val_subj =
+                            Subject { tla: format!("{}[{k_tla}]", subj.tla), ty: dv.clone(), shape: SubjectShape::Single, ast: None };
+                        let pm = self.match_pattern(cx, &val_subj, pattern)?;
+                        checks.push((format!("({k_tla} \\in DOMAIN {})", subj.tla), pm.cond));
+                        key_tlas.push(k_tla);
+                        binds = PatBinds::and(binds, pm.binds);
+                    }
+                }
+                for item in &map.items {
+                    if let ast::MappingPatternItem::Rest(n) = item {
+                        let rest_tla = key_tlas.iter().fold(subj.tla.clone(), |acc, k| format!("PyDel({acc}, {k})"));
+                        let rest_ty = Type::Dict(Box::new(dk.clone()), Box::new(dv.clone()));
+                        binds = PatBinds::and(binds, PatBinds::Single { name: n.id.to_string(), tla: rest_tla, ty: rest_ty, ast: None });
+                    }
+                }
+                let mut cond = checks.into_iter().rev().fold("TRUE".to_string(), |acc, (has_k, vc)| {
+                    if vc == "FALSE" || acc == "FALSE" {
+                        format!("(IF {has_k} THEN FALSE ELSE FALSE)")
+                    } else if vc == "TRUE" && acc == "TRUE" {
+                        has_k
+                    } else if vc == "TRUE" {
+                        format!("(IF {has_k} THEN {acc} ELSE FALSE)")
+                    } else if acc == "TRUE" {
+                        format!("(IF {has_k} THEN {vc} ELSE FALSE)")
+                    } else {
+                        format!("(IF {has_k} THEN (IF {vc} THEN {acc} ELSE FALSE) ELSE FALSE)")
+                    }
+                });
+                if needs_none && cond != "FALSE" {
+                    cond = format!("(IF ({} # None) THEN {cond} ELSE FALSE)", subj.tla);
+                }
+                Ok(PatMatch { cond, binds })
+            }
+            P::MatchClass(_) => Err(self.unsupported(cx, pat, "class patterns in match are not supported")),
+            P::MatchStar(_) => Err(self.unsupported(cx, pat, "star pattern outside a sequence pattern")),
+        }
+    }
+
+    fn apply_binds(&self, cx: &mut Cx, subj: &Subject<'_>, binds: &PatBinds, cur: &str) -> Result<String> {
+        let mut types: Vec<(String, Type)> = Vec::new();
+        self.check_and_collect_binds(cx, subj, binds, &mut types)?;
+        for (name, ty) in types {
+            Self::set_local_type(cx, &name, ty);
+            cx.fresh.retain(|f| f != &name);
+        }
+        Ok(emit_binds(binds, cur))
+    }
+
+    fn check_and_collect_binds(&self, cx: &mut Cx, subj: &Subject<'_>, binds: &PatBinds, out: &mut Vec<(String, Type)>) -> Result<()> {
+        match binds {
+            PatBinds::None => Ok(()),
+            PatBinds::Single { name, ty, ast, .. } => {
+                if let Some(expr) = ast {
+                    self.keeps(cx, &Place::Local(name.clone()), false, expr, ty)?;
+                    share(self.program, cx, None, expr, ty);
+                } else if mutable(self.program, &cx.path, ty)
+                    && let Some(root_expr) = subj.ast
+                {
+                    self.keeps(cx, &Place::Local(name.clone()), true, root_expr, &subj.ty)?;
+                    share(self.program, cx, None, root_expr, &subj.ty);
+                }
+                if let Some((_, existing)) = out.iter_mut().find(|(k, _)| k == name) {
+                    *existing = join(existing.clone(), ty.clone());
+                } else {
+                    out.push((name.clone(), ty.clone()));
+                }
+                Ok(())
+            }
+            PatBinds::Seq(xs) => {
+                for x in xs {
+                    self.check_and_collect_binds(cx, subj, x, out)?;
+                }
+                Ok(())
+            }
+            PatBinds::Or(alts) => {
+                for (_, b) in alts {
+                    self.check_and_collect_binds(cx, subj, b, out)?;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    fn match_cases(&self, cx: &mut Cx, subj: &Subject<'_>, cases: &[ast::MatchCase], cur: &str) -> Result<String> {
+        let Some((first, rest)) = cases.split_first() else {
+            return Ok(cur.to_string());
+        };
+        let pm = self.match_pattern(cx, subj, &first.pattern)?;
+        let mut bound_cx = cx.clone();
+        let has_binds = !pm.binds.is_empty();
+        let bound_tla = if pm.cond == "FALSE" {
+            let mut dead_names = Vec::new();
+            pattern_locals(&first.pattern, &mut dead_names);
+            for n in dead_names {
+                Self::set_local_type(&mut bound_cx, &n, ANY);
+            }
+            cur.to_string()
+        } else if has_binds {
+            self.apply_binds(&mut bound_cx, subj, &pm.binds, cur)?
+        } else {
+            cur.to_string()
+        };
+        if first.guard.is_none() && pm.cond == "TRUE" {
+            let start_rec = if has_binds { self.fresh("mb_") } else { cur.to_string() };
+            let mut body_cx = bound_cx.clone();
+            let body = self.block(&mut body_cx, &first.body, &start_rec)?;
+            Self::merge(cx, &body_cx);
+            cx.fresh = body_cx.fresh;
+            return Ok(if has_binds { format!("(LET {start_rec} == {bound_tla} IN {body})") } else { body });
+        }
+        if pm.cond == "FALSE" {
+            // still check the dead case body so type/unsupported errors surface
+            let mut body_cx = bound_cx.clone();
+            if let Some(g) = &first.guard {
+                self.truth(&body_cx, g)?;
+            }
+            let _ = self.block(&mut body_cx, &first.body, cur)?;
+            Self::merge(cx, &body_cx);
+            return self.match_cases(cx, subj, rest, cur);
+        }
+        if let Some(g) = &first.guard {
+            if has_binds {
+                let rec = self.fresh("mb_");
+                let mut gcx = bound_cx.clone();
+                gcx.mode = Mode::Body(rec.clone());
+                let g_tla = self.truth(&gcx, g)?;
+                let mut body_cx = bound_cx.clone();
+                let body = self.block(&mut body_cx, &first.body, &rec)?;
+                if pm.cond == "TRUE" {
+                    let mut else_cx = bound_cx.clone();
+                    let else_tla = self.match_cases(&mut else_cx, subj, rest, &rec)?;
+                    Self::merge(cx, &body_cx);
+                    Self::merge(cx, &else_cx);
+                    cx.fresh = meet(&body_cx.fresh, &else_cx.fresh);
+                    return Ok(format!("(LET {rec} == {bound_tla} IN IF {g_tla} THEN {body} ELSE {else_tla})"));
+                }
+                let k = self.fresh("mk_");
+                let r = self.fresh("mr_");
+                let mut else_cx = cx.clone();
+                Self::merge(&mut else_cx, &bound_cx);
+                let else_tla = self.match_cases(&mut else_cx, subj, rest, &r)?;
+                Self::merge(cx, &body_cx);
+                Self::merge(cx, &else_cx);
+                cx.fresh = meet(&body_cx.fresh, &else_cx.fresh);
+                return Ok(format!(
+                    "(LET {k}({r}) == {else_tla} IN IF {} THEN (LET {rec} == {bound_tla} IN IF {g_tla} THEN {body} ELSE {k}({rec})) ELSE {k}({cur}))",
+                    pm.cond
+                ));
+            }
+            let g_tla = self.truth(cx, g)?;
+            let mut body_cx = bound_cx.clone();
+            let body = self.block(&mut body_cx, &first.body, cur)?;
+            let mut else_cx = cx.clone();
+            let else_tla = self.match_cases(&mut else_cx, subj, rest, cur)?;
+            Self::merge(cx, &body_cx);
+            Self::merge(cx, &else_cx);
+            cx.fresh = meet(&body_cx.fresh, &else_cx.fresh);
+            let test = if pm.cond == "TRUE" { g_tla } else { format!("(IF {} THEN {g_tla} ELSE FALSE)", pm.cond) };
+            return Ok(format!("(IF {test} THEN {body} ELSE {else_tla})"));
+        }
+        let rec = if has_binds { self.fresh("mb_") } else { cur.to_string() };
+        let mut body_cx = bound_cx.clone();
+        let body = self.block(&mut body_cx, &first.body, &rec)?;
+        let then_tla = if has_binds { format!("(LET {rec} == {bound_tla} IN {body})") } else { body };
+        let mut else_cx = cx.clone();
+        let else_tla = self.match_cases(&mut else_cx, subj, rest, cur)?;
+        Self::merge(cx, &body_cx);
+        Self::merge(cx, &else_cx);
+        cx.fresh = meet(&body_cx.fresh, &else_cx.fresh);
+        Ok(format!("(IF {} THEN {then_tla} ELSE {else_tla})", pm.cond))
+    }
+}
+
+enum SubjectShape<'a> {
+    Single,
+    Seq(Vec<(Type, SubjectShape<'a>, Option<&'a Expr>)>),
+}
+
+impl Clone for SubjectShape<'_> {
+    fn clone(&self) -> Self {
+        match self {
+            SubjectShape::Single => SubjectShape::Single,
+            SubjectShape::Seq(xs) => SubjectShape::Seq(xs.clone()),
+        }
+    }
+}
+
+struct Subject<'a> {
+    tla: String,
+    ty: Type,
+    shape: SubjectShape<'a>,
+    ast: Option<&'a Expr>,
+}
+
+enum PatBinds<'a> {
+    None,
+    Single { name: String, tla: String, ty: Type, ast: Option<&'a Expr> },
+    Seq(Vec<PatBinds<'a>>),
+    Or(Vec<(String, PatBinds<'a>)>),
+}
+
+impl<'a> PatBinds<'a> {
+    fn is_empty(&self) -> bool {
+        match self {
+            PatBinds::None => true,
+            PatBinds::Single { .. } => false,
+            PatBinds::Seq(xs) => xs.iter().all(PatBinds::is_empty),
+            PatBinds::Or(alts) => alts.iter().all(|(_, b)| b.is_empty()),
+        }
+    }
+
+    fn and(a: PatBinds<'a>, b: PatBinds<'a>) -> PatBinds<'a> {
+        match (a, b) {
+            (PatBinds::None, x) | (x, PatBinds::None) => x,
+            (PatBinds::Seq(mut xs), y) => {
+                xs.push(y);
+                PatBinds::Seq(xs)
+            }
+            (x, y) => PatBinds::Seq(vec![x, y]),
+        }
+    }
+}
+
+struct PatMatch<'a> {
+    cond: String,
+    binds: PatBinds<'a>,
+}
+
+impl<'a> PatMatch<'a> {
+    fn always() -> Self {
+        PatMatch { cond: "TRUE".into(), binds: PatBinds::None }
+    }
+
+    fn cond(cond: String) -> Self {
+        PatMatch { cond, binds: PatBinds::None }
+    }
+}
+
+fn has_or(binds: &PatBinds<'_>) -> bool {
+    match binds {
+        PatBinds::Or(_) => true,
+        PatBinds::Seq(xs) => xs.iter().any(has_or),
+        _ => false,
+    }
+}
+
+fn emit_binds(binds: &PatBinds<'_>, cur: &str) -> String {
+    if !has_or(binds) {
+        let mut updates = Vec::new();
+        collect_single_binds(binds, &mut updates);
+        if !updates.is_empty() {
+            return format!("[{cur} EXCEPT {}]", updates.join(", "));
+        }
+        return cur.to_string();
+    }
+    match binds {
+        PatBinds::Single { name, tla, .. } => format!("[{cur} EXCEPT !.l_{name} = {tla}]"),
+        PatBinds::Or(alts) => {
+            let Some((_, last_b)) = alts.last() else {
+                return cur.to_string();
+            };
+            let mut out = emit_binds(last_b, cur);
+            for (c, b) in alts[..alts.len() - 1].iter().rev() {
+                out = format!("(IF {c} THEN {} ELSE {out})", emit_binds(b, cur));
+            }
+            out
+        }
+        PatBinds::Seq(xs) => xs.iter().fold(cur.to_string(), |acc, x| emit_binds(x, &acc)),
+        PatBinds::None => cur.to_string(),
+    }
+}
+
+fn collect_single_binds(binds: &PatBinds<'_>, out: &mut Vec<String>) {
+    match binds {
+        PatBinds::Single { name, tla, .. } => out.push(format!("!.l_{name} = {tla}")),
+        PatBinds::Seq(xs) => {
+            for x in xs {
+                collect_single_binds(x, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn chain_and(conds: &[String]) -> String {
+    conds.iter().rev().fold("TRUE".to_string(), |acc, c| match (c.as_str(), acc.as_str()) {
+        ("FALSE", _) | (_, "FALSE") => "FALSE".into(),
+        ("TRUE", _) => acc,
+        (_, "TRUE") => c.clone(),
+        _ => format!("(IF {c} THEN {acc} ELSE FALSE)"),
+    })
+}
+
+/// Returns `(has_bool, has_none, has_other)` for a type (expanding unions and literals).
+fn singleton_kinds(t: &Type) -> (bool, bool, bool) {
+    let mut has_bool = false;
+    let mut has_none = false;
+    let mut has_other = false;
+    for p in parts(t) {
+        match p.bare() {
+            Type::Bool => has_bool = true,
+            Type::None => has_none = true,
+            Type::Literal(vs) if !vs.is_empty() => {
+                for v in vs {
+                    match v {
+                        tanny_frontend::Value::Bool(_) => has_bool = true,
+                        tanny_frontend::Value::None => has_none = true,
+                        _ => has_other = true,
+                    }
+                }
+            }
+            _ => has_other = true,
+        }
+    }
+    (has_bool, has_none, has_other)
+}
+
+fn is_single_bool(t: &Type) -> bool {
+    is_bool(t) || matches!(t.bare(), Type::Literal(vs) if !vs.is_empty() && vs.iter().all(|v| matches!(v, tanny_frontend::Value::Bool(_))))
+}
+
+fn is_single_int(t: &Type) -> bool {
+    is_int(t) || matches!(t.bare(), Type::Literal(vs) if !vs.is_empty() && vs.iter().all(|v| matches!(v, tanny_frontend::Value::Int(_))))
 }

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `tanny check --plain` checks `match`/`case`: value, singleton, capture, OR, sequence and mapping patterns, with guards; class patterns are `unsupported` ([#33](https://github.com/soasme/tanny/issues/33)).
+
 ## 0.15.2
 
 - `tanny check --plain` checks `@dataclass`: records as values, with `field(default=...)`, `default_factory` and `frozen=True`, and classes with methods as state and actions ([#64](https://github.com/soasme/tanny/issues/64)).

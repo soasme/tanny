@@ -3,8 +3,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use ruff_python_ast::visitor::transformer::{Transformer, walk_expr as transform_expr, walk_stmt as transform_stmt};
-use ruff_python_ast::visitor::{Visitor, walk_comprehension, walk_expr, walk_stmt};
+use ruff_python_ast::visitor::transformer::{
+    Transformer, walk_expr as transform_expr, walk_pattern as transform_pattern, walk_stmt as transform_stmt,
+};
+use ruff_python_ast::visitor::{Visitor, walk_comprehension, walk_expr, walk_pattern, walk_stmt};
 use ruff_python_ast::{self as ast, Expr, Stmt};
 use ruff_text_size::{Ranged, TextRange};
 
@@ -26,8 +28,19 @@ struct Uses {
     changed: BTreeSet<String>,
     /// Names bound by a comprehension or a lambda.
     inner: BTreeSet<String>,
+    /// Names bound by a `match`/`case` pattern.
+    pattern_bound: Vec<(TextRange, String)>,
     /// What it does that no reading of the module's names covers.
     hidden: Vec<(TextRange, &'static str)>,
+}
+
+fn pattern_bound_id(p: &ast::Pattern) -> Option<&ast::Identifier> {
+    match p {
+        ast::Pattern::MatchAs(m) => m.name.as_ref(),
+        ast::Pattern::MatchStar(m) => m.name.as_ref(),
+        ast::Pattern::MatchMapping(m) => m.rest(),
+        _ => None,
+    }
 }
 
 /// The builtins that reach a module's names by no name of them.
@@ -111,6 +124,14 @@ impl<'a> Visitor<'a> for Uses {
         bound.target(&c.target);
         self.inner.extend(bound.assigned);
         walk_comprehension(self, c);
+    }
+
+    fn visit_pattern(&mut self, p: &'a ast::Pattern) {
+        if let Some(n) = pattern_bound_id(p) {
+            self.assigned.insert(n.id.to_string());
+            self.pattern_bound.push((n.range, n.id.to_string()));
+        }
+        walk_pattern(self, p);
     }
 }
 
@@ -251,6 +272,17 @@ impl<'a> Visitor<'a> for ClassUses {
         }
         self.inner.extend(bound.assigned);
         walk_comprehension(self, c);
+    }
+
+    fn visit_pattern(&mut self, p: &'a ast::Pattern) {
+        if let Some(n) = pattern_bound_id(p) {
+            if n.id.as_str() == "self" {
+                self.hidden.push((n.range, "self cannot be reassigned"));
+            } else {
+                self.assigned.insert(n.id.to_string());
+            }
+        }
+        walk_pattern(self, p);
     }
 }
 
@@ -490,6 +522,36 @@ impl Transformer for RenameLocals<'_> {
         }
         transform_expr(self, e);
     }
+
+    fn visit_pattern(&self, p: &mut ast::Pattern) {
+        match p {
+            ast::Pattern::MatchAs(m) => {
+                if let Some(n) = &mut m.name
+                    && self.names.contains(n.id.as_str())
+                {
+                    n.id = format!("{}{}", self.prefix, n.id).into();
+                }
+            }
+            ast::Pattern::MatchStar(m) => {
+                if let Some(n) = &mut m.name
+                    && self.names.contains(n.id.as_str())
+                {
+                    n.id = format!("{}{}", self.prefix, n.id).into();
+                }
+            }
+            ast::Pattern::MatchMapping(m) => {
+                for item in &mut m.items {
+                    if let ast::MappingPatternItem::Rest(n) = item
+                        && self.names.contains(n.id.as_str())
+                    {
+                        n.id = format!("{}{}", self.prefix, n.id).into();
+                    }
+                }
+            }
+            _ => {}
+        }
+        transform_pattern(self, p);
+    }
 }
 
 /// What a module function does with module-level objects (`obj.attr`, `obj.m()`).
@@ -611,6 +673,59 @@ impl<'a> Visitor<'a> for ObjUses<'_> {
         }
         walk_expr(self, e);
         self.stmt_call = prev;
+    }
+
+    fn visit_pattern(&mut self, p: &'a ast::Pattern) {
+        if let Some(n) = pattern_bound_id(p)
+            && self.objs.contains(n.id.as_str())
+        {
+            self.hidden.push((n.range, format!("cannot rebind module object {}", n.id)));
+        }
+        walk_pattern(self, p);
+    }
+}
+
+fn rewrite_obj_pattern(
+    p: &mut ast::Pattern,
+    objects: &BTreeMap<String, ObjectInfo>,
+    local_objs: &BTreeSet<String>,
+    refusals: &mut Vec<(TextRange, &'static str, String)>,
+) {
+    match p {
+        ast::Pattern::MatchValue(v) => rewrite_obj_expr(&mut v.value, objects, local_objs, refusals),
+        ast::Pattern::MatchSequence(s) => {
+            for pat in &mut s.patterns {
+                rewrite_obj_pattern(pat, objects, local_objs, refusals);
+            }
+        }
+        ast::Pattern::MatchMapping(m) => {
+            for item in &mut m.items {
+                if let ast::MappingPatternItem::KeyPatternPair { key, pattern } = item {
+                    rewrite_obj_expr(key, objects, local_objs, refusals);
+                    rewrite_obj_pattern(pattern, objects, local_objs, refusals);
+                }
+            }
+        }
+        ast::Pattern::MatchAs(a) => {
+            if let Some(pat) = &mut a.pattern {
+                rewrite_obj_pattern(pat, objects, local_objs, refusals);
+            }
+        }
+        ast::Pattern::MatchOr(o) => {
+            for pat in &mut o.patterns {
+                rewrite_obj_pattern(pat, objects, local_objs, refusals);
+            }
+        }
+        ast::Pattern::MatchClass(c) => {
+            rewrite_obj_expr(&mut c.cls, objects, local_objs, refusals);
+            for item in &mut c.arguments.items {
+                match item {
+                    ast::PatternOrKeyword::Pattern(pat) => rewrite_obj_pattern(pat, objects, local_objs, refusals),
+                    ast::PatternOrKeyword::Keyword(kw) => rewrite_obj_pattern(&mut kw.pattern, objects, local_objs, refusals),
+                }
+            }
+        }
+        ast::Pattern::MatchSingleton(_) | ast::Pattern::MatchStar(_) => {}
     }
 }
 
@@ -839,6 +954,16 @@ fn rewrite_objects_body(
             Stmt::Raise(r) => {
                 if let Some(v) = &mut r.exc {
                     rewrite_obj_expr(v, objects, local_objs, refusals);
+                }
+            }
+            Stmt::Match(m) => {
+                rewrite_obj_expr(&mut m.subject, objects, local_objs, refusals);
+                for c in &mut m.cases {
+                    rewrite_obj_pattern(&mut c.pattern, objects, local_objs, refusals);
+                    if let Some(g) = &mut c.guard {
+                        rewrite_obj_expr(g, objects, local_objs, refusals);
+                    }
+                    rewrite_sub!(&mut c.body, stmt_tail, looped);
                 }
             }
             _ => {}
@@ -2199,6 +2324,11 @@ impl Reader {
         for (d, u) in &uses {
             for (range, why) in &u.hidden {
                 refusals.push((*range, "unsupported", format!("{}: {why}", d.name.id)));
+            }
+            for (range, pat_name) in &u.pattern_bound {
+                if u.global.contains(pat_name) {
+                    refusals.push((*range, "unsupported", format!("binding global {pat_name} in a match pattern is not supported")));
+                }
             }
             for n in u.assigned.iter().chain(&u.changed).chain(&u.global) {
                 if local(d, u, n) {

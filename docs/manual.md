@@ -441,6 +441,11 @@ own is the fairness they assume. The block never runs.
   action parameters, classes, module objects, and properties, with `==`,
   `!=`, `is`, `is not`, `in`, and truthiness. Aliases, methods, ordering,
   and `IntEnum`/`StrEnum`/`Flag`/`IntFlag` are refused.
+- `match`/`case` statements support value, singleton (`None`/`True`/`False`
+  by identity), capture/wildcard/`as`, OR, sequence (with `*rest`), and
+  mapping (with `**rest`) patterns, plus guards. Class patterns, binding a
+  `global` in a pattern, and bool/sequence/mapping patterns over unknown or
+  mixed union types are refused.
 - `@dataclass` subclasses declare record value types (data-only) or classes
   with defaults (`field(default=..., default_factory=list|set|dict|frozenset)`),
   value equality (`==`, `!=`), and `frozen=True` (refusing field assignment
