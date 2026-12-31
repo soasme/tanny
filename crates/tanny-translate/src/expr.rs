@@ -794,6 +794,9 @@ impl<'p> T<'p> {
                         let expr = if rec.is_tuple { format!("PyIx({base}, {idx})") } else { format!("{base}.f_{}", f.name) };
                         Ok((expr, f.ty.clone()))
                     }
+                    None if rec.is_tuple && attr.starts_with('_') => {
+                        Err(self.unsupported(cx, e, format!("attribute {attr} is not supported here")))
+                    }
                     None => Err(crate::Error::User {
                         code: "unknown-name",
                         loc: self.program.locate(&cx.path, e.range().start().to_usize()),
@@ -1891,6 +1894,10 @@ impl<'p> T<'p> {
                 (format!("{}({v}, {x})", if m == "index" { "PyIndex" } else { "PyCount" }), Type::Int)
             }
             (Type::Record(_), m @ ("index" | "count")) if self.namedtuple(cx, &vt).is_some() => {
+                // a field shadows the method, and calling its value raises TypeError
+                if self.namedtuple(cx, &vt).is_some_and(|r| r.fields.iter().any(|f| f.name == m)) {
+                    return Err(self.unsupported(cx, e, format!("call field {m} of a NamedTuple as a method")));
+                }
                 let (x, xt) = arg(0)?;
                 self.comparable(cx, e, &self.namedtuple_elem(cx, &vt).unwrap_or(ANY), &xt)?;
                 (format!("{}({v}, {x})", if m == "index" { "PyIndex" } else { "PyCount" }), Type::Int)

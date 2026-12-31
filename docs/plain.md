@@ -118,7 +118,9 @@ with field access (`p.x`), indexing (`p[0]`, `p[-1]`), unpacking
 (`a, b = p`), sequence `match`/`case` patterns, slicing, concatenation,
 repetition, `len`, `in`, `index`, `count`, tuple equality (`Point(1, 2) == (1, 2)`
 and equal-valued `NamedTuple` instances), immutable bare defaults, and
-hashing when all field types are immutable. Empty `NamedTuple` instances
+hashing when all field types are immutable. A `NamedTuple` with fields of
+mixed types cannot be compared with a tuple: that is refused. A field named
+`index` or `count` cannot be called as the tuple method. Empty `NamedTuple` instances
 are falsy. Methods, decorators, extra bases, mutable defaults, private or
 non-ASCII field names, and field or index assignment are `ERROR unsupported`.
 
