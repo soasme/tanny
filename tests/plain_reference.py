@@ -1247,6 +1247,164 @@ def dataclass_module_of(rng: random.Random) -> str:
     return "\n".join(lines)
 
 
+def helper_module_of(rng: random.Random) -> str:
+    """A random plain module exercising helpers without return or parameter hints."""
+    with_class = rng.random() < 0.35
+    with_enum = rng.random() < 0.35
+    with_list = rng.random() < 0.25
+    with_fallthrough = rng.random() < 0.35
+    probe = rng.random() < 0.08
+    lines = ["from typing import TYPE_CHECKING, Literal"]
+    if with_enum:
+        lines += [
+            "from enum import Enum",
+            "",
+            "class Color(Enum):",
+            "    RED = 1",
+            "    GREEN = 2",
+            "",
+        ]
+    else:
+        lines.append("")
+    if with_class:
+        lines += [
+            "class Counter:",
+            "    def __init__(self) -> None:",
+            "        self.a = 0",
+            "        self.b = 0",
+            "    def _total(self, extra):",
+            "        return self.a + self.b + extra",
+            "    def bump(self):",
+            "        if self._total(1) <= 2:",
+            "            self.a += 1",
+            "",
+            "c = Counter()",
+            "",
+        ]
+    lines.append(f"n = {rng.choice([0, 1])}")
+    if with_enum:
+        lines.append(f"col = Color.{rng.choice(['RED', 'GREEN'])}")
+    if with_list:
+        lines.append("items: list[int] = []")
+    if with_fallthrough:
+        lines.append("opt: int | None = None")
+    lines.append("")
+
+    # helpers without return hints (and often without parameter hints)
+    lines += [
+        "def _id(v):",
+        "    return v",
+        "",
+    ]
+    if rng.random() < 0.5:
+        lines += [
+            "def _next(x):",
+            "    return (x + 1) % 3",
+            "",
+        ]
+    else:
+        lines += [
+            "def _next(x: int):",
+            "    return _id((x + 1) % 3)",
+            "",
+        ]
+    if with_fallthrough:
+        lines += [
+            "def _maybe(x):",
+            "    if x > 0:",
+            "        return x",
+            "",
+        ]
+    if with_enum:
+        lines += [
+            "def _flip(x):",
+            "    if x == Color.RED:",
+            "        return Color.GREEN",
+            "    return Color.RED",
+            "",
+        ]
+    if probe:
+        kind = rng.choice(["recursive", "kwonly", "alias_ret", "alias_mut", "mut_arg"])
+        if kind == "recursive":
+            lines += ["def _rec(k):", "    if k <= 0:", "        return 0", "    return _rec(k - 1)", ""]
+        elif kind == "kwonly":
+            lines += ["def _kw(*, x: int):", "    return x + 1", ""]
+        elif kind == "mut_arg":
+            lines += ["def _push(xs):", "    xs.append(1)", "    return len(xs)", ""]
+    else:
+        kind = None
+
+    n_acts = rng.randint(1, 3)
+    for i in range(n_acts):
+        p_ty = rng.choice(["bool", "Literal[0, 1, 2]"] + (["Color"] if with_enum else []))
+        globs = ["n"] + (["col"] if with_enum else []) + (["opt"] if with_fallthrough else [])
+        body = [f"global {', '.join(globs)}"]
+        if kind and i == 0:
+            if kind == "recursive":
+                body.append("n = _rec(2)")
+            elif kind == "kwonly":
+                body.append("n = _kw(1)")
+            elif kind == "mut_arg" and with_list:
+                body.append("n = _push(items)")
+            elif kind == "alias_ret" and with_list:
+                body += ["y = _id(items)", "y.append(1)", "assert len(items) == 0"]
+            elif kind == "alias_mut" and with_list:
+                body += ["y = _id(items)", "items.append(1)", "assert len(y) == 0"]
+            else:
+                body.append("n = _next(n)")
+        else:
+            choice = rng.choice(
+                ["step", "id_step"]
+                + (["flip"] if with_enum else [])
+                + (["maybe"] if with_fallthrough else [])
+                + (["cls"] if with_class else [])
+            )
+            if choice == "step":
+                body.append("n = _next(n)")
+            elif choice == "id_step":
+                if p_ty == "Literal[0, 1, 2]":
+                    body.append("n = _id(x)")
+                else:
+                    body.append("n = _id(_next(n))")
+            elif choice == "flip":
+                body.append("col = _flip(_id(col))")
+            elif choice == "maybe":
+                body.append("opt = _maybe(_id(n))")
+            elif choice == "cls":
+                body += ["if c._total(1) <= 2:", "    c.b += 1"]
+        if rng.random() < 0.35:
+            body.append(rng.choice(["assert _id(n) <= 2", "assert _id(n) <= 1", "assert _id(n) >= 0"]))
+        text = "\n    ".join(body)
+        lines += [f"def act{i}(x: {p_ty}):", f"    {text}", ""]
+
+    if rng.random() < 0.8:
+        props = [
+            "_id(n) <= 2",
+            "_id(n) <= 1",
+            "_next(n) >= 0",
+            "prime(n) >= 0",
+            "prime(n) - n <= 1",
+        ]
+        if with_enum:
+            props.append("_id(col) in (Color.RED, Color.GREEN)")
+        if with_class:
+            props.append("c._total(0) <= 2")
+        if with_fallthrough:
+            props.append("opt is None or opt in (1, 2)")
+        lines += ["if TYPE_CHECKING:", "    from tanny import always, prime", ""]
+        for i, p in enumerate(rng.sample(props, min(len(props), rng.randint(1, 2)))):
+            lines.append(f"    p{i} = always({p})")
+        if rng.random() < 0.45:
+            lines.insert(-2 if lines[-2].startswith("    p0") else -1, "    from tanny import eventually, fair, leads_to, strong_fair")
+            live_form = rng.choice(["eventually(_id(n) == 2)", "leads_to(n == 0, _id(n) == 2)"])
+            lines.append(f"    q = {live_form}")
+            if rng.random() < 0.5:
+                op = rng.choice(["fair", "strong_fair"])
+                lines.append(f"    {op}(act0)")
+        lines.append("")
+    return "\n".join(lines)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("tanny")
@@ -1266,7 +1424,7 @@ def main() -> int:
     tally: dict[str, int] = {}
     with tempfile.TemporaryDirectory() as tmp:
         sources = [
-            rng.choice((module_of, class_of, object_module_of, enum_module_of, dataclass_module_of, match_module_of))(rng)
+            rng.choice((module_of, class_of, object_module_of, enum_module_of, dataclass_module_of, match_module_of, helper_module_of))(rng)
             for _ in range(args.runs)
         ]
         paths = [Path(tmp) / str(i) / "model.py" for i in range(args.runs)]
