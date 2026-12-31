@@ -54,6 +54,8 @@ pub(crate) struct Cx<'a> {
     pub chooses: bool,
     /// The type a `return` gives.
     pub returns: Type,
+    /// When inferring a helper's return type, collects each return expression's type.
+    pub inferred: Option<std::rc::Rc<std::cell::RefCell<Vec<Type>>>>,
     pub path: std::path::PathBuf,
     /// The action whose statements here are marked as run: in the model's
     /// own action bodies, in a marked translation.
@@ -176,7 +178,7 @@ const LIB: [&str; 10] =
 /// A type checked loosely: `Any` reads as whatever is asked of it.
 pub(crate) const ANY: Type = Type::Union(Vec::new());
 
-fn any(t: &Type) -> bool {
+pub(crate) fn any(t: &Type) -> bool {
     matches!(t.bare(), Type::Union(ps) if ps.is_empty())
 }
 
@@ -247,7 +249,7 @@ fn never_equal(a: &Type, b: &Type) -> bool {
 
 /// Whether some value of `ty` is no value of `declared`, down to the
 /// elements of a collection: `(1, (2,))` is no `tuple[int, ...]`.
-fn not_of(declared: &Type, ty: &Type) -> bool {
+pub(crate) fn not_of(declared: &Type, ty: &Type) -> bool {
     let parts = |t: &Type| match t.bare() {
         Type::Union(ps) => ps.clone(),
         t => vec![t.clone()],
@@ -1142,6 +1144,24 @@ impl<'p> T<'p> {
                         return Err(self.unsupported(cx, e, format!("{name}: keyword-only parameters are not supported")));
                     }
                     self.callable(cx, e, name, &op.body)?;
+                    if op.inferred_return || op.params.iter().any(|p| any(&p.ty)) {
+                        let mut parts = vec![self.state_record(cx)];
+                        let mut arg_types = Vec::with_capacity(args.len());
+                        for (x, p) in args.iter().zip(&op.params) {
+                            let (t, ty) = self.expr(cx, x)?;
+                            if !any(&p.ty) && not_of(&p.ty, &ty) {
+                                return Err(self.unsupported(
+                                    cx,
+                                    x,
+                                    format!("an argument not of the declared type of {name}'s parameter {}", p.name),
+                                ));
+                            }
+                            parts.push(t);
+                            arg_types.push(ty);
+                        }
+                        let (tla_name, ret_ty) = self.specialize_operator(cx, e, spec, op, &arg_types)?;
+                        return Ok((format!("{tla_name}({})", parts.join(", ")), ret_ty));
+                    }
                     let mut parts = vec![self.state_record(cx)];
                     for x in args {
                         parts.push(self.expr(cx, x)?.0);
@@ -1550,6 +1570,25 @@ impl<'p> T<'p> {
             }
         }
         self.callable(cx, e, n, &f.body)?;
+        if f.inferred_return || f.params.iter().any(|p| any(&p.ty)) {
+            let mut arg_tlas = Vec::with_capacity(args.len());
+            let mut arg_types = Vec::with_capacity(args.len());
+            for (x, p) in args.iter().zip(&f.params) {
+                let (t, ty) = self.expr(cx, x)?;
+                if !any(&p.ty) && not_of(&p.ty, &ty) {
+                    return Err(self.unsupported(
+                        cx,
+                        x,
+                        format!("an argument not of the declared type of {}'s parameter {}", f.name, p.name),
+                    ));
+                }
+                arg_tlas.push(t);
+                arg_types.push(ty);
+            }
+            let (tla_name, ret_ty) = self.specialize_function(cx, e, f, &arg_types)?;
+            let call = if arg_tlas.is_empty() { tla_name } else { format!("{tla_name}({})", arg_tlas.join(", ")) };
+            return Ok((call, ret_ty));
+        }
         let parts = self.arguments(cx, f, args)?;
         self.need_function(f);
         // TLA⁺ calls a definition of no parameters by its name alone

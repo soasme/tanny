@@ -96,6 +96,8 @@ pub struct Typed {
     pub domains: Vec<(String, Vec<Value>)>,
 }
 
+type Specialized = (String, Vec<Type>, String, Type);
+
 pub(crate) struct T<'p> {
     pub program: &'p Program,
     pub model: &'p Model,
@@ -103,6 +105,11 @@ pub(crate) struct T<'p> {
     helpers: RefCell<Vec<String>>,
     functions: RefCell<Vec<String>>,
     function_errors: RefCell<Vec<Error>>,
+    /// Cached call-site specializations of helpers with omitted hints:
+    /// `(key, widened_arg_types, tla_name, return_type)`.
+    specialized: RefCell<Vec<Specialized>>,
+    /// Helpers currently being specialized, for recursion cycle detection.
+    specializing: RefCell<Vec<String>>,
     pub model_values: RefCell<BTreeSet<(String, String)>>,
     /// The statements marked, in a marked translation.
     pub marks: Option<RefCell<Vec<(String, Loc)>>>,
@@ -224,6 +231,8 @@ fn translate_into(program: &Program, model: &Model, marked: bool, noted: &RefCel
         helpers: RefCell::new(Vec::new()),
         functions: RefCell::new(Vec::new()),
         function_errors: RefCell::new(Vec::new()),
+        specialized: RefCell::new(Vec::new()),
+        specializing: RefCell::new(Vec::new()),
         model_values: RefCell::new(BTreeSet::new()),
         marks: marked.then(|| RefCell::new(Vec::new())),
         choices: RefCell::new(Vec::new()),
@@ -316,6 +325,116 @@ impl<'p> T<'p> {
     }
 
     /// Define a module-level function as an operator, once.
+    pub(crate) fn specialize_function(&self, cx: &Cx, at: &Expr, f: &Function, arg_types: &[Type]) -> Result<(String, Type)> {
+        let norm: Vec<Type> = arg_types.iter().map(widen_arg).collect();
+        if let Some((_, _, tla, ret)) = self.specialized.borrow().iter().find(|(k, ts, _, _)| k == &f.qualname && ts == &norm) {
+            return Ok((tla.clone(), ret.clone()));
+        }
+        if self.specializing.borrow().contains(&f.qualname) {
+            return Err(self.unsupported(cx, at, format!("recursive helper {} needs a return type hint", f.name)));
+        }
+        self.specializing.borrow_mut().push(f.qualname.clone());
+        let res = (|| -> Result<(String, Type)> {
+            let mut spec_params = Vec::with_capacity(f.params.len());
+            for (p, arg_ty) in f.params.iter().zip(&norm) {
+                if crate::expr::any(&p.ty) {
+                    if crate::expr::any(arg_ty) {
+                        return Err(self.unsupported(cx, at, format!("cannot infer type of {}'s parameter {}", f.name, p.name)));
+                    }
+                    spec_params.push(tanny_frontend::Param { name: p.name.clone(), ty: arg_ty.clone(), written: p.written.clone() });
+                } else {
+                    spec_params.push(p.clone());
+                }
+            }
+            let locals = body::locals(&f.body);
+            let cx_fn = self.cx(None, &f.loc.path, Mode::Body("st0".into()));
+            let mut cx_fn = self.bind_params(cx_fn, &spec_params, &locals);
+            cx_fn.returns = f.returns.clone();
+            let collector = f.inferred_return.then(|| std::rc::Rc::new(RefCell::new(Vec::new())));
+            cx_fn.inferred = collector.clone();
+            cx_fn.assigned = locals.clone();
+            let start = self.start(&cx_fn, |_| String::new(), &locals, &spec_params);
+            let b = self.lower_body(&mut cx_fn, &f.body)?;
+            let ret_ty = match collector {
+                Some(inf) => {
+                    let collected = inf.borrow();
+                    let inferred = collected.iter().cloned().reduce(crate::expr::join).unwrap_or(Type::None);
+                    if crate::expr::any(&inferred) {
+                        return Err(self.unsupported(cx, at, format!("cannot infer return type of {}", f.name)));
+                    }
+                    inferred
+                }
+                None => f.returns.clone(),
+            };
+            let tla_name = self.fresh(&format!("{}_", fn_name(f)));
+            let params: Vec<String> = spec_params.iter().map(|p| format!("a_{}", p.name)).collect();
+            self.helper(routine(&tla_name, &f.name, &params, &start, &b));
+            self.specialized.borrow_mut().push((f.qualname.clone(), norm, tla_name.clone(), ret_ty.clone()));
+            Ok((tla_name, ret_ty))
+        })();
+        self.specializing.borrow_mut().pop();
+        res
+    }
+
+    pub(crate) fn specialize_operator(
+        &self,
+        cx: &Cx,
+        at: &Expr,
+        spec: &'p Spec,
+        op: &'p tanny_frontend::Operator,
+        arg_types: &[Type],
+    ) -> Result<(String, Type)> {
+        let key = format!("op:{}:{}", spec.qualname, op.name);
+        let norm: Vec<Type> = arg_types.iter().map(widen_arg).collect();
+        if let Some((_, _, tla, ret)) = self.specialized.borrow().iter().find(|(k, ts, _, _)| k == &key && ts == &norm) {
+            return Ok((tla.clone(), ret.clone()));
+        }
+        if self.specializing.borrow().contains(&key) {
+            return Err(self.unsupported(cx, at, format!("recursive helper {} needs a return type hint", op.name)));
+        }
+        self.specializing.borrow_mut().push(key.clone());
+        let res = (|| -> Result<(String, Type)> {
+            let mut spec_params = Vec::with_capacity(op.params.len());
+            for (p, arg_ty) in op.params.iter().zip(&norm) {
+                if crate::expr::any(&p.ty) {
+                    if crate::expr::any(arg_ty) {
+                        return Err(self.unsupported(cx, at, format!("cannot infer type of {}'s parameter {}", op.name, p.name)));
+                    }
+                    spec_params.push(tanny_frontend::Param { name: p.name.clone(), ty: arg_ty.clone(), written: p.written.clone() });
+                } else {
+                    spec_params.push(p.clone());
+                }
+            }
+            let locals = body::locals(&op.body);
+            let cx_op = self.cx(Some(spec), &op.loc.path, Mode::Body("st0".into()));
+            let mut cx_op = self.bind_params(cx_op, &spec_params, &locals);
+            cx_op.returns = op.returns.clone();
+            let collector = op.inferred_return.then(|| std::rc::Rc::new(RefCell::new(Vec::new())));
+            cx_op.inferred = collector.clone();
+            cx_op.assigned = locals.clone();
+            let start = self.start(&cx_op, |v| format!("S.s_{v}"), &locals, &spec_params);
+            let b = self.lower_body(&mut cx_op, &op.body)?;
+            let ret_ty = match collector {
+                Some(inf) => {
+                    let collected = inf.borrow();
+                    let inferred = collected.iter().cloned().reduce(crate::expr::join).unwrap_or(Type::None);
+                    if crate::expr::any(&inferred) {
+                        return Err(self.unsupported(cx, at, format!("cannot infer return type of {}", op.name)));
+                    }
+                    inferred
+                }
+                None => op.returns.clone(),
+            };
+            let tla_name = self.fresh(&format!("P_{}_", op.name));
+            let params: Vec<String> = std::iter::once("S".to_string()).chain(spec_params.iter().map(|p| format!("a_{}", p.name))).collect();
+            self.helper(routine(&tla_name, &op.name, &params, &start, &b));
+            self.specialized.borrow_mut().push((key.clone(), norm, tla_name.clone(), ret_ty.clone()));
+            Ok((tla_name, ret_ty))
+        })();
+        self.specializing.borrow_mut().pop();
+        res
+    }
+
     pub(crate) fn need_function(&self, f: &Function) {
         let name = fn_name(f);
         if self.functions.borrow().contains(&name) {
@@ -435,6 +554,7 @@ impl<'p> T<'p> {
             step: false,
             chooses: false,
             returns: crate::expr::ANY,
+            inferred: None,
             path: path.to_path_buf(),
             marked: None,
             by_contract: None,
@@ -520,6 +640,9 @@ impl<'p> T<'p> {
         out.push(if cur.is_empty() { "Cur == <<>>".into() } else { format!("Cur == [{}]", cur.join(", ")) });
         let mut defs = Vec::new();
         for op in &spec.operators {
+            if op.inferred_return || op.params.iter().any(|p| crate::expr::any(&p.ty)) {
+                continue;
+            }
             let locals = body::locals(&op.body);
             let mut cx = self.bind_params(self.cx(Some(spec), &op.loc.path, Mode::Body("st0".into())), &op.params, &locals);
             cx.returns = op.returns.clone();
@@ -1102,6 +1225,29 @@ fn routine(name: &str, label: &str, params: &[String], start: &str, body: &str) 
     );
     let value = if params.is_empty() { value } else { format!("Strict(<<{}>>, {value})", params.join(", ")) };
     format!("{record} == LET st0 == {start} IN {body}\n{} == {value}", head(name))
+}
+
+fn widen_arg(ty: &Type) -> Type {
+    match ty {
+        Type::Literal(vs) if !vs.is_empty() && vs.iter().all(|v| matches!(v, Value::Int(_))) => Type::Int,
+        Type::Literal(vs) if !vs.is_empty() && vs.iter().all(|v| matches!(v, Value::Bool(_))) => Type::Bool,
+        Type::Literal(vs) if !vs.is_empty() && vs.iter().all(|v| matches!(v, Value::Str(_))) => Type::Str,
+        Type::Literal(vs) if !vs.is_empty() && vs.iter().all(|v| matches!(v, Value::None)) => Type::None,
+        Type::Literal(vs) => {
+            if let Some(Value::Enum { sort, .. }) = vs.first()
+                && vs.iter().all(|v| matches!(v, Value::Enum { sort: s, .. } if s == sort))
+            {
+                Type::Enum(sort.clone())
+            } else {
+                ty.clone()
+            }
+        }
+        Type::Seq { elem, list } => Type::Seq { elem: Box::new(widen_arg(elem)), list: *list },
+        Type::Set { elem, frozen } => Type::Set { elem: Box::new(widen_arg(elem)), frozen: *frozen },
+        Type::Dict(k, v) => Type::Dict(Box::new(widen_arg(k)), Box::new(widen_arg(v))),
+        Type::Union(ps) if !ps.is_empty() => ps.iter().map(widen_arg).reduce(crate::expr::join).unwrap_or(crate::expr::ANY),
+        _ => ty.clone(),
+    }
 }
 
 fn conj(parts: &[String]) -> String {

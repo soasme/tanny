@@ -1905,15 +1905,39 @@ impl Reader {
             if mname.starts_with('_') {
                 let mut params = Vec::new();
                 let mut ok = true;
+                if d.is_async {
+                    structural_refusals.push((d.name.range, "unsupported", format!("{cls_name}.{mname}: async helper is not supported")));
+                    ok = false;
+                }
+                if !d.decorator_list.is_empty() {
+                    structural_refusals.push((
+                        d.name.range,
+                        "unsupported",
+                        format!("{cls_name}.{mname}: decorated helper is not supported"),
+                    ));
+                    ok = false;
+                }
+                if d.parameters.vararg.is_some() || d.parameters.kwarg.is_some() {
+                    structural_refusals.push((
+                        d.name.range,
+                        "unsupported",
+                        format!("{cls_name}.{mname}: *args and **kwargs are not supported"),
+                    ));
+                    ok = false;
+                }
                 for p in d.parameters.iter_non_variadic_params().skip(1) {
                     let pname = p.parameter.name.id.to_string();
-                    let Some(ann) = p.parameter.annotation.as_deref() else {
+                    if p.default.is_some() {
                         structural_refusals.push((
                             p.parameter.range,
                             "unsupported",
-                            format!("{cls_name}.{mname}.{pname}: add a type hint"),
+                            format!("{cls_name}.{mname}.{pname}: default parameter values are not supported"),
                         ));
                         ok = false;
+                        continue;
+                    }
+                    let Some(ann) = p.parameter.annotation.as_deref() else {
+                        params.push(Param { name: pname, ty: Type::Union(Vec::new()), written: String::new() });
                         continue;
                     };
                     match self.ty(file, ann) {
@@ -1927,20 +1951,16 @@ impl Reader {
                         }
                     }
                 }
-                let returns = match d.returns.as_deref() {
+                let (returns, inferred_return) = match d.returns.as_deref() {
                     Some(r) => match self.ty(file, r) {
-                        Ok(t) => t,
+                        Ok(t) => (t, false),
                         Err(m) => {
                             structural_refusals.push((r.range(), "unsupported", format!("{cls_name}.{mname}: {m}")));
                             ok = false;
-                            Type::Var("_".into())
+                            (Type::Var("_".into()), false)
                         }
                     },
-                    None => {
-                        structural_refusals.push((d.name.range, "unsupported", format!("{cls_name}.{mname}: add a return type hint")));
-                        ok = false;
-                        Type::Var("_".into())
-                    }
+                    None => (Type::Union(Vec::new()), true),
                 };
                 if ok {
                     operators.push(Operator {
@@ -1948,6 +1968,7 @@ impl Reader {
                         params,
                         body: d.body.to_vec(),
                         returns,
+                        inferred_return,
                         property: false,
                         keyword_only: !d.parameters.kwonlyargs.is_empty(),
                         loc: self.loc(file, d.name.range.start()),
@@ -2342,6 +2363,73 @@ impl Reader {
                 } else if used_obj {
                     let message = format!("{name} is a helper that uses a module object: only an action may");
                     refusals.push((d.name.range, "unsupported", message));
+                }
+                let qualname = format!("{module}.{name}");
+                if !self.program.functions.iter().any(|f| f.qualname == qualname) {
+                    let mut refused: Option<(Loc, String)> = None;
+                    let mut refuse = |range: TextRange, msg: String| {
+                        if refused.is_none() {
+                            refused = Some((self.loc(file, range.start()), msg));
+                        }
+                    };
+                    if d.is_async {
+                        refuse(d.name.range, "async helper is not supported".into());
+                    } else if !d.decorator_list.is_empty() {
+                        refuse(d.name.range, "decorated helper is not supported".into());
+                    } else if d.parameters.vararg.is_some() || d.parameters.kwarg.is_some() {
+                        refuse(d.name.range, "*args and **kwargs are not supported".into());
+                    } else if let Some(kw) = d.parameters.kwonlyargs.first() {
+                        refuse(
+                            kw.parameter.range,
+                            format!("parameter {}: keyword-only parameters are not supported", kw.parameter.name.id),
+                        );
+                    } else if used_state.is_some() || used_obj {
+                        refuse(d.name.range, format!("{name} uses module state"));
+                    } else if let Some((range, why)) = u.hidden.first() {
+                        refuse(*range, (*why).to_string());
+                    }
+                    let mut params = Vec::new();
+                    for p in d.parameters.iter_non_variadic_params() {
+                        let pname = p.parameter.name.id.to_string();
+                        if p.default.is_some() {
+                            refuse(p.parameter.range, format!("parameter {pname}: default parameter values are not supported"));
+                            continue;
+                        }
+                        match p.parameter.annotation.as_deref() {
+                            Some(ann) => match self.ty(file, ann) {
+                                Ok(ty) => {
+                                    let written = self.files[file].source[ann.range()].to_string();
+                                    params.push(Param { name: pname, ty: widened(ty), written });
+                                }
+                                Err(m) => refuse(p.parameter.range, format!("parameter {pname}: {m}")),
+                            },
+                            None => params.push(Param { name: pname, ty: Type::Union(Vec::new()), written: String::new() }),
+                        }
+                    }
+                    let (returns, inferred_return) = match d.returns.as_deref() {
+                        Some(r) => match self.ty(file, r) {
+                            Ok(t) => (t, false),
+                            Err(m) => {
+                                refuse(r.range(), m);
+                                (Type::Union(Vec::new()), false)
+                            }
+                        },
+                        None => (Type::Union(Vec::new()), true),
+                    };
+                    self.program.functions.push(Function {
+                        name: name.clone(),
+                        qualname,
+                        params,
+                        requires: Vec::new(),
+                        ensures: Vec::new(),
+                        body: d.body.to_vec(),
+                        returns,
+                        inferred_return,
+                        loc: self.loc(file, d.name.range.start()),
+                        refused,
+                        opaque: false,
+                        stands_for: None,
+                    });
                 }
             } else if used_state.is_some() || used_obj {
                 stateful.insert(name.clone());

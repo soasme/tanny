@@ -518,7 +518,11 @@ impl<'p> T<'p> {
         if !ends(body)
             && let Some(s) = body.last()
         {
-            self.of_type(cx, s, &cx.returns, &Type::None)?;
+            if let Some(inf) = &cx.inferred {
+                inf.borrow_mut().push(Type::None);
+            } else {
+                self.of_type(cx, s, &cx.returns, &Type::None)?;
+            }
         }
         if let Some(spec) = cx.spec {
             cx.changes_here = changed_fields(self.program, &cx.path, spec, body);
@@ -1094,7 +1098,11 @@ impl<'p> T<'p> {
                     Some(v) => self.expr(cx, v)?,
                     None => ("None".into(), Type::None),
                 };
-                self.of_type(cx, s, &cx.returns, &ty)?;
+                if let Some(inf) = &cx.inferred {
+                    inf.borrow_mut().push(ty);
+                } else {
+                    self.of_type(cx, s, &cx.returns, &ty)?;
+                }
                 Ok((format!("[{cur} EXCEPT !.o = \"ret\", !.ret = {v}]"), true))
             }
             Stmt::Raise(_) => Ok((format!("[{cur} EXCEPT !.o = \"raise\"]"), true)),

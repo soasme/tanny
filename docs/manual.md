@@ -421,8 +421,10 @@ own is the fairness they assume. The block never runs.
 
 - A state variable is bound once to a value written out, as `0`, `[]` or
   `set()`. Its type is the value's, or its hint: `owner: str | None = None`.
-- A helper a function calls has a type hint on each parameter and on what it
-  returns.
+- A helper (`_name`) may omit its return hint and parameter hints; types are
+  inferred and specialized at each call site (recursive helpers need a return
+  hint). Helpers with keyword-only parameters, defaults, `*args`/`**kwargs`,
+  or decorators are refused.
 - An action's parameters take every value of their hint: `bool`, `Literal`,
   and unions of them with `None`.
 - A plain class (no base other than `object`) is checked as its own model:

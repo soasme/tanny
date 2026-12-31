@@ -1834,6 +1834,7 @@ impl Reader {
                 params,
                 body: d.body.iter().cloned().collect(),
                 returns,
+                inferred_return: false,
                 property: is_property,
                 keyword_only: !d.parameters.kwonlyargs.is_empty(),
                 loc,
@@ -2044,6 +2045,7 @@ impl Reader {
             // an opaque function's body is not read: its contract stands for it
             body: if opaque { Vec::new() } else { d.body.iter().cloned().collect() },
             returns,
+            inferred_return: false,
             loc,
             refused,
             opaque,
