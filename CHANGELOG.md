@@ -1,8 +1,27 @@
 # Changelog
 
-## 0.15.1
+## 0.15.2
 
 - `tanny check --plain` checks `@dataclass`: records as values, with `field(default=...)`, `default_factory` and `frozen=True`, and classes with methods as state and actions ([#64](https://github.com/soasme/tanny/issues/64)).
+
+Release checks (GitHub Actions, ubuntu-latest):
+
+- `make check`: 503/503 verdicts as expected; 266 regression cases, 5751
+  matrix cases, 1581 shared-value cases, 300 random specifications, 66
+  front-end files, and 114 plain models with 1500 random modules agree with
+  Python, 0 differ; 23/23 planted bugs found in the TLA+ models.
+- `make fuzz RUNS=10000 SEED=31344`: 10000 random specifications, 0 differ
+  (1 skipped: a value of type float); 10000 mutants, no crash or internal
+  error (150 had no verdict in 60s and ended with `--simulate`); 114 plain
+  models and 10000 random modules, 0 differ.
+- `make coverage`: 90.36% of regions (floor 89%).
+- `make tla-oracle`: Manyan and TLC agree on MCByContract (128 states),
+  MCLowering (70545) and MCPy (7289); 23/23 planted bugs found.
+- `make bench-check`: 5 measured, 0 worse (two_phase 1.88 s, was 1.89 s;
+  counters 1.67 s, was 1.68 s).
+
+## 0.15.1
+
 - `tanny check --plain` checks `Enum` subclasses of the module: their members are values in state, parameters, objects and properties ([#33](https://github.com/soasme/tanny/issues/33)).
 
 Release checks (GitHub Actions, ubuntu-latest):
