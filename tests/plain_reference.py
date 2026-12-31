@@ -903,6 +903,236 @@ def enum_module_of(rng: random.Random) -> str:
     return "\n".join(lines)
 
 
+def match_module_of(rng: random.Random) -> str:
+    """A random plain module exercising match/case statements."""
+    with_enum = rng.random() < 0.65
+    with_seq = rng.random() < 0.5
+    with_map = rng.random() < 0.4
+    with_opt = rng.random() < 0.4
+    with_obj = rng.random() < 0.25
+    probe = rng.random() < 0.08
+    lines = ["from typing import TYPE_CHECKING, Literal"]
+    if with_enum:
+        lines += [
+            "from enum import Enum",
+            "",
+            "class State(Enum):",
+            "    A = 1",
+            "    B = 2",
+            "    C = 3",
+            "",
+        ]
+    else:
+        lines.append("")
+    if with_obj:
+        lines += [
+            "class Box:",
+            "    MAX = 2",
+            "    def __init__(self) -> None:",
+            "        self.v = 0",
+            "    def bump(self) -> None:",
+            "        match self.v:",
+            "            case 0:",
+            "                self.v = 1",
+            "            case 1:",
+            "                self.v = 2",
+            "            case _:",
+            "                self.v = 0",
+            "",
+            "box = Box()",
+            "",
+        ]
+    lines.append(f"n = {rng.choice([0, 1, 2])}")
+    if with_enum:
+        lines.append(f"st = State.{rng.choice(['A', 'B', 'C'])}")
+    if with_opt:
+        lines.append("opt: bool | None = None")
+    if with_seq:
+        lines.append("xs: list[int] = [0, 1]")
+    if with_map:
+        lines.append('mp: dict[str, int] = {"a": 1, "b": 2}')
+    lines.append("")
+
+    n_acts = rng.randint(1, 3)
+    for i in range(n_acts):
+        p_ty = rng.choice(["bool", "Literal[0, 1, 2]", 'Literal["a", "b"]'] + (["State"] if with_enum else []))
+        globals_list = ["n"] + (["st"] if with_enum else []) + (["opt"] if with_opt else [])
+        body = [f"global {', '.join(globals_list)}"]
+        if probe and i == 0:
+            kind = rng.choice(["class_pat", "global_pat", "strict_subj", "alias_mut"])
+            if kind == "class_pat":
+                body += ["match n:", "    case int(v):", "        n = v"]
+            elif kind == "global_pat":
+                body += ["match 0:", "    case n:", "        pass"]
+            elif kind == "strict_subj":
+                body += ["match 1 // 0:", "    case _:", "        pass"]
+            else:
+                if with_seq:
+                    body += ["match xs:", "    case y:", "        y.append(1)"]
+                else:
+                    body += ["match n:", "    case 0:", "        n = 1", "    case _:", "        n = 0"]
+        else:
+            shape = rng.choice(
+                ["int_val", "guard_bind", "or_pat"]
+                + (["enum_val", "tuple_enum"] if with_enum else [])
+                + (["bool_sing"] if p_ty == "bool" else [])
+                + (["none_sing"] if with_opt else [])
+                + (["seq_pat"] if with_seq else [])
+                + (["map_pat"] if with_map else [])
+                + (["obj_pat"] if with_obj else [])
+            )
+            if shape == "int_val":
+                body += [
+                    "match n:",
+                    "    case 0:",
+                    f"        n = {rng.choice([1, 2])}",
+                    "    case 1 | 2:",
+                    f"        n = {rng.choice([0, 1, 2])}",
+                    "    case _:",
+                    "        n = 0",
+                ]
+            elif shape == "guard_bind":
+                body += [
+                    "match n:",
+                    "    case y if y >= 2:",
+                    "        n = 0",
+                    "    case _:",
+                    "        n = y + 1",
+                ]
+            elif shape == "or_pat":
+                if with_enum:
+                    body += [
+                        "match (st, n):",
+                        "    case (State.A, v) | (State.B, v):",
+                        "        n = v if v < 2 else 2",
+                        "        st = State.C",
+                        "    case _:",
+                        "        st = State.A",
+                        "        n = 0",
+                    ]
+                else:
+                    body += [
+                        "match (n, 1):",
+                        "    case (0, v) | (1, v):",
+                        "        n = v",
+                        "    case _:",
+                        "        n = 0",
+                    ]
+            elif shape == "enum_val":
+                body += [
+                    "match st:",
+                    "    case State.A:",
+                    "        st = State.B",
+                    "    case State.B:",
+                    "        st = State.C",
+                    "    case State.C:",
+                    "        st = State.A",
+                ]
+            elif shape == "tuple_enum":
+                body += [
+                    "match (st, n):",
+                    "    case (State.A, 0):",
+                    "        st = State.B",
+                    "        n = 1",
+                    "    case (State.B, 1):",
+                    "        st = State.C",
+                    "        n = 2",
+                    "    case _:",
+                    "        st = State.A",
+                    "        n = 0",
+                ]
+            elif shape == "bool_sing":
+                body += [
+                    "match x:",
+                    "    case True:",
+                    f"        n = {rng.choice([1, 2])}",
+                    "    case False:",
+                    "        n = 0",
+                ]
+            elif shape == "none_sing":
+                body += [
+                    "match opt:",
+                    "    case None:",
+                    "        opt = True",
+                    "    case True:",
+                    "        opt = False",
+                    "    case False:",
+                    "        opt = None",
+                ]
+            elif shape == "seq_pat":
+                if rng.random() < 0.5:
+                    body += [
+                        "match xs:",
+                        "    case [0, *rest]:",
+                        "        n = len(rest)",
+                        "    case [a, b]:",
+                        "        n = a if a <= 2 else 2",
+                        "    case _:",
+                        "        n = 0",
+                    ]
+                else:
+                    body += [
+                        "t = (n, 1, 2)",
+                        "match t:",
+                        "    case (0, *rest):",
+                        "        assert rest == [1, 2]",
+                        "        n = 1",
+                        "    case (head, *mid, last):",
+                        "        assert mid == [1] and last == 2",
+                        "        n = head if head < 2 else 0",
+                    ]
+            elif shape == "map_pat":
+                body += [
+                    "match mp:",
+                    '    case {"a": v, **rest}:',
+                    '        assert "a" not in rest',
+                    "        n = v if v <= 2 else 2",
+                    "    case _:",
+                    "        n = 0",
+                ]
+            elif shape == "obj_pat":
+                body += [
+                    "match box.v:",
+                    "    case box.MAX:",
+                    "        box.v = 0",
+                    "    case _:",
+                    "        box.bump()",
+                ]
+        if rng.random() < 0.35:
+            body.append(rng.choice(["assert n <= 2", "assert n <= 1", "assert n >= 0"]))
+        text = "\n    ".join(body)
+        lines += [f"def act{i}(x: {p_ty}):", f"    {text}", ""]
+
+    if rng.random() < 0.8:
+        props = [
+            "n <= 2",
+            "n <= 1",
+            "n >= 0",
+            "prime(n) >= 0",
+            "prime(n) - n <= 1",
+        ]
+        if with_enum:
+            props += ["st in (State.A, State.B, State.C)", "st != State.C"]
+        if with_opt:
+            props.append("opt is None or opt in (True, False)")
+        if with_obj:
+            props.append("box.v <= 2")
+        lines += ["if TYPE_CHECKING:", "    from tanny import always, prime", ""]
+        for i, p in enumerate(rng.sample(props, min(len(props), rng.randint(1, 2)))):
+            lines.append(f"    p{i} = always({p})")
+        if rng.random() < 0.45:
+            lines.insert(-2 if lines[-2].startswith("    p0") else -1, "    from tanny import eventually, fair, leads_to, strong_fair")
+            if with_enum:
+                live_form = rng.choice(["eventually(st == State.C)", "leads_to(st == State.A, st == State.C)"])
+            else:
+                live_form = rng.choice(["eventually(n == 2)", "leads_to(n == 0, n == 2)"])
+            lines.append(f"    q = {live_form}")
+            if rng.random() < 0.5:
+                op = rng.choice(["fair", "strong_fair"])
+                lines.append(f"    {op}(act0)")
+    return "\n".join(lines)
+
+
 def dataclass_module_of(rng: random.Random) -> str:
     """A random plain module using @dataclass records (mutable and frozen),
     defaults, field(default_factory=...), equality, properties, and hazards."""
@@ -1036,7 +1266,7 @@ def main() -> int:
     tally: dict[str, int] = {}
     with tempfile.TemporaryDirectory() as tmp:
         sources = [
-            rng.choice((module_of, class_of, object_module_of, enum_module_of, dataclass_module_of))(rng)
+            rng.choice((module_of, class_of, object_module_of, enum_module_of, dataclass_module_of, match_module_of))(rng)
             for _ in range(args.runs)
         ]
         paths = [Path(tmp) / str(i) / "model.py" for i in range(args.runs)]

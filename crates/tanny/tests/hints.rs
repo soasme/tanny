@@ -49,12 +49,6 @@ fn a_refusal_s_rewrite_is_checked() {
         ),
         ("", "i = 0\nwhile i < 2:\n    i += 1\nelse:\n    a = 0", "set a flag before break", "i = 0\nwhile i < 2:\n    i += 1\na = 0"),
         ("", "try:\n    a = 6 // self.n\nexcept ZeroDivisionError:\n    a = 0", "test with if", "a = 6 // self.n if self.n != 0 else 0"),
-        (
-            "",
-            "match self.n:\n    case 0:\n        a = 1\n    case _:\n        a = 2",
-            "write it as if and elif",
-            "if self.n == 0:\n    a = 1\nelse:\n    a = 2",
-        ),
         ("", "global g\ng = self.n", "keep the value in a State field", "a = self.n"),
         (
             "def twice(x: int) -> Pure[int]:\n    return 2 * x",
