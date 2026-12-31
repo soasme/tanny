@@ -91,6 +91,36 @@ pub(crate) fn elem(t: &Type) -> Option<Type> {
     }
 }
 
+pub(crate) fn elem_with(program: &tanny_frontend::Program, path: &std::path::Path, t: &Type) -> Option<Type> {
+    match t.bare() {
+        Type::Record(name) => {
+            let rec = program.record(path, name)?;
+            if rec.is_tuple { Some(rec.fields.iter().map(|f| f.ty.clone()).fold(ANY, join)) } else { None }
+        }
+        _ => elem(t),
+    }
+}
+
+fn is_tuple_like(program: &tanny_frontend::Program, path: &std::path::Path, t: &Type) -> bool {
+    match t.bare() {
+        Type::Seq { list: false, .. } => true,
+        Type::Record(name) => program.record(path, name).is_some_and(|r| r.is_tuple),
+        _ => false,
+    }
+}
+
+fn const_int(e: &Expr) -> Option<i64> {
+    match e {
+        Expr::NumberLiteral(n) => match &n.value {
+            Number::Int(i) => i.as_i64(),
+            _ => None,
+        },
+        Expr::UnaryOp(u) if matches!(u.op, UnaryOp::USub) => const_int(&u.operand).and_then(i64::checked_neg),
+        Expr::UnaryOp(u) if matches!(u.op, UnaryOp::UAdd) => const_int(&u.operand),
+        _ => None,
+    }
+}
+
 fn is_seq(t: &Type) -> bool {
     matches!(t.bare(), Type::Seq { .. })
 }
@@ -134,10 +164,20 @@ pub(crate) fn clash_with(program: &tanny_frontend::Program, path: &std::path::Pa
             (Type::None, _) | (_, Type::None) => false,
             (Type::Enum(_), Type::Enum(_)) => false,
             (Type::Int, Type::Bool) | (Type::Bool, Type::Int) => true,
-            (Type::Record(r1), Type::Record(r2)) if r1 == r2 => {
-                program.record(path, r1).is_some_and(|r| r.fields.iter().any(|f| clash_with(program, path, &f.ty, &f.ty, depth + 1)))
-            }
-            (x, y) if never_equal(x, y) => true,
+            (Type::Record(r1), Type::Record(r2)) => match (program.record(path, r1), program.record(path, r2)) {
+                (Some(d1), Some(d2)) if d1.is_tuple && d2.is_tuple => {
+                    d1.fields.len() != d2.fields.len()
+                        || d1.fields.iter().zip(&d2.fields).any(|(f1, f2)| clash_with(program, path, &f1.ty, &f2.ty, depth + 1))
+                }
+                (Some(d1), Some(d2)) if !d1.is_tuple && !d2.is_tuple => {
+                    r1 == r2 && d1.fields.iter().any(|f| clash_with(program, path, &f.ty, &f.ty, depth + 1))
+                }
+                _ => never_equal_with(program, path, x, y),
+            },
+            (Type::Record(r), Type::Seq { elem, list: false }) | (Type::Seq { elem, list: false }, Type::Record(r)) => program
+                .record(path, r)
+                .is_some_and(|d| !d.is_tuple || d.fields.iter().any(|f| clash_with(program, path, &f.ty, elem, depth + 1))),
+            (x, y) if never_equal_with(program, path, x, y) => true,
             (Type::Seq { elem: x, .. }, Type::Seq { elem: y, .. }) | (Type::Set { elem: x, .. }, Type::Set { elem: y, .. }) => {
                 clash_with(program, path, x, y, depth + 1)
             }
@@ -205,7 +245,12 @@ fn value_type(v: &tanny_frontend::Value) -> Type {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn never_equal(a: &Type, b: &Type) -> bool {
+    never_equal_with(&tanny_frontend::Program::default(), std::path::Path::new(""), a, b)
+}
+
+pub(crate) fn never_equal_with(program: &tanny_frontend::Program, path: &std::path::Path, a: &Type, b: &Type) -> bool {
     use Type::*;
     let enum_sort = |t: &Type| -> Option<String> {
         match t.bare() {
@@ -225,7 +270,14 @@ pub(crate) fn never_equal(a: &Type, b: &Type) -> bool {
         return x != y;
     }
     if let (Record(x), Record(y)) = (a.bare(), b.bare()) {
-        return x != y;
+        return match (program.record(path, x), program.record(path, y)) {
+            (Some(rx), Some(ry)) if rx.is_tuple && ry.is_tuple => {
+                rx.fields.len() != ry.fields.len()
+                    || rx.fields.iter().zip(&ry.fields).any(|(f1, f2)| never_equal_with(program, path, &f1.ty, &f2.ty))
+            }
+            (Some(rx), Some(ry)) if rx.is_tuple != ry.is_tuple => true,
+            _ => x != y,
+        };
     }
     let kind = |t: &Type| -> Option<u8> {
         match t.bare() {
@@ -238,6 +290,7 @@ pub(crate) fn never_equal(a: &Type, b: &Type) -> bool {
             Dict(..) => Some(4),
             None => Some(6),
             Enum(_) => Some(7),
+            Record(name) if program.record(path, name).is_some_and(|r| r.is_tuple) => Some(2),
             Record(_) => Some(8),
             Literal(vs) if !vs.is_empty() && vs.iter().all(|v| matches!(v, tanny_frontend::Value::Str(_))) => Some(1),
             Literal(vs) if !vs.is_empty() && vs.iter().all(|v| matches!(v, tanny_frontend::Value::Enum { .. })) => Some(7),
@@ -249,23 +302,28 @@ pub(crate) fn never_equal(a: &Type, b: &Type) -> bool {
 
 /// Whether some value of `ty` is no value of `declared`, down to the
 /// elements of a collection: `(1, (2,))` is no `tuple[int, ...]`.
-pub(crate) fn not_of(declared: &Type, ty: &Type) -> bool {
+pub(crate) fn not_of(program: &tanny_frontend::Program, path: &std::path::Path, declared: &Type, ty: &Type) -> bool {
     let parts = |t: &Type| match t.bare() {
         Type::Union(ps) => ps.clone(),
         t => vec![t.clone()],
     };
     let declared = parts(declared);
-    !declared.is_empty() && parts(ty).iter().any(|v| declared.iter().all(|d| apart(d, v)))
+    !declared.is_empty() && parts(ty).iter().any(|v| declared.iter().all(|d| apart(program, path, d, v)))
 }
 
-fn apart(d: &Type, v: &Type) -> bool {
-    never_equal(d, v)
+fn apart(program: &tanny_frontend::Program, path: &std::path::Path, d: &Type, v: &Type) -> bool {
+    match (d.bare(), v.bare()) {
+        (Type::Record(x), Type::Record(y)) => return x != y,
+        (Type::Record(_), Type::Seq { .. }) | (Type::Seq { .. }, Type::Record(_)) => return true,
+        _ => {}
+    }
+    never_equal_with(program, path, d, v)
         || is_int(d) && is_bool(v)
         || is_bool(d) && is_int(v)
         || match (d.bare(), v.bare()) {
-            (Type::Seq { elem: a, list: x }, Type::Seq { elem: b, list: y }) => x == y && not_of(a, b),
-            (Type::Set { elem: a, .. }, Type::Set { elem: b, .. }) => not_of(a, b),
-            (Type::Dict(ak, av), Type::Dict(bk, bv)) => not_of(ak, bk) || not_of(av, bv),
+            (Type::Seq { elem: a, list: x }, Type::Seq { elem: b, list: y }) => x == y && not_of(program, path, a, b),
+            (Type::Set { elem: a, .. }, Type::Set { elem: b, .. }) => not_of(program, path, a, b),
+            (Type::Dict(ak, av), Type::Dict(bk, bv)) => not_of(program, path, ak, bk) || not_of(program, path, av, bv),
             _ => false,
         }
 }
@@ -306,9 +364,25 @@ impl<'p> T<'p> {
         )
     }
 
+    pub(crate) fn namedtuple(&self, cx: &Cx, ty: &Type) -> Option<&'p tanny_frontend::RecordDef> {
+        match ty.bare() {
+            Type::Record(name) => self.program.record(&cx.path, name).filter(|r| r.is_tuple),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn namedtuple_elem(&self, cx: &Cx, ty: &Type) -> Option<Type> {
+        let rec = self.namedtuple(cx, ty)?;
+        Some(rec.fields.iter().map(|f| f.ty.clone()).fold(ANY, join))
+    }
+
+    pub(crate) fn elem_of(&self, cx: &Cx, ty: &Type) -> Option<Type> {
+        elem_with(self.program, &cx.path, ty)
+    }
+
     /// Python's truth of `t`, a value of `ty`, as a boolean.
     fn test(&self, cx: &Cx, at: &Expr, t: &str, ty: &Type) -> Result<String> {
-        truthy(t, ty).ok_or_else(|| match (at, ty.bare()) {
+        truthy_with(self.program, &cx.path, t, ty).ok_or_else(|| match (at, ty.bare()) {
             // a local a loop or a branch assigned values of other types
             (Expr::Name(n), Type::Union(ps)) => {
                 let kinds: Vec<String> = ps.iter().map(a_value).collect();
@@ -326,7 +400,7 @@ impl<'p> T<'p> {
     /// them. A sequence of both is refused: TLA⁺ tells a bool from an
     /// integer only by its type.
     fn numbers(&self, cx: &Cx, at: &Expr, t: &str, ty: &Type) -> Result<String> {
-        let e = elem(ty).unwrap_or(ANY);
+        let e = self.elem_of(cx, ty).unwrap_or(ANY);
         if is_bool(&e) {
             let i = self.fresh("i");
             return Ok(format!("[{i} \\in DOMAIN {t} |-> IF {t}[{i}] THEN 1 ELSE 0]"));
@@ -367,7 +441,7 @@ impl<'p> T<'p> {
     /// A value stored is of its declared type: Python fails only where the
     /// value is used, Manyan wherever it is, and a bool is not its integer.
     pub(crate) fn of_type(&self, cx: &Cx, at: &impl Ranged, declared: &Type, ty: &Type) -> Result<()> {
-        if not_of(declared, ty) {
+        if not_of(self.program, &cx.path, declared, ty) {
             return Err(self.unsupported(cx, at, "a value not of its declared type"));
         }
         Ok(())
@@ -415,7 +489,7 @@ impl<'p> T<'p> {
                 for x in &s.elts {
                     if let Expr::Starred(st) = x {
                         let (t, xt) = self.expr(cx, &st.value)?;
-                        ty = join(ty, elem(&xt).unwrap_or(ANY));
+                        ty = join(ty, self.elem_of(cx, &xt).unwrap_or(ANY));
                         sets.push(self.as_set(cx, &st.value, &t, &xt)?);
                     } else {
                         let (t, xt) = self.expr(cx, x)?;
@@ -483,14 +557,14 @@ impl<'p> T<'p> {
                                 }
                             }
                             _ => {
-                                let e_ty = elem(&st).unwrap_or(ANY);
-                                let inner_ty = elem(&e_ty).unwrap_or(ANY);
+                                let e_ty = self.elem_of(cx, &st).unwrap_or(ANY);
+                                let inner_ty = self.elem_of(cx, &e_ty).unwrap_or(ANY);
                                 (inner_ty.clone(), inner_ty)
                             }
                         },
                         _ => {
-                            let e_ty = elem(&st).unwrap_or(ANY);
-                            let inner_ty = elem(&e_ty).unwrap_or(ANY);
+                            let e_ty = self.elem_of(cx, &st).unwrap_or(ANY);
+                            let inner_ty = self.elem_of(cx, &e_ty).unwrap_or(ANY);
                             (inner_ty.clone(), inner_ty)
                         }
                     };
@@ -515,7 +589,7 @@ impl<'p> T<'p> {
                 }
                 let Expr::Name(v) = &g.target else { return Err(self.unsupported(cx, e, "a dict comprehension binds one name")) };
                 let (src, st) = self.expr(cx, &g.iter)?;
-                let et = elem(&st).unwrap_or(ANY);
+                let et = self.elem_of(cx, &st).unwrap_or(ANY);
                 let var = self.fresh(&format!("b_{}_", v.id));
                 let inner = cx.bind(&v.id, var.clone(), et.clone());
                 if !matches!(d.key.as_deref(), Some(Expr::Name(k)) if k.id == v.id) {
@@ -549,7 +623,7 @@ impl<'p> T<'p> {
                     chunks.push(format!("<<{}>>", run.join(", ")));
                     run.clear();
                 }
-                ty = join(ty, elem(&st).unwrap_or(ANY));
+                ty = join(ty, self.elem_of(cx, &st).unwrap_or(ANY));
                 chunks.push(self.as_seq(cx, &s.value, &t, &st)?);
             } else {
                 let (t, xt) = self.expr(cx, x)?;
@@ -569,6 +643,7 @@ impl<'p> T<'p> {
     pub(crate) fn as_seq(&self, cx: &Cx, at: &Expr, t: &str, ty: &Type) -> Result<String> {
         match ty.bare() {
             Type::Seq { .. } => Ok(t.to_string()),
+            Type::Record(_) if self.namedtuple(cx, ty).is_some() => Ok(t.to_string()),
             Type::Set { .. } => Err(self.unsupported(cx, at, "a set is iterated in an order tanny cannot know: iterate sorted(...)")),
             Type::Dict(..) | Type::Values(_) => {
                 Err(self.unsupported(cx, at, "a dict is iterated in insertion order, which tanny does not keep: iterate sorted(...)"))
@@ -581,7 +656,7 @@ impl<'p> T<'p> {
     /// Refuses ordering the items of `ty` unless they are ints: TLA⁺ orders
     /// nothing else, and Python's order of strs, bools and tuples is its own.
     pub(crate) fn ordered(&self, cx: &Cx, at: &impl Ranged, ty: &Type) -> Result<()> {
-        if !elem(ty).is_some_and(|e| is_int(&e)) {
+        if !self.elem_of(cx, ty).is_some_and(|e| is_int(&e)) {
             return Err(self.unsupported(cx, at, "an order of values not ints: only ints are ordered here"));
         }
         Ok(())
@@ -622,6 +697,11 @@ impl<'p> T<'p> {
         match ty.bare() {
             Type::Seq { elem, .. } => {
                 self.keys(cx, at, elem)?;
+                Ok(format!("PyElems({t})"))
+            }
+            Type::Record(_) if self.namedtuple(cx, ty).is_some() => {
+                let et = self.namedtuple_elem(cx, ty).unwrap_or(ANY);
+                self.keys(cx, at, &et)?;
                 Ok(format!("PyElems({t})"))
             }
             Type::Set { .. } => Ok(t.to_string()),
@@ -710,8 +790,15 @@ impl<'p> T<'p> {
                 && let Some(rec) = self.program.record(&cx.path, rec_name)
             {
                 let attr = a.attr.id.as_str();
-                return match rec.fields.iter().find(|f| f.name == attr) {
-                    Some(f) => Ok((format!("{base}.f_{}", f.name), f.ty.clone())),
+                return match rec.fields.iter().position(|f| f.name == attr) {
+                    Some(idx) => {
+                        let f = &rec.fields[idx];
+                        let expr = if rec.is_tuple { format!("PyIx({base}, {idx})") } else { format!("{base}.f_{}", f.name) };
+                        Ok((expr, f.ty.clone()))
+                    }
+                    None if rec.is_tuple && attr.starts_with('_') => {
+                        Err(self.unsupported(cx, e, format!("attribute {attr} is not supported here")))
+                    }
                     None => Err(crate::Error::User {
                         code: "unknown-name",
                         loc: self.program.locate(&cx.path, e.range().start().to_usize()),
@@ -784,8 +871,20 @@ impl<'p> T<'p> {
             }
             self.comparable(cx, e, &lt, &rt)?; // \cup, \cap and @@ compare members
         }
+        let nt_l = self.namedtuple(cx, &lt).is_some();
+        let nt_r = self.namedtuple(cx, &rt).is_some();
+        let tup_l = is_tuple_like(self.program, &cx.path, &lt);
+        let tup_r = is_tuple_like(self.program, &cx.path, &rt);
         match b.op {
-            Operator::Add if never_equal(&lt, &rt) => Err(self.unsupported(cx, e, "a + of values of two kinds")),
+            Operator::Add if never_equal_with(self.program, &cx.path, &lt, &rt) => {
+                Err(self.unsupported(cx, e, "a + of values of two kinds"))
+            }
+            Operator::Add if (nt_l || nt_r) && (tup_l || any(&lt)) && (tup_r || any(&rt)) => {
+                let le = self.elem_of(cx, &lt).unwrap_or(ANY);
+                let re = self.elem_of(cx, &rt).unwrap_or(ANY);
+                Ok((format!("({l} \\o {r})"), Type::Seq { elem: Box::new(join(le, re)), list: false }))
+            }
+            Operator::Add if nt_l || nt_r => Err(self.unsupported(cx, e, "a + of values of two kinds")),
             Operator::Add if is_seq(&lt) && (is_seq(&rt) || any(&rt)) || any(&lt) && is_seq(&rt) => {
                 Ok((format!("({l} \\o {r})"), join(lt, rt)))
             }
@@ -803,6 +902,14 @@ impl<'p> T<'p> {
             Operator::Sub => {
                 let (l, r) = ints(self)?;
                 Ok((format!("({l} - {r})"), Type::Int))
+            }
+            Operator::Mult if nt_l => {
+                let et = self.namedtuple_elem(cx, &lt).unwrap_or(ANY);
+                Ok((format!("PyTimes({l}, {})", self.int(cx, &b.right)?), Type::Seq { elem: Box::new(et), list: false }))
+            }
+            Operator::Mult if nt_r => {
+                let et = self.namedtuple_elem(cx, &rt).unwrap_or(ANY);
+                Ok((format!("PyTimes({r}, {})", self.int(cx, &b.left)?), Type::Seq { elem: Box::new(et), list: false }))
             }
             Operator::Mult if is_seq(&lt) => Ok((format!("PyTimes({l}, {})", self.int(cx, &b.right)?), lt)),
             Operator::Mult if is_seq(&rt) => Ok((format!("PyTimes({r}, {})", self.int(cx, &b.left)?), rt)),
@@ -888,20 +995,26 @@ impl<'p> T<'p> {
             match bt.bare() {
                 Type::Set { elem, .. } | Type::Dict(elem, _) => self.key(cx, r, elem, &at)?,
                 Type::Seq { elem, .. } | Type::Values(elem) => self.comparable(cx, r, elem, &at)?,
+                Type::Record(_) if self.namedtuple(cx, &bt).is_some() => {
+                    self.comparable(cx, r, &self.namedtuple_elem(cx, &bt).unwrap_or(ANY), &at)?;
+                }
                 _ if any(&bt) => {}
                 _ => return Err(self.unsupported(cx, r, "in takes a collection")),
             }
-        } else if !scalars && !(matches!(op, CmpOp::Eq | CmpOp::NotEq | CmpOp::Is | CmpOp::IsNot) && never_equal(&at, &bt)) {
+        } else if !scalars
+            && !(matches!(op, CmpOp::Eq | CmpOp::NotEq | CmpOp::Is | CmpOp::IsNot) && never_equal_with(self.program, &cx.path, &at, &bt))
+        {
             self.comparable(cx, r, &at, &bt)?;
         }
+        let neq = never_equal_with(self.program, &cx.path, &at, &bt);
         Ok(match op {
             // where == chooses a state, it binds the variable it compares
-            CmpOp::Eq | CmpOp::Is if cx.chooses && never_equal(&at, &bt) => {
+            CmpOp::Eq | CmpOp::Is if cx.chooses && neq => {
                 return Err(self.unsupported(cx, r, "an == of values never equal, where it chooses a state"));
             }
             // unequal by type, once both are evaluated, as Python does
-            CmpOp::Eq | CmpOp::Is if never_equal(&at, &bt) => format!("Strict(<<{a}, {b}>>, FALSE)"),
-            CmpOp::NotEq | CmpOp::IsNot if never_equal(&at, &bt) => format!("Strict(<<{a}, {b}>>, TRUE)"),
+            CmpOp::Eq | CmpOp::Is if neq => format!("Strict(<<{a}, {b}>>, FALSE)"),
+            CmpOp::NotEq | CmpOp::IsNot if neq => format!("Strict(<<{a}, {b}>>, TRUE)"),
             CmpOp::Eq | CmpOp::Is => format!("({a} = {b})"),
             CmpOp::NotEq | CmpOp::IsNot => format!("({a} # {b})"),
             CmpOp::Lt | CmpOp::LtE | CmpOp::Gt | CmpOp::GtE if is_set(&at) || is_set(&bt) => {
@@ -938,6 +1051,8 @@ impl<'p> T<'p> {
                 let t = match bt.bare() {
                     Type::Seq { .. } if field => format!("({a} \\in PyElems({b}))"),
                     Type::Seq { .. } => format!("PyIn({a}, {b})"),
+                    Type::Record(_) if self.namedtuple(cx, &bt).is_some() && field => format!("({a} \\in PyElems({b}))"),
+                    Type::Record(_) if self.namedtuple(cx, &bt).is_some() => format!("PyIn({a}, {b})"),
                     Type::Dict(..) => format!("({a} \\in DOMAIN {b})"),
                     Type::Values(_) => format!("({a} \\in PyValues({b}))"),
                     _ => format!("({a} \\in {b})"),
@@ -965,10 +1080,24 @@ impl<'p> T<'p> {
                 Some(x) => self.int(cx, x)?,
                 None => format!("Len({v})"),
             };
+            if let Some(et) = self.namedtuple_elem(cx, &vt) {
+                return Ok((format!("PySlice({v}, {lo}, {hi})"), Type::Seq { elem: Box::new(et), list: false }));
+            }
             if !(is_seq(&vt) || any(&vt)) {
                 return Err(self.unsupported(cx, e, "only sequences are sliced"));
             }
             return Ok((format!("PySlice({v}, {lo}, {hi})"), vt));
+        }
+        if let Some(rec) = self.namedtuple(cx, &vt) {
+            let ix = self.int(cx, &s.slice)?;
+            let ty = const_int(&s.slice)
+                .and_then(|k| {
+                    let len = rec.fields.len() as i64;
+                    let norm = if k < 0 { k + len } else { k };
+                    if norm >= 0 && norm < len { rec.fields.get(norm as usize).map(|f| f.ty.clone()) } else { None }
+                })
+                .unwrap_or_else(|| self.namedtuple_elem(cx, &vt).unwrap_or(ANY));
+            return Ok((format!("PyIx({v}, {ix})"), ty));
         }
         match vt.bare() {
             Type::Seq { elem, .. } => Ok((format!("PyIx({v}, {})", self.int(cx, &s.slice)?), (**elem).clone())),
@@ -988,7 +1117,7 @@ impl<'p> T<'p> {
         };
         let Expr::Name(v) = &g.target else { return Err(self.unsupported(cx, e, "a comprehension binds one name")) };
         let (src, st) = self.expr(cx, &g.iter)?;
-        let et = elem(&st).unwrap_or(ANY);
+        let et = self.elem_of(cx, &st).unwrap_or(ANY);
         let var = self.fresh(&format!("b_{}_", v.id));
         let inner = cx.bind(&v.id, var.clone(), et);
         if kind == "set" || is_set(&st) {
@@ -1034,7 +1163,7 @@ impl<'p> T<'p> {
                 let (t, ty) = self.expr(cx, other)?;
                 let set = self.as_set(cx, other, &t, &ty)?;
                 let x = self.fresh("x");
-                let holds = self.test(cx, other, &x, &elem(&ty).unwrap_or(ANY))?;
+                let holds = self.test(cx, other, &x, &self.elem_of(cx, &ty).unwrap_or(ANY))?;
                 return Ok(match q {
                     "\\A" => (format!("(\\A {x} \\in {set} : {holds})"), Type::Bool),
                     "\\E" => (format!("(\\E {x} \\in {set} : {holds})"), Type::Bool),
@@ -1042,7 +1171,7 @@ impl<'p> T<'p> {
                         (format!("PySum({})", self.numbers(cx, other, &format!("PyBag({t})"), &ty)?), Type::Int)
                     }
                     // a sum has no order: of a set, of a dict's keys; True is 1
-                    _ if is_set(&ty) || is_dict(&ty) => match elem(&ty).unwrap_or(ANY).bare() {
+                    _ if is_set(&ty) || is_dict(&ty) => match self.elem_of(cx, &ty).unwrap_or(ANY).bare() {
                         Type::Bool => (format!("Cardinality({{{x} \\in {set} : {x}}})"), Type::Int),
                         Type::Union(ps) if ps.iter().any(is_bool) => {
                             return Err(self.unsupported(cx, other, "a sum of bools and integers: write int(b) for each bool"));
@@ -1066,7 +1195,7 @@ impl<'p> T<'p> {
             let (src, st) = self.expr(&inner, &g.iter)?;
             let var = self.fresh(&format!("b_{}_", v.id));
             let set = self.as_set(&inner, &g.iter, &src, &st)?;
-            inner = inner.bind(&v.id, var.clone(), elem(&st).unwrap_or(ANY));
+            inner = inner.bind(&v.id, var.clone(), self.elem_of(&inner, &st).unwrap_or(ANY));
             text.push_str(&format!("({q} {var} \\in {set} : "));
             closes += 1;
             for f in &g.ifs {
@@ -1149,7 +1278,7 @@ impl<'p> T<'p> {
                         let mut arg_types = Vec::with_capacity(args.len());
                         for (x, p) in args.iter().zip(&op.params) {
                             let (t, ty) = self.expr(cx, x)?;
-                            if !any(&p.ty) && not_of(&p.ty, &ty) {
+                            if !any(&p.ty) && not_of(self.program, &cx.path, &p.ty, &ty) {
                                 return Err(self.unsupported(
                                     cx,
                                     x,
@@ -1296,7 +1425,7 @@ impl<'p> T<'p> {
                 }
                 let (src, st) = self.expr(cx, &args[0])?;
                 let set = self.as_set(cx, &args[0], &src, &st)?;
-                let et = elem(&st).unwrap_or(ANY);
+                let et = self.elem_of(cx, &st).unwrap_or(ANY);
                 let (svar, xvar) = (self.fresh("cs"), self.fresh("cx"));
                 if args.len() == 1 {
                     return Ok((
@@ -1363,6 +1492,7 @@ impl<'p> T<'p> {
                         Type::Set { .. } => format!("Cardinality({t})"),
                         Type::Dict(..) | Type::Values(_) => format!("Cardinality(DOMAIN {t})"),
                         Type::Seq { .. } | Type::Str => format!("Len({t})"),
+                        Type::Record(_) if self.namedtuple(cx, &ty).is_some() => format!("Len({t})"),
                         _ if any(&ty) => format!("Len({t})"),
                         _ => return Err(self.unsupported(cx, &args[0], "len of a value not a collection")),
                     },
@@ -1378,7 +1508,7 @@ impl<'p> T<'p> {
                     let (t, ty) = self.expr(cx, x)?;
                     self.ordered(cx, x, &ty)?;
                     let set = self.as_set(cx, x, &t, &ty)?;
-                    Ok((format!("Py{}Set({set})", if n == "min" { "Min" } else { "Max" }), elem(&ty).unwrap_or(Type::Int)))
+                    Ok((format!("Py{}Set({set})", if n == "min" { "Min" } else { "Max" }), self.elem_of(cx, &ty).unwrap_or(Type::Int)))
                 }
                 [_, ..] => {
                     let mut it = args.iter();
@@ -1420,7 +1550,10 @@ impl<'p> T<'p> {
                 [Expr::Generator(g)] => self.comprehension(cx, e, &g.elt, &g.generators, n),
                 [x] => {
                     let (t, ty) = self.expr(cx, x)?;
-                    Ok((self.as_seq(cx, x, &t, &ty)?, Type::Seq { elem: Box::new(elem(&ty).unwrap_or(ANY)), list: n == "list" }))
+                    Ok((
+                        self.as_seq(cx, x, &t, &ty)?,
+                        Type::Seq { elem: Box::new(self.elem_of(cx, &ty).unwrap_or(ANY)), list: n == "list" },
+                    ))
                 }
                 _ => {
                     arity(1)?;
@@ -1431,11 +1564,11 @@ impl<'p> T<'p> {
                 [] => Ok(("{}".into(), Type::Set { elem: Box::new(ANY), frozen: n == "frozenset" })),
                 [Expr::Generator(g)] => {
                     let (t, ty) = self.comprehension(cx, e, &g.elt, &g.generators, "set")?;
-                    Ok((t, Type::Set { elem: Box::new(elem(&ty).unwrap_or(ANY)), frozen: n == "frozenset" }))
+                    Ok((t, Type::Set { elem: Box::new(self.elem_of(cx, &ty).unwrap_or(ANY)), frozen: n == "frozenset" }))
                 }
                 [x] => {
                     let (t, ty) = self.expr(cx, x)?;
-                    let members = elem(&ty).unwrap_or(ANY);
+                    let members = self.elem_of(cx, &ty).unwrap_or(ANY);
                     self.keys(cx, x, &members)?;
                     Ok((self.as_set(cx, x, &t, &ty)?, Type::Set { elem: Box::new(members), frozen: n == "frozenset" }))
                 }
@@ -1467,18 +1600,22 @@ impl<'p> T<'p> {
                     Type::Values(_) => format!("PySortSeq(PyBag({t}))"),
                     _ => format!("PySorted({})", self.as_set(cx, &args[0], &t, &ty)?),
                 };
-                Ok((text, Type::Seq { elem: Box::new(elem(&ty).unwrap_or(ANY)), list: true }))
+                Ok((text, Type::Seq { elem: Box::new(self.elem_of(cx, &ty).unwrap_or(ANY)), list: true }))
             }
             "reversed" => {
                 arity(1)?;
                 let (t, ty) = self.expr(cx, &args[0])?;
-                Ok((format!("PyReversed({})", self.as_seq(cx, &args[0], &t, &ty)?), ty))
+                let out_ty = match self.namedtuple_elem(cx, &ty) {
+                    Some(et) => Type::Seq { elem: Box::new(et), list: false },
+                    None => ty.clone(),
+                };
+                Ok((format!("PyReversed({})", self.as_seq(cx, &args[0], &t, &ty)?), out_ty))
             }
             "enumerate" => {
                 arity(1)?;
                 let (t, ty) = self.expr(cx, &args[0])?;
                 let seq = self.as_seq(cx, &args[0], &t, &ty)?;
-                let et = join(Type::Int, elem(&ty).unwrap_or(ANY));
+                let et = join(Type::Int, self.elem_of(cx, &ty).unwrap_or(ANY));
                 Ok((
                     format!("PyEnumerate({seq})"),
                     Type::Seq { elem: Box::new(Type::Seq { elem: Box::new(et), list: false }), list: false },
@@ -1490,7 +1627,7 @@ impl<'p> T<'p> {
                 let (tb, tyb) = self.expr(cx, &args[1])?;
                 let sa = self.as_seq(cx, &args[0], &ta, &tya)?;
                 let sb = self.as_seq(cx, &args[1], &tb, &tyb)?;
-                let et = join(elem(&tya).unwrap_or(ANY), elem(&tyb).unwrap_or(ANY));
+                let et = join(self.elem_of(cx, &tya).unwrap_or(ANY), self.elem_of(cx, &tyb).unwrap_or(ANY));
                 Ok((format!("PyZip({sa}, {sb})"), Type::Seq { elem: Box::new(Type::Seq { elem: Box::new(et), list: false }), list: false }))
             }
             _ => {
@@ -1575,7 +1712,7 @@ impl<'p> T<'p> {
             let mut arg_types = Vec::with_capacity(args.len());
             for (x, p) in args.iter().zip(&f.params) {
                 let (t, ty) = self.expr(cx, x)?;
-                if !any(&p.ty) && not_of(&p.ty, &ty) {
+                if !any(&p.ty) && not_of(self.program, &cx.path, &p.ty, &ty) {
                     return Err(self.unsupported(
                         cx,
                         x,
@@ -1601,7 +1738,7 @@ impl<'p> T<'p> {
     fn arguments(&self, cx: &Cx, f: &tanny_frontend::Function, args: &[Expr]) -> Result<Vec<String>> {
         let each = |(a, p): (&Expr, &tanny_frontend::Param)| {
             let (t, ty) = self.expr(cx, a)?;
-            if not_of(&p.ty, &ty) {
+            if not_of(self.program, &cx.path, &p.ty, &ty) {
                 return Err(self.unsupported(cx, a, format!("an argument not of the declared type of {}'s parameter {}", f.name, p.name)));
             }
             Ok(t)
@@ -1695,7 +1832,7 @@ impl<'p> T<'p> {
             self.of_type(cx, &kw.value, &rec.fields[idx].ty, &ty)?;
             slots[idx] = Some((t, ty));
         }
-        let mut parts = vec![format!("t__ |-> \"{name}\"")];
+        let mut vals = Vec::with_capacity(rec.fields.len());
         for (f, slot) in rec.fields.iter().zip(slots) {
             let val_tla = match slot {
                 Some((t, _)) => t,
@@ -1713,9 +1850,18 @@ impl<'p> T<'p> {
                     }
                 },
             };
-            parts.push(format!("f_{} |-> {val_tla}", f.name));
+            vals.push((f.name.as_str(), val_tla));
         }
-        Ok((format!("[{}]", parts.join(", ")), Type::Record(name.to_string())))
+        if rec.is_tuple {
+            let items: Vec<&str> = vals.iter().map(|(_, v)| v.as_str()).collect();
+            Ok((format!("<<{}>>", items.join(", ")), Type::Record(name.to_string())))
+        } else {
+            let mut parts = vec![format!("t__ |-> \"{name}\"")];
+            for (k, v) in vals {
+                parts.push(format!("f_{k} |-> {v}"));
+            }
+            Ok((format!("[{}]", parts.join(", ")), Type::Record(name.to_string())))
+        }
     }
 
     fn model_value_call(&self, _cx: &Cx, n: &str, args: &[Expr]) -> Result<Option<(String, Type)>> {
@@ -1744,7 +1890,7 @@ impl<'p> T<'p> {
         // the argument as a set, and the type of the receiver's members with its
         let set_of = |this: &Self, i: usize| -> Result<(String, Type)> {
             let (t, ty) = arg(i)?;
-            let (mine, its) = (elem(&vt).unwrap_or(ANY), elem(&ty).unwrap_or(ANY));
+            let (mine, its) = (self.elem_of(cx, &vt).unwrap_or(ANY), self.elem_of(cx, &ty).unwrap_or(ANY));
             this.comparable(cx, &args[i], &mine, &its)?;
             this.keys(cx, &args[i], &its)?;
             let Type::Set { frozen, .. } = vt.bare() else { unreachable!("a set's method") };
@@ -1786,6 +1932,15 @@ impl<'p> T<'p> {
                 self.comparable(cx, e, elem, &xt)?;
                 (format!("{}({v}, {x})", if m == "index" { "PyIndex" } else { "PyCount" }), Type::Int)
             }
+            (Type::Record(_), m @ ("index" | "count")) if self.namedtuple(cx, &vt).is_some() => {
+                // a field shadows the method, and calling its value raises TypeError
+                if self.namedtuple(cx, &vt).is_some_and(|r| r.fields.iter().any(|f| f.name == m)) {
+                    return Err(self.unsupported(cx, e, format!("call field {m} of a NamedTuple as a method")));
+                }
+                let (x, xt) = arg(0)?;
+                self.comparable(cx, e, &self.namedtuple_elem(cx, &vt).unwrap_or(ANY), &xt)?;
+                (format!("{}({v}, {x})", if m == "index" { "PyIndex" } else { "PyCount" }), Type::Int)
+            }
             (_, m) => return Err(self.unsupported(cx, e, format!("method {m} is not supported here"))),
         })
     }
@@ -1814,7 +1969,8 @@ fn is_field(e: &Expr) -> bool {
 }
 
 /// Python's truth of a value of a type, if TLA⁺ can test it.
-fn truthy(t: &str, ty: &Type) -> Option<String> {
+fn truthy_with(program: &tanny_frontend::Program, path: &std::path::Path, t: &str, ty: &Type) -> Option<String> {
+    let always_truthy_record = |name: &str| program.record(path, name).is_some_and(|r| !r.is_tuple || !r.fields.is_empty());
     Some(match ty.bare() {
         Type::Bool => t.to_string(),
         Type::Int => format!("({t} # 0)"),
@@ -1823,11 +1979,18 @@ fn truthy(t: &str, ty: &Type) -> Option<String> {
         Type::Dict(..) | Type::Values(_) => format!("(DOMAIN {t} # {{}})"),
         Type::None => "FALSE".into(),
         Type::Enum(_) => format!("Strict({t}, TRUE)"),
+        Type::Record(name) if program.record(path, name).is_some_and(|r| r.is_tuple && r.fields.is_empty()) => {
+            format!("Strict({t}, FALSE)")
+        }
         Type::Record(_) => format!("Strict({t}, TRUE)"),
         Type::Str => format!("({t} # \"\")"),
         Type::Union(ps)
             if ps.iter().any(|p| matches!(p.bare(), Type::None))
-                && ps.iter().all(|p| matches!(p.bare(), Type::None | Type::Model(_) | Type::Enum(_) | Type::Record(_) | Type::Var(_))) =>
+                && ps.iter().all(|p| match p.bare() {
+                    Type::None | Type::Model(_) | Type::Enum(_) | Type::Var(_) => true,
+                    Type::Record(name) => always_truthy_record(name),
+                    _ => false,
+                }) =>
         {
             format!("({t} # None)")
         }

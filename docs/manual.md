@@ -452,9 +452,16 @@ own is the fairness they assume. The block never runs.
   and allowing hashing when fields are immutable). Options like `eq=False`,
   `order=True`, `init=False`, `slots=True`, and mutable bare defaults are
   refused.
+- `typing.NamedTuple` subclasses declare immutable tuple-backed record types
+  supporting attribute access, indexing, unpacking, sequence `match`/`case`,
+  slicing, concatenation, repetition, `len`, `in`, `index`, `count`, tuple
+  equality, immutable bare defaults, and hashing when field types are
+  immutable. Methods, decorators, extra bases, mutable defaults, and field
+  or index assignment are refused.
 - A module binds names to values written out or plain class objects, defines
-  functions, plain classes, `@dataclass` subclasses, and plain `Enum`
-  subclasses, and imports. Anything else it runs at import is `unsupported`,
+  functions, plain classes, `@dataclass` subclasses, `typing.NamedTuple`
+  subclasses, and plain `Enum` subclasses, and imports. Anything else it runs
+  at import is `unsupported`,
   as are imports of your own modules, inheritance, other decorators, and a
   function that reaches names by `globals()`, `exec` or `setattr`.
 - A list, set or dict that two names share is refused, as everywhere.

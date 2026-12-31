@@ -1433,6 +1433,26 @@ fn python(t: &Translation, v: &Tla, ty: &Type) -> String {
         Tla::Tuple(xs) => match ty.bare() {
             Type::Dict(..) if xs.is_empty() => "{}".into(),
             Type::Seq { list: true, .. } => format!("[{}]", items(xs, &elem(ty))),
+            Type::Record(cls) if t.program_record(cls).is_some_and(|r| r.is_tuple && r.fields.len() == xs.len()) => {
+                let rec = t.program_record(cls).expect("checked");
+                let fields: Vec<String> = rec.fields.iter().zip(xs).map(|(f, v)| format!("{}={}", f.name, python(t, v, &f.ty))).collect();
+                format!("{cls}({})", fields.join(", "))
+            }
+            Type::Union(ps) => {
+                let mut matches = ps.iter().filter_map(|p| match p.bare() {
+                    Type::Record(cls) => t.program_record(cls).filter(|r| r.is_tuple && r.fields.len() == xs.len()),
+                    _ => None,
+                });
+                if let (Some(rec), None) = (matches.next(), matches.next()) {
+                    let fields: Vec<String> =
+                        rec.fields.iter().zip(xs).map(|(f, v)| format!("{}={}", f.name, python(t, v, &f.ty))).collect();
+                    format!("{}({})", rec.name, fields.join(", "))
+                } else if xs.len() == 1 {
+                    format!("({},)", items(xs, &elem(ty)))
+                } else {
+                    format!("({})", items(xs, &elem(ty)))
+                }
+            }
             _ if xs.len() == 1 => format!("({},)", items(xs, &elem(ty))),
             _ => format!("({})", items(xs, &elem(ty))),
         },
@@ -1443,8 +1463,15 @@ fn python(t: &Translation, v: &Tla, ty: &Type) -> String {
                 Type::Dict(k, v) => ((**k).clone(), (**v).clone()),
                 _ => (Type::Union(Vec::new()), Type::Union(Vec::new())),
             };
-            if kvs.is_empty() && matches!(ty.bare(), Type::Seq { .. }) {
-                return "()".into();
+            if kvs.is_empty() {
+                if let Type::Record(cls) = ty.bare()
+                    && t.program_record(cls).is_some_and(|r| r.is_tuple && r.fields.is_empty())
+                {
+                    return format!("{cls}()");
+                }
+                if matches!(ty.bare(), Type::Seq { .. }) {
+                    return "()".into();
+                }
             }
             if let Some((_, Tla::Str(cls))) = kvs.iter().find(|(k, _)| matches!(k, Tla::Str(s) if s == "t__")) {
                 let rec = t.program_record(cls);

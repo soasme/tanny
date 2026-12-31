@@ -1105,7 +1105,7 @@ fn enum_value_key(v: &Value) -> EnumKey {
         Value::List(xs) => EnumKey::List(xs.iter().map(enum_value_key).collect()),
         Value::Set(xs) => EnumKey::Set(xs.iter().map(enum_value_key).collect()),
         Value::Dict(kvs) => EnumKey::Dict(kvs.iter().map(|(k, x)| (enum_value_key(k), enum_value_key(x))).collect()),
-        Value::Record { name, fields } => {
+        Value::Record { name, fields, .. } => {
             EnumKey::Record(name.clone(), fields.iter().map(|(k, x)| (k.clone(), enum_value_key(x))).collect())
         }
     }
@@ -1320,12 +1320,18 @@ impl Reader {
             .collect()
     }
 
-    fn is_data_record(&self, file: usize, c: &ast::StmtClassDef) -> bool {
-        self.parse_dataclass_decorator(file, c).is_some() && !c.body.iter().any(|s| matches!(s, Stmt::FunctionDef(_)))
+    fn is_namedtuple_class(&self, file: usize, c: &ast::StmtClassDef) -> bool {
+        c.arguments.as_ref().is_some_and(|args| args.args.iter().any(|b| self.typing(file, b).as_deref() == Some("NamedTuple")))
     }
 
-    /// Collect and validate plain data-only `@dataclass` definitions before
-    /// reading module globals so `Point(0, 0)` resolves as a value.
+    fn is_data_record(&self, file: usize, c: &ast::StmtClassDef) -> bool {
+        (self.parse_dataclass_decorator(file, c).is_some() && !c.body.iter().any(|s| matches!(s, Stmt::FunctionDef(_))))
+            || self.is_namedtuple_class(file, c)
+    }
+
+    /// Collect and validate plain data-only `@dataclass` and `NamedTuple`
+    /// definitions before reading module globals so `Point(0, 0)` resolves as
+    /// a value.
     pub(super) fn collect_plain_records(&mut self, file: usize) {
         let body = self.files[file].body.clone();
         let path = self.files[file].path.clone();
@@ -1335,31 +1341,62 @@ impl Reader {
 
         for s in docstring_dropped(&body) {
             let Stmt::ClassDef(c) = s else { continue };
-            let Some(dec) = self.parse_dataclass_decorator(file, c) else { continue };
-            if c.body.iter().any(|stmt| matches!(stmt, Stmt::FunctionDef(_))) {
-                continue;
-            }
+            let is_tuple = self.is_namedtuple_class(file, c);
+            let dec = if is_tuple {
+                None
+            } else {
+                let Some(d) = self.parse_dataclass_decorator(file, c) else { continue };
+                if c.body.iter().any(|stmt| matches!(stmt, Stmt::FunctionDef(_))) {
+                    continue;
+                }
+                Some(d)
+            };
             let cls_name = c.name.id.to_string();
             if !seen_records.insert(cls_name.clone()) {
                 continue;
             }
             let before = refusals.len();
-            let frozen = match dec {
-                Ok(f) => f,
-                Err((range, msg)) => {
-                    refusals.push((range, "unsupported", msg));
-                    false
+            let frozen = if is_tuple {
+                if !c.decorator_list.is_empty() {
+                    refusals.push((c.name.range, "unsupported", format!("{cls_name}: decorators on NamedTuple are not supported")));
                 }
+                if cls_name.starts_with('_') {
+                    refusals.push((c.name.range, "unsupported", format!("{cls_name}: private NamedTuple is not read yet")));
+                }
+                if c.type_params.is_some() {
+                    refusals.push((c.name.range, "unsupported", format!("{cls_name}: generic NamedTuple is not read yet")));
+                }
+                let ok_bases = c.arguments.as_ref().is_some_and(|args| {
+                    args.args.len() == 1 && args.keywords.is_empty() && self.typing(file, &args.args[0]).as_deref() == Some("NamedTuple")
+                });
+                if !ok_bases {
+                    refusals.push((
+                        c.name.range,
+                        "unsupported",
+                        format!("{cls_name}: NamedTuple with extra bases or keywords is not supported"),
+                    ));
+                }
+                true
+            } else {
+                let f = match dec.unwrap() {
+                    Ok(f) => f,
+                    Err((range, msg)) => {
+                        refusals.push((range, "unsupported", msg));
+                        false
+                    }
+                };
+                if cls_name.starts_with('_') {
+                    refusals.push((c.name.range, "unsupported", format!("{cls_name}: private dataclasses are not read yet")));
+                }
+                if c.type_params.is_some() {
+                    refusals.push((c.name.range, "unsupported", format!("{cls_name}: generic dataclasses are not read yet")));
+                }
+                if !plain_bases(c) {
+                    refusals.push((c.name.range, "unsupported", format!("{cls_name}: dataclasses with bases are not read yet")));
+                }
+                f
             };
-            if cls_name.starts_with('_') {
-                refusals.push((c.name.range, "unsupported", format!("{cls_name}: private dataclasses are not read yet")));
-            }
-            if c.type_params.is_some() {
-                refusals.push((c.name.range, "unsupported", format!("{cls_name}: generic dataclasses are not read yet")));
-            }
-            if !plain_bases(c) {
-                refusals.push((c.name.range, "unsupported", format!("{cls_name}: dataclasses with bases are not read yet")));
-            }
+            let kind = if is_tuple { "NamedTuple" } else { "dataclass" };
             let immut = self.record_immutability(file);
             let mut fields: Vec<RecordField> = Vec::new();
             let mut seen_fields: BTreeSet<String> = BTreeSet::new();
@@ -1368,9 +1405,12 @@ impl Reader {
                 match stmt {
                     Stmt::Pass(_) => {}
                     Stmt::Expr(e) if e.value.is_string_literal_expr() => {}
+                    Stmt::FunctionDef(f) if is_tuple => {
+                        refusals.push((f.range, "unsupported", format!("{cls_name}: NamedTuple methods are not supported")));
+                    }
                     Stmt::AnnAssign(a) => {
                         let Expr::Name(n) = &*a.target else {
-                            refusals.push((a.range, "unsupported", format!("{cls_name}: unsupported dataclass field")));
+                            refusals.push((a.range, "unsupported", format!("{cls_name}: unsupported {kind} field")));
                             continue;
                         };
                         let fname = n.id.to_string();
@@ -1396,7 +1436,16 @@ impl Reader {
                         let (default, value) = match a.value.as_deref() {
                             Some(raw) => {
                                 saw_default = true;
-                                match self.parse_dataclass_field_default(file, raw, &all_enums, &immut) {
+                                let def_res = if is_tuple {
+                                    if written(raw, true, &all_enums, &immut) {
+                                        Ok(raw.clone())
+                                    } else {
+                                        Err((raw.range(), "default value must be an immutable literal".to_string()))
+                                    }
+                                } else {
+                                    self.parse_dataclass_field_default(file, raw, &all_enums, &immut)
+                                };
+                                match def_res {
                                     Ok(def_expr) => match self.value(file, &def_expr) {
                                         Ok(val) => {
                                             if !ty.holds(&val) {
@@ -1429,12 +1478,12 @@ impl Reader {
                         fields.push(RecordField { name: fname, ty, default, value });
                     }
                     other => {
-                        refusals.push((other.range(), "unsupported", format!("{cls_name}: unsupported statement in dataclass body")));
+                        refusals.push((other.range(), "unsupported", format!("{cls_name}: unsupported statement in {kind} body")));
                     }
                 }
             }
             if refusals.len() == before {
-                self.program.records.push((path.clone(), RecordDef { name: cls_name, frozen, fields }));
+                self.program.records.push((path.clone(), RecordDef { name: cls_name, frozen, is_tuple, fields }));
             }
         }
         for (range, code, message) in refusals {

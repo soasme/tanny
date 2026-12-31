@@ -11,7 +11,7 @@ use ruff_python_ast::{self as ast, Expr, Stmt};
 use ruff_text_size::Ranged;
 use tanny_frontend::{Program, RecordField, Type};
 
-use crate::expr::{ANY, Cx, Mode, any, elem, hashable_with, is_bool, is_int, join, never_equal, parts};
+use crate::expr::{ANY, Cx, Mode, any, elem, hashable_with, is_bool, is_int, join, never_equal_with, parts};
 use crate::{Error, Result, T};
 
 /// Names a `match` pattern binds, in source order.
@@ -209,10 +209,16 @@ fn combined(e: &Expr) -> bool {
         if ["union", "intersection", "difference", "symmetric_difference"].contains(&a.attr.id.as_str())))
 }
 
+/// Whether the module defines any `NamedTuple` with a mutable field.
+fn has_mutable_namedtuple(program: &Program, path: &Path) -> bool {
+    program.records.iter().any(|(p, r)| p == path && r.is_tuple && r.fields.iter().any(|f| mutable(program, path, &f.ty)))
+}
+
 /// What a copy of `e` still holds: nothing of a value a name holds, whose
-/// items nothing changes through it.
-fn copied(e: &Expr) -> Vec<String> {
-    if root(e).is_some() { Vec::new() } else { held(e) }
+/// items nothing changes through it (unless a `NamedTuple` may hold a mutable
+/// field, whose items can be changed through its attribute).
+fn copied(program: &Program, path: &Path, e: &Expr) -> Vec<String> {
+    if !has_mutable_namedtuple(program, path) && root(e).is_some() { Vec::new() } else { held(program, path, e) }
 }
 
 /// Whether what `name` names, as `held` gives it, is a value of one of the
@@ -237,28 +243,28 @@ fn own_call(e: &Expr) -> bool {
 
 /// The names, and `self.x`, whose values what `e` gives may be or hold: all
 /// it mentions, except where it is known to copy them.
-fn held(e: &Expr) -> Vec<String> {
-    let all = |xs: &[Expr]| xs.iter().flat_map(held).collect::<Vec<_>>();
-    let copies = |xs: &[Expr]| xs.iter().flat_map(copied).collect::<Vec<_>>();
+fn held(program: &Program, path: &Path, e: &Expr) -> Vec<String> {
+    let all = |xs: &[Expr]| xs.iter().flat_map(|x| held(program, path, x)).collect::<Vec<_>>();
+    let copies = |xs: &[Expr]| xs.iter().flat_map(|x| copied(program, path, x)).collect::<Vec<_>>();
     match e {
         Expr::NumberLiteral(_) | Expr::StringLiteral(_) | Expr::BooleanLiteral(_) | Expr::NoneLiteral(_) | Expr::Compare(_) => Vec::new(),
         Expr::Name(n) => vec![n.id.to_string()],
         Expr::Attribute(a) if matches!(&*a.value, Expr::Name(n) if n.id.as_str() == "self") => vec![format!("self.{}", a.attr.id)],
         // a slice is a copy
-        Expr::Subscript(s) if matches!(&*s.slice, Expr::Slice(_)) => copied(&s.value),
-        Expr::Subscript(s) => held(&s.value),
+        Expr::Subscript(s) if matches!(&*s.slice, Expr::Slice(_)) => copied(program, path, &s.value),
+        Expr::Subscript(s) => held(program, path, &s.value),
         Expr::List(l) => all(&l.elts),
         Expr::Set(l) => all(&l.elts),
         Expr::Tuple(l) => all(&l.elts),
-        Expr::If(i) => [held(&i.body), held(&i.orelse)].concat(),
+        Expr::If(i) => [held(program, path, &i.body), held(program, path, &i.orelse)].concat(),
         Expr::BoolOp(b) => all(&b.values),
-        Expr::BinOp(b) => [copied(&b.left), copied(&b.right)].concat(),
+        Expr::BinOp(b) => [copied(program, path, &b.left), copied(program, path, &b.right)].concat(),
         _ if own_call(e) => vec!["self".to_string()],
         Expr::Call(c) => match &*c.func {
             Expr::Name(n) if ["len", "sum", "any", "all", "abs", "int", "bool", "str", "range"].contains(&n.id.as_str()) => Vec::new(),
             Expr::Name(n) if ["list", "tuple", "set", "frozenset", "dict", "sorted"].contains(&n.id.as_str()) => copies(&c.arguments.args),
-            Expr::Attribute(a) if a.attr.id.as_str() == "copy" => copied(&a.value),
-            Expr::Attribute(a) if combined(e) => [copied(&a.value), copies(&c.arguments.args)].concat(),
+            Expr::Attribute(a) if a.attr.id.as_str() == "copy" => copied(program, path, &a.value),
+            Expr::Attribute(a) if combined(e) => [copied(program, path, &a.value), copies(&c.arguments.args)].concat(),
             _ => mentioned(e),
         },
         e => mentioned(e),
@@ -286,17 +292,24 @@ fn mentioned(e: &Expr) -> Vec<String> {
 
 /// As `held`, the names whose own values are held twice once `e` is stored:
 /// an element read from one is held, but not the value it was read from,
-/// which keeps its place alone, as nothing changes an item through it.
-fn stored(e: &Expr) -> Vec<String> {
-    let all = |xs: &[Expr]| xs.iter().flat_map(stored).collect::<Vec<_>>();
+/// which keeps its place alone, as nothing changes an item through it (unless
+/// a `NamedTuple` may hold a mutable field, which can be mutated by attribute).
+fn stored(program: &Program, path: &Path, e: &Expr) -> Vec<String> {
+    let all = |xs: &[Expr]| xs.iter().flat_map(|x| stored(program, path, x)).collect::<Vec<_>>();
     match e {
-        Expr::Subscript(s) if !matches!(&*s.slice, Expr::Slice(_)) && root(&s.value).is_some() => Vec::new(),
+        Expr::Subscript(s) if !matches!(&*s.slice, Expr::Slice(_)) && root(&s.value).is_some() => {
+            if has_mutable_namedtuple(program, path) {
+                held(program, path, e)
+            } else {
+                Vec::new()
+            }
+        }
         Expr::List(l) => all(&l.elts),
         Expr::Set(l) => all(&l.elts),
         Expr::Tuple(l) => all(&l.elts),
-        Expr::If(i) => [stored(&i.body), stored(&i.orelse)].concat(),
+        Expr::If(i) => [stored(program, path, &i.body), stored(program, path, &i.orelse)].concat(),
         Expr::BoolOp(b) => all(&b.values),
-        _ => held(e),
+        _ => held(program, path, e),
     }
 }
 
@@ -305,7 +318,7 @@ fn stored(e: &Expr) -> Vec<String> {
 /// whose fields is `target`, as it can be changed through the record.
 fn share(program: &Program, cx: &mut Cx, target: Option<&Expr>, value: &Expr, ty: &Type) {
     if !unshared(program, &cx.path, value, ty) {
-        let mut stored = stored(value);
+        let mut stored = stored(program, &cx.path, value);
         stored.extend(target.filter(|t| t.is_attribute_expr()).and_then(root));
         cx.fresh.retain(|f| !stored.contains(f));
     }
@@ -406,9 +419,9 @@ fn made_shared(program: &Program, path: &Path, body: &[Stmt], out: &mut Vec<Stri
     }
     for s in body {
         match s {
-            Stmt::Assign(a) => out.extend(stored(&a.value)),
-            Stmt::AnnAssign(a) => out.extend(a.value.as_deref().map(stored).unwrap_or_default()),
-            Stmt::For(f) => out.extend(copied(&f.iter)),
+            Stmt::Assign(a) => out.extend(stored(program, path, &a.value)),
+            Stmt::AnnAssign(a) => out.extend(a.value.as_deref().map(|v| stored(program, path, v)).unwrap_or_default()),
+            Stmt::For(f) => out.extend(copied(program, path, &f.iter)),
             _ => {}
         }
         match s {
@@ -416,7 +429,11 @@ fn made_shared(program: &Program, path: &Path, body: &[Stmt], out: &mut Vec<Stri
                 if let Expr::Call(c) = &*e.value {
                     // extend and update add what the argument holds, not it
                     let copies = matches!(&*c.func, Expr::Attribute(a) if ["extend", "update"].contains(&a.attr.id.as_str()));
-                    out.extend(c.arguments.args.iter().flat_map(if copies { copied } else { stored }));
+                    out.extend(c.arguments.args.iter().flat_map(
+                        |x| {
+                            if copies { copied(program, path, x) } else { stored(program, path, x) }
+                        },
+                    ));
                 }
             }
             Stmt::Assign(a) => match a.targets.as_slice() {
@@ -439,7 +456,7 @@ fn made_shared(program: &Program, path: &Path, body: &[Stmt], out: &mut Vec<Stri
                     pattern_locals(&c.pattern, &mut pnames);
                 }
                 if !pnames.is_empty() {
-                    out.extend(stored(&m.subject));
+                    out.extend(stored(program, path, &m.subject));
                     out.extend(pnames);
                 }
                 for c in &m.cases {
@@ -541,7 +558,7 @@ impl<'p> T<'p> {
         }
         let changed = |n: &str, by: &[String]| reaches(cx.spec, n, by);
         let shows = match place {
-            Place::Local(_) => held(value).iter().any(|n| changed(n, &cx.changes_here)),
+            Place::Local(_) => held(self.program, &cx.path, value).iter().any(|n| changed(n, &cx.changes_here)),
             Place::State(f) => match (value, !item) {
                 // a local alone with its value, which holds nothing that changes
                 (Expr::Name(n), direct) if !nested(self.program, &cx.path, ty) && cx.fresh.iter().any(|x| x == n.id.as_str()) => {
@@ -549,7 +566,7 @@ impl<'p> T<'p> {
                 }
                 (_, direct) => {
                     direct && cx.changes_ever.contains(f)
-                        || held(value)
+                        || held(self.program, &cx.path, value)
                             .iter()
                             .any(|n| changed(n, &cx.changes_ever) || cx.assigned.contains(n) && !cx.changes_ever.is_empty())
                 }
@@ -740,17 +757,19 @@ impl<'p> T<'p> {
                 return Err(self.unsupported(cx, *a, format!("cannot assign attribute {} on {rec_name}", a.attr.id)));
             };
             let attr = a.attr.id.as_str();
-            let Some(f) = rec.fields.iter().find(|f| f.name == attr) else {
+            let Some(idx) = rec.fields.iter().position(|f| f.name == attr) else {
                 return Err(Error::User {
                     code: "unknown-name",
                     loc: self.program.locate(&cx.path, a.range().start().to_usize()),
                     message: format!("{rec_name} has no field {attr}"),
                 });
             };
+            let f = &rec.fields[idx];
             if for_write && i + 1 == len && rec.frozen {
-                return Err(self.unsupported(cx, *a, format!("cannot assign to field {attr} of frozen dataclass {rec_name}")));
+                let kind = if rec.is_tuple { "NamedTuple" } else { "frozen dataclass" };
+                return Err(self.unsupported(cx, *a, format!("cannot assign to field {attr} of {kind} {rec_name}")));
             }
-            field_names.push(format!("f_{attr}"));
+            field_names.push(if rec.is_tuple { format!("[{}]", idx + 1) } else { format!(".f_{attr}") });
             cur_ty = f.ty.clone();
         }
         Ok((root_place, field_names, cur_ty))
@@ -760,10 +779,10 @@ impl<'p> T<'p> {
         if path.is_empty() {
             return format!("[{cur} EXCEPT !.{} = {new_val}]", place.field());
         }
-        let suffix = path.join(".");
+        let suffix = path.concat();
         match place {
-            Place::State(n) => format!("[{cur} EXCEPT !.s_{n}.{suffix} = {new_val}]"),
-            Place::Local(n) => format!("[{cur} EXCEPT !.l_{n} = [PyLocal({cur}.l_{n}) EXCEPT !.{suffix} = {new_val}]]"),
+            Place::State(n) => format!("[{cur} EXCEPT !.s_{n}{suffix} = {new_val}]"),
+            Place::Local(n) => format!("[{cur} EXCEPT !.l_{n} = [PyLocal({cur}.l_{n}) EXCEPT !{suffix} = {new_val}]]"),
         }
     }
 
@@ -815,12 +834,15 @@ impl<'p> T<'p> {
             // record the one before it gave: xs[i], xs[j] = xs[j], xs[i]
             Expr::Tuple(t) => {
                 let value = format!("PyUnpack({}, {})", self.as_seq(cx, target, &value, &ty)?, t.elts.len());
+                let field_tys: Option<Vec<Type>> = self.namedtuple(cx, &ty).map(|rec| rec.fields.iter().map(|f| f.ty.clone()).collect());
+                let fallback = self.elem_of(cx, &ty).unwrap_or(ANY);
                 let tmp = self.fresh("t");
                 let mut lets = Vec::new();
                 let mut at = cur.to_string();
                 for (i, x) in t.elts.iter().enumerate() {
+                    let item_ty = field_tys.as_ref().and_then(|fs| fs.get(i)).cloned().unwrap_or_else(|| fallback.clone());
                     let mode = std::mem::replace(&mut cx.mode, Mode::Body(at.clone()));
-                    let next = self.assign(cx, x, format!("{tmp}[{}]", i + 1), elem(&ty).unwrap_or(ANY), &at);
+                    let next = self.assign(cx, x, format!("{tmp}[{}]", i + 1), item_ty, &at);
                     cx.mode = mode;
                     let r = self.fresh("st");
                     lets.push(format!("{r} == {}", next?));
@@ -853,14 +875,19 @@ impl<'p> T<'p> {
         match target {
             // unpacked: each target keeps an element
             Expr::Tuple(t) => {
-                let Some(x) = elem(ty) else { return Ok(()) };
+                let field_tys: Option<Vec<Type>> = self.namedtuple(cx, ty).map(|rec| rec.fields.iter().map(|f| f.ty.clone()).collect());
+                let fallback = self.elem_of(cx, ty);
+                if field_tys.is_none() && fallback.is_none() {
+                    return Ok(());
+                }
                 let values: Vec<&Expr> = match value {
                     Expr::Tuple(v) if v.elts.len() == t.elts.len() => v.elts.iter().collect(),
                     _ => vec![value; t.elts.len()],
                 };
                 // one target after another: a value one keeps, the next shares
                 let mut cx = cx.clone();
-                for (t, v) in t.elts.iter().zip(values) {
+                for (i, (t, v)) in t.elts.iter().zip(values).enumerate() {
+                    let x = field_tys.as_ref().and_then(|fs| fs.get(i)).cloned().or_else(|| fallback.clone()).unwrap_or(ANY);
                     self.kept(&cx, t, v, &x)?;
                     share(self.program, &mut cx, Some(t), v, &x);
                 }
@@ -1084,7 +1111,7 @@ impl<'p> T<'p> {
                     }
                     (Type::Seq { list: true, .. }, "extend") => {
                         let (t, ty) = arg(0)?;
-                        added = elem(&ty);
+                        added = self.elem_of(cx, &ty);
                         format!("({base} \\o {})", self.as_seq(cx, &c.arguments.args[0], &t, &ty)?)
                     }
                     (Type::Seq { list: true, .. }, "pop") => format!("PyPop({base})"),
@@ -1114,8 +1141,9 @@ impl<'p> T<'p> {
                     (Type::Set { frozen: false, .. }, "clear") => "{}".into(),
                     (Type::Set { elem: x, frozen: false }, "update") => {
                         let (t, ty) = arg(0)?;
-                        self.key(cx, s, x, &elem(&ty).unwrap_or(ANY))?;
-                        added = elem(&ty);
+                        let item_ty = self.elem_of(cx, &ty);
+                        self.key(cx, s, x, &item_ty.clone().unwrap_or(ANY))?;
+                        added = item_ty;
                         format!("({base} \\cup {})", self.as_set(cx, &c.arguments.args[0], &t, &ty)?)
                     }
                     (Type::Dict(..), "update") => match arg(0)? {
@@ -1251,13 +1279,13 @@ impl<'p> T<'p> {
                 let (src, st) = self.expr(cx, &f.iter)?;
                 let changes = changed(&f.body);
                 let fields: Vec<String> = changes.iter().filter_map(|n| n.strip_prefix("self.")).map(String::from).collect();
-                if held(&f.iter).iter().any(|x| changes.contains(x) || reaches(cx.spec, x, &fields)) {
+                if held(self.program, &cx.path, &f.iter).iter().any(|x| changes.contains(x) || reaches(cx.spec, x, &fields)) {
                     return Err(self.unsupported(cx, s, "the loop changes what it iterates over; iterate over a copy, as list(x)"));
                 }
                 let seq = self.as_seq(cx, &f.iter, &src, &st)?;
                 // the target keeps an element: of a display, a reference to
-                // what is written in it
-                if nested(self.program, &cx.path, &st) && root(&f.iter).is_none() {
+                // what is written in it; of a NamedTuple, a field it can mutate
+                if nested(self.program, &cx.path, &st) && (root(&f.iter).is_none() || self.namedtuple(cx, &st).is_some()) {
                     self.keeps(cx, &Place::Local(String::new()), false, &f.iter, &st)?;
                     share(self.program, cx, None, &f.iter, &st);
                 }
@@ -1269,7 +1297,8 @@ impl<'p> T<'p> {
                 let ((start, body), inner) = self.turns(cx, s, |cx| {
                     let mut inner = cx.clone();
                     inner.by_contract = inner.by_contract.map(|(a, _)| (a, false));
-                    let start = self.assign(&mut inner, &f.target, "q[i]".into(), elem(&st).unwrap_or(ANY), "w")?;
+                    let item_ty = self.elem_of(&inner, &st).unwrap_or(ANY);
+                    let start = self.assign(&mut inner, &f.target, "q[i]".into(), item_ty, "w")?;
                     inner.mode = Mode::Body("w0".into());
                     let body = self.block(&mut inner, &f.body, "w0")?;
                     Ok(((start, body), inner))
@@ -1408,7 +1437,7 @@ impl<'p> T<'p> {
                     let rhs = if vb { format!("(IF {val_tla} THEN 1 ELSE 0)") } else { val_tla };
                     return Ok(PatMatch::cond(format!("({lhs} = {rhs})")));
                 }
-                if never_equal(&subj.ty, &val_ty) {
+                if never_equal_with(self.program, &cx.path, &subj.ty, &val_ty) {
                     return Ok(PatMatch::cond(format!("Strict({val_tla}, FALSE)")));
                 }
                 self.comparable(cx, &*v.value, &subj.ty, &val_ty)?;
@@ -1446,11 +1475,12 @@ impl<'p> T<'p> {
                     return Err(self.unsupported(cx, pat, "sequence pattern requires a known subject type"));
                 }
                 let ps = parts(&subj.ty);
-                let has_seq = ps.iter().any(|p| matches!(p.bare(), Type::Seq { .. }));
+                let is_seq_part = |p: &Type| matches!(p.bare(), Type::Seq { .. }) || self.namedtuple(cx, p).is_some();
+                let has_seq = ps.iter().any(is_seq_part);
                 if !has_seq {
                     return Ok(PatMatch::cond("FALSE".into()));
                 }
-                let all_seq_or_none = ps.iter().all(|p| matches!(p.bare(), Type::Seq { .. } | Type::None));
+                let all_seq_or_none = ps.iter().all(|p| is_seq_part(p) || matches!(p.bare(), Type::None));
                 if !all_seq_or_none {
                     return Err(self.unsupported(cx, pat, "sequence pattern over a mixed union type is not supported"));
                 }
@@ -1459,24 +1489,32 @@ impl<'p> T<'p> {
                     .iter()
                     .filter_map(|p| match p.bare() {
                         Type::Seq { elem, .. } => Some((**elem).clone()),
-                        _ => None,
+                        _ => self.namedtuple_elem(cx, p),
                     })
                     .reduce(join)
                     .unwrap_or(ANY);
+                let single_nt = {
+                    let mut nts = ps.iter().filter(|p| !matches!(p.bare(), Type::None));
+                    match (nts.next(), nts.next()) {
+                        (Some(only), None) => self.namedtuple(cx, only),
+                        _ => None,
+                    }
+                };
                 let star_idx = seq.patterns.iter().position(|p| matches!(p, P::MatchStar(_)));
                 let shape_items = match &subj.shape {
                     SubjectShape::Seq(items) => Some(items.as_slice()),
                     SubjectShape::Single => None,
                 };
+                let nt_len = single_nt.map(|r| r.fields.len());
                 let (len_ok, len_check) = match star_idx {
                     None => {
                         let n = seq.patterns.len();
-                        let ok = shape_items.is_none_or(|items| items.len() == n);
+                        let ok = shape_items.is_none_or(|items| items.len() == n) && nt_len.is_none_or(|len| len == n);
                         (ok, format!("(Len({}) = {n})", subj.tla))
                     }
                     Some(_) => {
                         let min_len = seq.patterns.len() - 1;
-                        let ok = shape_items.is_none_or(|items| items.len() >= min_len);
+                        let ok = shape_items.is_none_or(|items| items.len() >= min_len) && nt_len.is_none_or(|len| len >= min_len);
                         (ok, format!("(Len({}) >= {min_len})", subj.tla))
                     }
                 };
@@ -1488,11 +1526,12 @@ impl<'p> T<'p> {
                 let mut match_item = |binds: &mut PatBinds<'a>,
                                       p: &ast::Pattern,
                                       idx_tla: String,
-                                      item_info: Option<&(Type, SubjectShape<'a>, Option<&'a Expr>)>|
+                                      item_info: Option<&(Type, SubjectShape<'a>, Option<&'a Expr>)>,
+                                      nt_field_ty: Option<&Type>|
                  -> Result<()> {
                     let (ty, shape, ast_opt) = match item_info {
                         Some((t, sh, a)) => (t.clone(), sh.clone(), *a),
-                        None => (seq_elem.clone(), SubjectShape::Single, None),
+                        None => (nt_field_ty.cloned().unwrap_or_else(|| seq_elem.clone()), SubjectShape::Single, None),
                     };
                     let sub = Subject { tla: idx_tla, ty, shape, ast: ast_opt };
                     let pm = self.match_pattern(cx, &sub, p)?;
@@ -1506,14 +1545,16 @@ impl<'p> T<'p> {
                 match star_idx {
                     None => {
                         for (i, p) in seq.patterns.iter().enumerate() {
-                            match_item(&mut binds, p, format!("{}[{}]", subj.tla, i + 1), shape_items.and_then(|it| it.get(i)))?;
+                            let fty = single_nt.and_then(|r| r.fields.get(i)).map(|f| &f.ty);
+                            match_item(&mut binds, p, format!("{}[{}]", subj.tla, i + 1), shape_items.and_then(|it| it.get(i)), fty)?;
                         }
                     }
                     Some(si) => {
                         let pre = &seq.patterns[..si];
                         let post = &seq.patterns[si + 1..];
                         for (i, p) in pre.iter().enumerate() {
-                            match_item(&mut binds, p, format!("{}[{}]", subj.tla, i + 1), shape_items.and_then(|it| it.get(i)))?;
+                            let fty = single_nt.and_then(|r| r.fields.get(i)).map(|f| &f.ty);
+                            match_item(&mut binds, p, format!("{}[{}]", subj.tla, i + 1), shape_items.and_then(|it| it.get(i)), fty)?;
                         }
                         if let P::MatchStar(star) = &seq.patterns[si]
                             && let Some(n) = &star.name
@@ -1531,12 +1572,13 @@ impl<'p> T<'p> {
                                 format!("{}[Len({}) - {off}]", subj.tla, subj.tla)
                             };
                             let info = shape_items.and_then(|it| it.get(it.len() - post.len() + j));
-                            match_item(&mut binds, p, idx, info)?;
+                            let fty = single_nt.and_then(|r| r.fields.get(r.fields.len() - post.len() + j)).map(|f| &f.ty);
+                            match_item(&mut binds, p, idx, info, fty)?;
                         }
                     }
                 }
                 let body_cond = chain_and(&inner_conds);
-                let mut cond = match (shape_items.is_some(), body_cond.as_str()) {
+                let mut cond = match (shape_items.is_some() || single_nt.is_some(), body_cond.as_str()) {
                     (_, "FALSE") => "FALSE".into(),
                     (true, c) => c.to_string(),
                     (false, "TRUE") => len_check,
@@ -1581,7 +1623,7 @@ impl<'p> T<'p> {
                         if !hashable_with(self.program, &cx.path, &k_ty, 0) {
                             return Err(self.unsupported(cx, key, "unhashable key in mapping pattern"));
                         }
-                        if never_equal(&dk, &k_ty) {
+                        if never_equal_with(self.program, &cx.path, &dk, &k_ty) {
                             return Ok(PatMatch::cond(format!("Strict({k_tla}, FALSE)")));
                         }
                         self.comparable(cx, key, &dk, &k_ty)?;

@@ -367,6 +367,7 @@ def _explore_all_in(source: str, model_name: str, module: dict) -> dict[str, tup
         and inspect.isclass(v)
         and v.__module__ == "model"
         and not issubclass(v, enum.Enum)
+        and not (issubclass(v, tuple) and hasattr(v, "_fields"))
         and not (
             dataclasses.is_dataclass(v)
             and not any(not mn.startswith("_") for mn, _ in inspect.getmembers(v, predicate=inspect.isfunction))
@@ -1247,6 +1248,142 @@ def dataclass_module_of(rng: random.Random) -> str:
     return "\n".join(lines)
 
 
+def namedtuple_module_of(rng: random.Random) -> str:
+    """A random plain module using typing.NamedTuple with defaults, Enum fields,
+    tuple equality, indexing, unpacking, match/case, properties, and hazards."""
+    style = rng.choice(["from", "import"])
+    use_enum = rng.random() < 0.35
+    two_types = rng.random() < 0.35
+    lines = ["from typing import TYPE_CHECKING, Literal"]
+    if style == "from":
+        lines.append("from typing import NamedTuple")
+    else:
+        lines.append("import typing")
+    if use_enum:
+        lines.append("from enum import Enum")
+    lines.append("")
+
+    nt = "typing.NamedTuple" if style == "import" else "NamedTuple"
+    if use_enum:
+        lines += ["class Color(Enum):", "    RED = 1", "    BLUE = 2", ""]
+
+    hazard = rng.random()
+    mut_default = hazard < 0.02
+    with_method = 0.02 <= hazard < 0.04
+    lines += [f"class Point({nt}):", "    x: int = 0", "    y: int = 0"]
+    if use_enum:
+        lines.append("    c: Color = Color.RED")
+    if mut_default:
+        lines.append("    xs: list[int] = []")
+    if with_method:
+        lines += ["", "    def bump(self) -> int:", "        return self.x + 1"]
+    lines.append("")
+
+    if two_types:
+        lines += [f"class Other({nt}):", "    a: int = 0", "    b: int = 0"]
+        if use_enum:
+            lines.append("    c: Color = Color.RED")
+        lines.append("")
+
+    use_set = not mut_default and rng.random() < 0.45
+    use_opt = rng.random() < 0.35
+    lines.append("p: Point = Point(0, 0)")
+    if use_set:
+        lines.append("seen: set[Point] = set()")
+    if use_opt:
+        lines.append("opt: Point | None = None")
+    lines.append("")
+
+    for i in range(rng.randint(1, 3)):
+        globals_needed = ["p"]
+        if use_opt:
+            globals_needed.append("opt")
+        body = [f"global {', '.join(globals_needed)}"]
+        h = rng.random()
+        if h < 0.02:
+            body.append("p.x = k")
+        elif h < 0.04:
+            body.append("assert p.missing == 0")
+        elif h < 0.06 and not mut_default and not use_enum:
+            body += ["if len(p) == 2:", "    p = Point(p[0], k)"]
+        else:
+            choice = rng.choice(["move", "kw", "seen", "opt", "index", "unpack", "match"])
+            if choice == "seen" and use_set:
+                body.append("seen.add(Point(k, p.y))")
+            elif choice == "opt" and use_opt:
+                body.append("opt = None if opt == p else Point(k, 0)")
+            elif choice == "kw":
+                if use_enum:
+                    body.append("p = Point(x=k, y=p.y, c=Color.BLUE if k else Color.RED)")
+                else:
+                    body.append("p = Point(x=k, y=p.y)")
+            elif choice == "index":
+                body.append("if p[0] < 2:")
+                body.append("    p = Point(p[0] + k, p[1])")
+            elif choice == "unpack":
+                if use_enum:
+                    body.append("a, b, c = p")
+                    body.append("p = Point(b, k, c)")
+                else:
+                    body.append("a, b = p")
+                    body.append("p = Point(b, k)")
+            elif choice == "match":
+                if use_enum:
+                    body += [
+                        "match p:",
+                        "    case (0, y, c):",
+                        "        p = Point(k, y, c)",
+                        "    case (x, *rest):",
+                        "        p = Point(x, k, rest[1])",
+                    ]
+                else:
+                    body += [
+                        "match p:",
+                        "    case (0, y):",
+                        "        p = Point(k, y)",
+                        "    case (x, y):",
+                        "        p = Point(x, k)",
+                    ]
+            else:
+                body.append("if p.x < 2:")
+                body.append("    p = Point(p.x + k, p.y)")
+        if rng.random() < 0.35:
+            if use_enum:
+                checks = ["assert p.x <= 2", "assert p == Point(p.x, p.y, p.c)", "assert p == (p.x, p.y, p.c)", "assert len(p) == 3"]
+                if two_types:
+                    checks.append("assert p == Other(p.x, p.y, p.c)")
+            else:
+                checks = ["assert p.x <= 2", "assert p == Point(p.x, p.y)", "assert p == (p.x, p.y)", "assert p != [p.x, p.y]", "assert len(p) == 2"]
+                if two_types:
+                    checks.append("assert p == Other(p.x, p.y)")
+            body.append(rng.choice(checks))
+        text = "\n    ".join(body)
+        lines += [f"def act{i}(k: Literal[0, 1]):", f"    {text}", ""]
+
+    if rng.random() < 0.8:
+        props = ["p.x <= 2", "p.x <= 1", "prime(p).x >= p.x", "prime(p).x <= p.x + 1", "p[0] <= 2"]
+        if use_enum:
+            props.append("p == (p.x, p.y, p.c)")
+        else:
+            props.append("p == (p.x, p.y)")
+        if use_set:
+            props.append("len(seen) <= 3")
+        if use_opt:
+            props.append("opt is None or opt.x <= 2")
+        if two_types:
+            props.append("p != Other(0, 0)" if not use_enum else "p != Other(0, 0, Color.RED)")
+        lines += ["if TYPE_CHECKING:", "    from tanny import always, prime", ""]
+        for i, pr_expr in enumerate(rng.sample(props, min(len(props), rng.randint(1, 2)))):
+            lines.append(f"    p{i} = always({pr_expr})")
+        if rng.random() < 0.35:
+            lines.insert(-2 if lines[-2].startswith("    p0") else -1, "    from tanny import eventually, fair, leads_to")
+            lines.append(f"    q = {rng.choice(['eventually(p.x == 1)', 'leads_to(p.x == 0, p.x == 1)'])}")
+            if rng.random() < 0.5:
+                lines.append("    fair(act0)")
+        lines.append("")
+    return "\n".join(lines)
+
+
 def helper_module_of(rng: random.Random) -> str:
     """A random plain module exercising helpers without return or parameter hints."""
     with_class = rng.random() < 0.35
@@ -1424,7 +1561,18 @@ def main() -> int:
     tally: dict[str, int] = {}
     with tempfile.TemporaryDirectory() as tmp:
         sources = [
-            rng.choice((module_of, class_of, object_module_of, enum_module_of, dataclass_module_of, match_module_of, helper_module_of))(rng)
+            rng.choice(
+                (
+                    module_of,
+                    class_of,
+                    object_module_of,
+                    enum_module_of,
+                    dataclass_module_of,
+                    match_module_of,
+                    helper_module_of,
+                    namedtuple_module_of,
+                )
+            )(rng)
             for _ in range(args.runs)
         ]
         paths = [Path(tmp) / str(i) / "model.py" for i in range(args.runs)]

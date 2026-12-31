@@ -55,7 +55,7 @@ pub struct Translation {
     pub variables: Vec<(String, String, Type)>,
     /// Each model value's TLA⁺ name and Python value.
     pub model_values: Vec<(String, Value)>,
-    /// Plain data-only `@dataclass` definitions in scope for formatting.
+    /// Plain data-only `@dataclass` and `NamedTuple` definitions in scope for formatting.
     pub records: Vec<tanny_frontend::RecordDef>,
     /// Each action the model selects: its operator name and Python name.
     /// `Step_name` is its steps, quantified over its parameters' domains.
@@ -141,7 +141,10 @@ pub(crate) fn tla_value(v: &Value) -> String {
         Value::Dict(kvs) => {
             format!("({})", kvs.iter().map(|(k, v)| format!("{} :> {}", tla_value(k), tla_value(v))).collect::<Vec<_>>().join(" @@ "))
         }
-        Value::Record { name, fields } => {
+        Value::Record { is_tuple: true, fields, .. } => {
+            format!("<<{}>>", fields.iter().map(|(_, v)| tla_value(v)).collect::<Vec<_>>().join(", "))
+        }
+        Value::Record { is_tuple: false, name, fields } => {
             let mut parts = vec![format!("t__ |-> \"{name}\"")];
             for (k, v) in fields {
                 parts.push(format!("f_{k} |-> {}", tla_value(v)));
@@ -1093,7 +1096,10 @@ impl<'p> T<'p> {
                 format!("UNION {{[{ks} -> {}] : {ks} \\in SUBSET {}}}", self.type_set(v, used)?, self.type_set(k, used)?)
             }
             Type::Seq { .. } | Type::Values(_) => return Err(("unsupported", "a sequence's length has no bound".into())),
-            Type::Record(_) => return Err(("unsupported", "a dataclass has no finite domain here".into())),
+            Type::Record(name) => {
+                let kind = if self.program.records.iter().any(|(_, r)| &r.name == name && r.is_tuple) { "NamedTuple" } else { "dataclass" };
+                return Err(("unsupported", format!("a {kind} has no finite domain here")));
+            }
         })
     }
 
