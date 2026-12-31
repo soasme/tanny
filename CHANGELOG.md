@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `tanny check --plain` checks `_` helpers without type hints, inferring their types at each call ([#33](https://github.com/soasme/tanny/issues/33)).
+
 ## 0.15.3
 
 - `tanny check --plain` checks `match`/`case`: value, singleton, capture, OR, sequence and mapping patterns, with guards; class patterns are `unsupported` ([#33](https://github.com/soasme/tanny/issues/33)).
