@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.15.3
 
 - `tanny check --plain` checks `match`/`case`: value, singleton, capture, OR, sequence and mapping patterns, with guards; class patterns are `unsupported` ([#33](https://github.com/soasme/tanny/issues/33)).
 
