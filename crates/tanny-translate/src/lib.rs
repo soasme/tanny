@@ -280,15 +280,19 @@ impl<'p> T<'p> {
         self.helpers.borrow_mut().push(text);
     }
 
-    /// The helpers and marks made so far, to go back to with `rollback`.
-    pub(crate) fn checkpoint(&self) -> (usize, usize) {
-        (self.helpers.borrow().len(), self.marks.as_ref().map_or(0, |m| m.borrow().len()))
+    /// The helpers, marks and specializations made so far, to go back to
+    /// with `rollback`.
+    pub(crate) fn checkpoint(&self) -> (usize, usize, usize) {
+        let marks = self.marks.as_ref().map_or(0, |m| m.borrow().len());
+        (self.helpers.borrow().len(), marks, self.specialized.borrow().len())
     }
 
     /// Drop the helpers and marks made since `checkpoint`: a translation
     /// thrown away leaves nothing behind.
-    pub(crate) fn rollback(&self, (helpers, marks): (usize, usize)) {
+    pub(crate) fn rollback(&self, (helpers, marks, specialized): (usize, usize, usize)) {
         self.helpers.borrow_mut().truncate(helpers);
+        // a specialization is a helper: forgotten with it, it is made again
+        self.specialized.borrow_mut().truncate(specialized);
         if let Some(m) = &self.marks {
             m.borrow_mut().truncate(marks);
         }
@@ -306,6 +310,7 @@ impl<'p> T<'p> {
         }
         let (helpers, functions, errors) =
             (self.helpers.borrow().len(), self.functions.borrow().len(), self.function_errors.borrow().len());
+        let specialized = self.specialized.borrow().len();
         self.need_function(f);
         let why = self
             .function_errors
@@ -314,6 +319,7 @@ impl<'p> T<'p> {
             .map(|Error::User { loc, message, .. }| format!("{}:{}: {message}", loc.path.display(), loc.line));
         if why.is_some() {
             self.helpers.borrow_mut().truncate(helpers);
+            self.specialized.borrow_mut().truncate(specialized);
             self.functions.borrow_mut().truncate(functions);
             self.function_errors.borrow_mut().truncate(errors);
         }
