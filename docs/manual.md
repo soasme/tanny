@@ -85,7 +85,7 @@ Python is read from source with Ruff's parser. TypeScript is read by Temporal Ty
 | --- | --- | --- |
 | `check`: verdicts, `--json`, `--quiet`, `--model`, `--workers`, `--simulate`, `--itf`, `--strict`, `--trace`, `--timeout`, `--memory` | yes | yes |
 | `check --inductive` | yes | no: `ERROR unsupported`, as a model of a document gives domains by parameter, not by type |
-| `check --plain` | yes | no: the file is checked as a TypeScript specification, never as plain code |
+| `check --plain` | yes | yes: [what it reads](plain.md#typescript) |
 | `check --root`, `root` of `[tool.tanny]` | yes | no: TypeScript's compiler finds imports |
 | `translate`, `translate --json` | yes | yes |
 | `mutate` of a file | yes | yes |
@@ -721,8 +721,9 @@ first, as without `--inductive`.
 #### Plain code
 
 `tanny check --plain FILE` checks a Python module that imports nothing from
-Temporal Typing, `[experimental]`. It reads Python only: a `.ts` file is checked
-as a TypeScript specification, and the flag has no effect on it:
+Temporal Typing, `[experimental]`. It reads a `.ts` module the same way, as
+[TypeScript](plain.md#typescript) says, and refuses one that imports
+`temporal-typing`; a directory gives its Python files only:
 
 ```python file=specs/take.py
 free = 2
@@ -742,6 +743,24 @@ tanny check --plain specs/take.py
 
 ```text
 PASS specs/take.py::take  3 states
+```
+
+```ts file=specs/take.ts
+let free = 2;
+
+export function take() {
+  if (free === 0) return;
+  free -= 1;
+  if (free < 0) throw new Error("free is negative");
+}
+```
+
+```sh
+tanny check --plain specs/take.ts
+```
+
+```text
+PASS specs/take.ts::take  3 states
 ```
 
 The module's values that can change are the state, and its public functions
