@@ -45,13 +45,70 @@ one at a time, in any order, with any arguments of their domains, forever.
 | Constant | A module-level value that cannot change and that nothing rebinds. |
 | Initial state | The values the module binds, one state. |
 | Action | Every public module-level function. One that uses no state and whose hints give no values to call it with is not checked, with the warning `not-checked`. A name starting with `_` is a pure helper, which may not use module state; omitted return or parameter type hints are inferred at each call site (recursive helpers need a return hint). |
-| Parameters | Every value of the hint: `bool`, `Literal[...]`, and unions of them with `None`. Another type, `int` among them, is `ERROR missing-domain`. |
+| Parameters | Every value of the hint: `bool`, `Literal[...]`, and unions of them with `None`. With no such hint, the values of the guard that opens a module function (below). With neither, `ERROR missing-domain`, which names the parameter. |
 | Types | From the initial value; a hint, `owner: str \| None = None`, says more. A `None`, or an empty collection, with no hint is an error. |
 | Step | What a call does. A call that changes no state is not a step: the early return of a guard. |
 | Failure | A reachable call that fails an `assert` or raises: `FAIL assertion`, with the calls that lead to it. |
 
 Deadlock is not checked, as a program that has nothing left to do is not
 wrong.
+
+## Values from a guard
+
+A module function whose first statement (after a docstring and `global`
+lines) is `if who not in USERS: return` needs no `Literal` hint: a call with
+a value outside `USERS` returns at once, so it is no step, and `who` takes
+each value of `USERS`. `USERS` is a tuple, list or set of ints or of strings, written out or bound once by the module and
+never written by a function; one a function writes is state, so it gives no domain and the error names the write. The test may be an
+`or` that starts with `who not in USERS`; `and`, an `else`, or any other
+statement before the guard gives no domain. The hint, if any, is `int` or
+`str`. A class's methods still need their hints.
+
+```python
+USERS = ("a", "b", "c")
+free = 2
+held: set[str] = set()
+
+
+def take(who):
+    global free
+    if who not in USERS or free == 0 or who in held:
+        return
+    held.add(who)
+    free -= 1
+```
+
+`--inferred` shows what was read, before each verdict, and where each
+domain comes from: a hint is the user's bound, a guard is inferred.
+
+```text
+$ tanny check --plain --inferred pool.py
+pool.py::pool infers
+  constant USERS = ('a', 'b', 'c')
+  state free = 2
+  state held = set()
+  action take(who) at line 6
+    who in {'a', 'b', 'c'}, from the guard at line 8
+    guard line 8: return if who not in USERS or free == 0 or who in held
+    update line 10: held.add(who)
+    update line 11: free -= 1
+PASS pool.py::pool  7 states; take.who ∈ {'a', 'b', 'c'}
+```
+
+A parameter with no such domain is refused, so that no value is guessed:
+
+```python
+total = 0
+
+
+def add(n: int):
+    global total
+    total += n
+```
+
+```text
+ERROR add.py::add  missing-domain: add.py:4: add.n has no domain: int has no values to call with. Hint it as n: Literal[1, 2], or begin add with `if n not in (1, 2): return`
+```
 
 A `raise` is a failure here, unlike in Temporal Typing, where it disables
 an action: a plain program's writes before a `raise` stay, and Python code

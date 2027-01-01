@@ -13,6 +13,7 @@ use ruff_text_size::{Ranged, TextRange};
 use super::{MUTATORS, Reader, docstring_dropped, is_main, type_domain};
 use crate::ir::*;
 
+mod domain;
 mod properties;
 
 /// What a function does with names, not counting what it defines inside.
@@ -26,6 +27,8 @@ struct Uses {
     assigned: BTreeSet<String>,
     /// Names changed in place, as `x` of `x[k] = v` and `x.add(v)`.
     changed: BTreeSet<String>,
+    /// Where each of those names, and `global` ones, is first written.
+    writes: BTreeMap<String, TextRange>,
     /// Names bound by a comprehension or a lambda.
     inner: BTreeSet<String>,
     /// Names bound by a `match`/`case` pattern.
@@ -62,6 +65,7 @@ impl Uses {
             Expr::Subscript(s) => self.root(&s.value),
             Expr::Name(n) => {
                 self.changed.insert(n.id.to_string());
+                self.writes.entry(n.id.to_string()).or_insert(n.range);
             }
             _ => {}
         }
@@ -74,6 +78,7 @@ impl Uses {
             Expr::Starred(s) => self.target(&s.value),
             Expr::Name(n) => {
                 self.assigned.insert(n.id.to_string());
+                self.writes.entry(n.id.to_string()).or_insert(n.range);
             }
             e => self.root(e),
         }
@@ -83,7 +88,12 @@ impl Uses {
 impl<'a> Visitor<'a> for Uses {
     fn visit_stmt(&mut self, s: &'a Stmt) {
         match s {
-            Stmt::Global(g) => self.global.extend(g.names.iter().map(|n| n.id.to_string())),
+            Stmt::Global(g) => {
+                for n in &g.names {
+                    self.global.insert(n.id.to_string());
+                    self.writes.entry(n.id.to_string()).or_insert(n.range);
+                }
+            }
             Stmt::Assign(a) => a.targets.iter().for_each(|t| self.target(t)),
             Stmt::AugAssign(a) => self.target(&a.target),
             Stmt::AnnAssign(a) => self.target(&a.target),
@@ -1639,7 +1649,29 @@ impl Reader {
         self.callable_params(file, d, false)
     }
 
-    /// Lower the parameter list of a public plain action (skipping `self` for methods).
+    /// The values of `p`, a parameter of `d`, that its opening guard leaves, with the guard's place:
+    /// all ints or all strings, as the guard's collection writes them.
+    fn guarded_domain(
+        &self,
+        file: usize,
+        d: &ast::StmtFunctionDef,
+        p: &str,
+        constants: &BTreeMap<&str, &Expr>,
+    ) -> Option<(Vec<Value>, Type, Loc)> {
+        let (guard, set) = domain::opening_guard(d, p)?;
+        let mut values = domain::items(set, constants)?.iter().map(|e| self.value(file, e).ok()).collect::<Option<Vec<_>>>()?;
+        values.sort();
+        values.dedup();
+        let ty = match values.first()? {
+            Value::Int(_) if values.iter().all(|v| matches!(v, Value::Int(_))) => Type::Int,
+            Value::Str(_) if values.iter().all(|v| matches!(v, Value::Str(_))) => Type::Str,
+            _ => return None,
+        };
+        Some((values, ty, self.loc(file, guard.range.start())))
+    }
+
+    /// Lower the parameter list of a public plain action (skipping `self` for methods). A
+    /// module function's parameter with no values from its hint may take them from its opening guard.
     #[allow(clippy::too_many_arguments)]
     fn action_params(
         &mut self,
@@ -1647,7 +1679,10 @@ impl Reader {
         owner: &str,
         d: &ast::StmtFunctionDef,
         method: bool,
+        constants: &BTreeMap<&str, &Expr>,
+        written_at: &BTreeMap<String, Loc>,
         domains: &mut Vec<(String, Vec<Value>)>,
+        guarded: &mut Vec<(String, Loc)>,
         refusals: &mut Vec<(TextRange, &'static str, String)>,
     ) -> Vec<Param> {
         let action = d.name.id.as_str();
@@ -1656,30 +1691,51 @@ impl Reader {
         for p in d.parameters.iter_non_variadic_params().skip(usize::from(method)) {
             let param = p.parameter.name.id.to_string();
             let at = p.parameter.range;
+            let key = format!("{owner}.{action}.{param}");
             if p.default.is_some() {
                 refusals.push((at, "unsupported", format!("{action}: an action's parameter has no default")));
             }
-            let Some(ann) = p.parameter.annotation.as_deref() else {
-                let message = format!("{action}.{param} has no type hint: say its values, as {param}: Literal[1, 2]");
-                refusals.push((at, "missing-domain", message));
-                continue;
-            };
-            let ty = match self.ty(file, ann) {
-                Ok(ty) => ty,
-                Err(m) => {
+            let hint = p.parameter.annotation.as_deref();
+            let ty = match hint.map(|a| self.ty(file, a)) {
+                Some(Err(m)) => {
                     refusals.push((at, "unsupported", format!("{action}.{param}: {m}")));
                     continue;
                 }
+                ty => ty.and_then(Result::ok),
             };
-            match type_domain(&ty, &enum_domains, &mut Vec::new()) {
-                Ok(values) if !values.is_empty() => domains.push((format!("{owner}.{action}.{param}"), values)),
+            let written = hint.map_or_else(String::new, |a| self.files[file].source[a.range()].to_string());
+            match ty.as_ref().map(|t| type_domain(t, &enum_domains, &mut Vec::new())) {
+                Some(Ok(values)) if !values.is_empty() => {
+                    domains.push((key, values));
+                    params.push(Param { name: param, ty: widened(ty.expect("a type")), written });
+                    continue;
+                }
+                _ => {}
+            }
+            let guard = if method { None } else { self.guarded_domain(file, d, &param, constants) };
+            match guard {
+                Some((values, guard_ty, loc)) if ty.as_ref().is_none_or(|t| *t == guard_ty) => {
+                    domains.push((key.clone(), values));
+                    guarded.push((key, loc));
+                    params.push(Param { name: param, ty: guard_ty, written });
+                }
                 _ => {
-                    let message = format!("{action}.{param}: only bool, Enum, Literal and unions of them with None give the values");
+                    let state_guard = domain::opening_guard(d, &param).and_then(|(_, set)| match set {
+                        Expr::Name(n) => Some((n.id.as_str(), written_at.get(n.id.as_str())?)),
+                        _ => None,
+                    });
+                    let why = match (&ty, state_guard) {
+                        (_, Some((n, at))) => format!("{n} in its guard is state, written at {}:{}", at.path.display(), at.line),
+                        (Some(_), _) => format!("{written} has no values to call with"),
+                        (None, _) => "it has no hint and no opening guard".into(),
+                    };
+                    let message = format!(
+                        "{action}.{param} has no domain: {why}. Hint it as {param}: Literal[1, 2], \
+                         or begin {action} with `if {param} not in (1, 2): return`"
+                    );
                     refusals.push((at, "missing-domain", message));
                 }
             }
-            let written = self.files[file].source[ann.range()].to_string();
-            params.push(Param { name: param, ty: widened(ty), written });
         }
         params
     }
@@ -2174,7 +2230,17 @@ impl Reader {
             if !public_actions.contains(&mname) {
                 continue;
             }
-            let params = self.action_params(file, &cls_name, d, true, &mut domains, &mut standalone_refusals);
+            let params = self.action_params(
+                file,
+                &cls_name,
+                d,
+                true,
+                &BTreeMap::new(),
+                &BTreeMap::new(),
+                &mut domains,
+                &mut Vec::new(),
+                &mut standalone_refusals,
+            );
             let returns = match d.returns.as_deref() {
                 Some(r) => self.ty(file, r).unwrap_or(Type::Var("_".into())),
                 None => Type::Var("_".into()),
@@ -2252,6 +2318,7 @@ impl Reader {
             constants: cls.model_consts.clone(),
             symmetry: Vec::new(),
             domains: cls.domains.clone(),
+            guarded: Vec::new(),
             types: self.enum_domains(file),
             state_constraint: None,
             action_constraint: None,
@@ -2370,6 +2437,7 @@ impl Reader {
             d.parameters.iter().any(|p| p.name().as_str() == n) || (u.assigned.contains(n) && !u.global.contains(n))
         };
         let mut state = BTreeSet::new();
+        let mut written_at: BTreeMap<String, Loc> = BTreeMap::new();
         for (d, u) in &uses {
             for (range, why) in &u.hidden {
                 refusals.push((*range, "unsupported", format!("{}: {why}", d.name.id)));
@@ -2385,6 +2453,7 @@ impl Reader {
                 }
                 if names.contains(n) {
                     state.insert(n.clone());
+                    written_at.entry(n.clone()).or_insert_with(|| self.loc(file, u.writes[n].start()));
                 } else if obj_names.contains(n) {
                     if u.global.contains(n) || u.assigned.contains(n) {
                         refusals.push((d.name.range, "unsupported", format!("{}: cannot rebind module object {n}", d.name.id)));
@@ -2641,6 +2710,10 @@ impl Reader {
         }
 
         let mut domains = Vec::new();
+        let mut guarded = Vec::new();
+        // a list or set no function writes is a constant, though reading it makes it state
+        let constants: BTreeMap<&str, &Expr> =
+            bound.iter().filter(|b| !written_at.contains_key(&b.0)).map(|b| (b.0.as_str(), b.2)).collect();
         let mut inline_counter = 0usize;
         for (i, (d, u)) in uses.iter().enumerate() {
             let action = d.name.id.to_string();
@@ -2709,7 +2782,7 @@ impl Reader {
                 refusals.push((d.name.range, "unsupported", message));
                 continue;
             }
-            let params = self.action_params(file, &name, d, false, &mut domains, &mut refusals);
+            let params = self.action_params(file, &name, d, false, &constants, &written_at, &mut domains, &mut guarded, &mut refusals);
             let returns = match d.returns.as_deref() {
                 Some(r) => self.ty(file, r).unwrap_or(Type::Var("_".into())),
                 None => Type::Var("_".into()),
@@ -2835,6 +2908,7 @@ impl Reader {
             constants: model_consts,
             symmetry: Vec::new(),
             domains,
+            guarded,
             types: self.enum_domains(file),
             state_constraint: None,
             action_constraint: None,

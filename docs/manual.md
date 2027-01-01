@@ -477,7 +477,10 @@ own is the fairness they assume. The block never runs.
   hint). Helpers with keyword-only parameters, defaults, `*args`/`**kwargs`,
   or decorators are refused.
 - An action's parameters take every value of their hint: `bool`, `Literal`,
-  and unions of them with `None`.
+  and unions of them with `None`; or, of a module function, the values its
+  opening guard `if p not in C: return` leaves ([plain.md](plain.md)).
+  `--inferred` shows what was read: state, initial values, each action's
+  domains, guards and updates, with their lines.
 - A plain class (no base other than `object`) is checked as its own model:
   attributes set in `__init__(self)` are state, immutable class attributes
   are constants, public methods are actions, and private `_` methods are pure
@@ -1197,6 +1200,7 @@ These are:
 - `tanny check --trace`
 - `tanny check --inductive`
 - `tanny check --plain`
+- `tanny check --inferred`
 - `tanny check --timeout`
 - `tanny check --memory`
 - `tanny mutate`

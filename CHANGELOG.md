@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `tanny check --plain` takes a parameter's values from the guard that opens its function, and `--inferred` shows the state, domains, guards and updates it read ([#33](https://github.com/soasme/tanny/issues/33)).
 - `tanny check --plain` checks `_` helpers without type hints, inferring their types at each call ([#33](https://github.com/soasme/tanny/issues/33)).
 
 ## 0.15.3
