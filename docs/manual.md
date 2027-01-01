@@ -101,7 +101,56 @@ Every other field and exit code is the same.
 
 Check every `Model(...)` found in the supplied Python files and directories, TypeScript files and directories, and Temporal IR documents (`.json`). Tanny reads a `.ts` file with Temporal Typing's TypeScript front-end, which type-checks it with TypeScript's compiler and writes it as a Temporal IR document. Tanny runs the command `TANNY_TYPESCRIPT` names; without it, the `node_modules/.bin/temporal-typing` in the nearest directory above the file that has one, else the `temporal-typing` command on `PATH`. That command is the project's own code, as its `npm` dependencies are: check a TypeScript file only in a checkout you would run `npm install` in. A directory gives its Python files, and its TypeScript files that import from `temporal-typing`; hidden directories and `node_modules` are not searched.
 
-Save Temporal Typing's hour clock as `specs/hour_clock.ts` in a project that has run `npm install temporal-typing`, and check it:
+Save Temporal Typing's hour clock in a project that has run `npm install temporal-typing` (for TypeScript), and check it:
+
+```python file=specs/hour_clock.py
+from dataclasses import dataclass
+from typing import Annotated
+
+from temporal_typing import Action, Init, Invariant, Model, State, prime, spec
+
+
+@spec(
+    init=Init(lambda s: s.hr in range(1, 13)),
+    type_ok=Invariant(lambda s: s.hr in range(1, 13)),
+)
+@dataclass
+class HourClock:
+    hr: State[int]
+
+    def tick(self) -> Annotated[None, Action(lambda s: prime(s.hr) == (s.hr + 1 if s.hr != 12 else 1))]:
+        self.hr = self.hr + 1 if self.hr != 12 else 1
+
+
+hour_clock_model = Model(HourClock)
+```
+
+```sh
+tanny check specs/hour_clock.py
+```
+
+```text
+PASS specs/hour_clock.py::hour_clock_model  12 states
+```
+
+```ts file=specs/hour_clock.ts
+import { action, init, invariant, Model, prime, range, spec, type State } from "temporal-typing";
+
+@spec({
+  init: init((s: HourClock) => range(1, 13).includes(s.hr)),
+  typeOk: invariant((s: HourClock) => 1 <= s.hr && s.hr <= 12),
+})
+export class HourClock {
+  hr!: State<number>;
+
+  @action((s: HourClock) => prime(s.hr) === (s.hr !== 12 ? s.hr + 1 : 1))
+  tick(): void {
+    this.hr = this.hr !== 12 ? this.hr + 1 : 1;
+  }
+}
+
+export const hourClockModel = new Model(HourClock);
+```
 
 ```sh
 tanny check specs/hour_clock.ts
@@ -110,6 +159,8 @@ tanny check specs/hour_clock.ts
 ```text
 PASS specs/hour_clock.ts::hourClockModel  12 states
 ```
+
+The command line:
 
 ```sh
 tanny check [OPTIONS] <PATHS>...
@@ -165,25 +216,202 @@ tanny check -m implModel --workers 4 specs/die_hard.ts
 tanny check --simulate 10000 --depth 50 specs/
 ```
 
-A TypeScript `FAIL` reads as its Python one does, in TypeScript's names (`specs/die_hard.ts` is Temporal Typing's `typescript/examples/die_hard.ts`):
+A `FAIL` prints the trace that reaches the violation, in the file's language and names (these are Temporal Typing's `examples/die_hard.py` and `typescript/examples/die_hard.ts`):
+
+```python file=specs/die_hard.py
+from dataclasses import dataclass
+from typing import Annotated, Protocol
+
+from temporal_typing import Action, Init, Invariant, Model, State, prime, spec
+
+
+@spec(
+    init=Init(lambda s: s.small == 0 and s.big == 0),
+    type_ok=Invariant(lambda s: 0 <= s.small <= 3 and 0 <= s.big <= 5),
+    not_solved=Invariant(lambda s: s.big != 4),
+)
+class DieHardSpec(Protocol):
+    small: State[int]
+    big: State[int]
+
+    def fill_small(self) -> Annotated[None, Action(lambda s: prime(s.small) == 3)]: ...
+
+    def fill_big(self) -> Annotated[None, Action(lambda s: prime(s.big) == 5)]: ...
+
+    def empty_small(self) -> Annotated[None, Action(lambda s: prime(s.small) == 0)]: ...
+
+    def empty_big(self) -> Annotated[None, Action(lambda s: prime(s.big) == 0)]: ...
+
+    def pour_small_to_big(
+        self,
+    ) -> Annotated[
+        None,
+        Action(lambda s: prime(s.small) == s.small - min(s.small, 5 - s.big) and prime(s.big) == s.big + min(s.small, 5 - s.big)),
+    ]: ...
+
+    def pour_big_to_small(
+        self,
+    ) -> Annotated[
+        None,
+        Action(lambda s: prime(s.big) == s.big - min(s.big, 3 - s.small) and prime(s.small) == s.small + min(s.big, 3 - s.small)),
+    ]: ...
+
+
+@spec(
+    type_ok=Invariant(lambda s: 0 <= s.small <= 3 and 0 <= s.big <= 5),
+    not_solved=Invariant(lambda s: s.big != 4),
+)
+@dataclass
+class DieHard:
+    small: State[int] = 0
+    big: State[int] = 0
+
+    def fill_small(self) -> Annotated[None, Action()]:
+        self.small = 3
+
+    def fill_big(self) -> Annotated[None, Action()]:
+        self.big = 5
+
+    def empty_small(self) -> Annotated[None, Action()]:
+        self.small = 0
+
+    def empty_big(self) -> Annotated[None, Action()]:
+        self.big = 0
+
+    def pour_small_to_big(self) -> Annotated[None, Action()]:
+        poured = min(self.small, 5 - self.big)
+        self.small -= poured
+        self.big += poured
+
+    def pour_big_to_small(self) -> Annotated[None, Action()]:
+        poured = min(self.big, 3 - self.small)
+        self.big -= poured
+        self.small += poured
+
+
+spec_model = Model(DieHardSpec)
+impl_model = Model(DieHard)
+```
+
+```sh
+tanny check -m impl_model specs/die_hard.py
+```
 
 ```text
-$ tanny check -m implModel specs/die_hard.ts
-FAIL specs/die_hard.ts::implModel  invariant notSolved at specs/die_hard.ts:52
+FAIL specs/die_hard.py::impl_model  invariant not_solved at specs/die_hard.py:41
     1. init: small=0, big=0
-    2. fillBig() at specs/die_hard.ts:64: small=0, big=5
-    3. pourBigToSmall() at specs/die_hard.ts:86: small=3, big=2
-    4. emptySmall() at specs/die_hard.ts:69: small=0, big=2
-    5. pourBigToSmall() at specs/die_hard.ts:86: small=2, big=0
-    6. fillBig() at specs/die_hard.ts:64: small=2, big=5
-    7. pourBigToSmall() at specs/die_hard.ts:86: small=3, big=4
+    2. fill_big() at specs/die_hard.py:51: small=0, big=5
+    3. pour_big_to_small() at specs/die_hard.py:65: small=3, big=2
+    4. empty_small() at specs/die_hard.py:54: small=0, big=2
+    5. pour_big_to_small() at specs/die_hard.py:65: small=2, big=0
+    6. fill_big() at specs/die_hard.py:51: small=2, big=5
+    7. pour_big_to_small() at specs/die_hard.py:65: small=3, big=4
+```
+
+```ts file=specs/die_hard.ts
+import { action, init, invariant, Model, prime, spec, type State } from "temporal-typing";
+
+@spec({
+  init: init((s: DieHardSpec) => s.small === 0 && s.big === 0),
+  typeOk: invariant((s: DieHardSpec) => 0 <= s.small && s.small <= 3 && 0 <= s.big && s.big <= 5),
+  notSolved: invariant((s: DieHardSpec) => s.big !== 4),
+})
+export abstract class DieHardSpec {
+  small!: State<number>;
+  big!: State<number>;
+
+  @action((s: DieHardSpec) => prime(s.small) === 3)
+  fillSmall!: () => void;
+
+  @action((s: DieHardSpec) => prime(s.big) === 5)
+  fillBig!: () => void;
+
+  @action((s: DieHardSpec) => prime(s.small) === 0)
+  emptySmall!: () => void;
+
+  @action((s: DieHardSpec) => prime(s.big) === 0)
+  emptyBig!: () => void;
+
+  @action(
+    (s: DieHardSpec) =>
+      prime(s.small) === s.small - Math.min(s.small, 5 - s.big) && prime(s.big) === s.big + Math.min(s.small, 5 - s.big),
+  )
+  pourSmallToBig!: () => void;
+
+  @action(
+    (s: DieHardSpec) =>
+      prime(s.big) === s.big - Math.min(s.big, 3 - s.small) && prime(s.small) === s.small + Math.min(s.big, 3 - s.small),
+  )
+  pourBigToSmall!: () => void;
+}
+
+@spec({
+  typeOk: invariant((s: DieHard) => 0 <= s.small && s.small <= 3 && 0 <= s.big && s.big <= 5),
+  notSolved: invariant((s: DieHard) => s.big !== 4),
+})
+export class DieHard {
+  small: State<number> = 0;
+  big: State<number> = 0;
+
+  @action()
+  fillSmall(): void {
+    this.small = 3;
+  }
+
+  @action()
+  fillBig(): void {
+    this.big = 5;
+  }
+
+  @action()
+  emptySmall(): void {
+    this.small = 0;
+  }
+
+  @action()
+  emptyBig(): void {
+    this.big = 0;
+  }
+
+  @action()
+  pourSmallToBig(): void {
+    const poured = Math.min(this.small, 5 - this.big);
+    this.small -= poured;
+    this.big += poured;
+  }
+
+  @action()
+  pourBigToSmall(): void {
+    const poured = Math.min(this.big, 3 - this.small);
+    this.big -= poured;
+    this.small += poured;
+  }
+}
+
+export const specModel = new Model(DieHardSpec);
+export const implModel = new Model(DieHard);
+```
+
+```sh
+tanny check -m implModel specs/die_hard.ts
+```
+
+```text
+FAIL specs/die_hard.ts::implModel  invariant notSolved at specs/die_hard.ts:39
+    1. init: small=0, big=0
+    2. fillBig() at specs/die_hard.ts:51: small=0, big=5
+    3. pourBigToSmall() at specs/die_hard.ts:73: small=3, big=2
+    4. emptySmall() at specs/die_hard.ts:56: small=0, big=2
+    5. pourBigToSmall() at specs/die_hard.ts:73: small=2, big=0
+    6. fillBig() at specs/die_hard.ts:51: small=2, big=5
+    7. pourBigToSmall() at specs/die_hard.ts:73: small=3, big=4
 ```
 
 #### Strict answers
 
 Tanny checks with [Manyan](https://github.com/soasme/manyan), whose answers by default are those of TLC and SANY, so that a model means what it means to the TLA⁺ tools. Where TLC's answer is not what TLA⁺ defines, `--strict` asks for TLA⁺'s, as Manyan's reference semantics, `manyan-sem`, decides it: Manyan's manual lists each difference under "TLA⁺ or TLC: -strict". One that matters to a Python model is the size of an integer. TLC holds integers up to 2**31 - 1 and stops with an overflow error past it, which Tanny reports as `ERROR unsupported`; with `--strict`, integers go on to 480 bits, past which is the same error. This model's `n` starts two below TLC's largest integer and grows by one, and `--strict` checks it:
 
-```python
+```python file=specs/strict.py
 from dataclasses import dataclass
 from typing import Annotated
 
@@ -203,8 +431,51 @@ model = Model(Grower, check_deadlock=False, state_constraint=lambda s: s.n < 2**
 ```
 
 ```sh
-tanny check tests/regress/strict.py           # ERROR unsupported: an integer past what TLA⁺ holds: manyan ... Overflow when computing 2^31
-tanny check --strict tests/regress/strict.py  # PASS tests/regress/strict.py::model  4 states; bounded by state_constraint
+tanny check specs/strict.py
+```
+
+```text
+ERROR specs/strict.py::model  unsupported: an integer past what TLA⁺ holds: manyan version 0.35.2 Error: Overflow when computing 2^31 Error: The error occurred when TLC was evaluating the nested expressions at the following positions:
+```
+
+```sh
+tanny check --strict specs/strict.py
+```
+
+```text
+PASS specs/strict.py::model  4 states; bounded by state_constraint
+```
+
+```ts file=specs/strict.ts
+import { action, invariant, Model, spec, type State } from "temporal-typing";
+
+@spec({ positive: invariant((s: Grower) => s.n > 0) })
+export class Grower {
+  n: State<number> = 2147483646;
+
+  @action()
+  grow(): void {
+    this.n = this.n + 1;
+  }
+}
+
+export const model = new Model(Grower, { checkDeadlock: false, stateConstraint: (s: Grower) => s.n < 2147483650 });
+```
+
+```sh
+tanny check specs/strict.ts
+```
+
+```text
+ERROR specs/strict.ts::model  unsupported: an integer past what TLA⁺ holds: manyan version 0.35.2 Error: TLC can't handle a number this big. 2147483650
+```
+
+```sh
+tanny check --strict specs/strict.ts
+```
+
+```text
+PASS specs/strict.ts::model  4 states; bounded by state_constraint
 ```
 
 `--strict` changes only what Manyan answers; Tanny's translation of the model is the same. A `PASS` under it is the answer TLA⁺ gives, which TLC may not.
@@ -358,7 +629,13 @@ the order the specification declares them, and from each state where they
 all hold takes every step of every action, which must leave each invariant
 holding.
 
-```python
+```python file=specs/flip.py
+from dataclasses import dataclass
+from typing import Annotated
+
+from temporal_typing import Action, Invariant, Model, State, spec
+
+
 @spec(
     non_negative=Invariant(lambda s: s.x >= 0),
     zero_or_two=Invariant(lambda s: s.x in (0, 2)),
@@ -375,13 +652,18 @@ inductive = Model(Flip, invariants=["zero_or_two"], domains={int: range(-1, 4)})
 not_inductive = Model(Flip, invariants=["non_negative"], domains={int: range(-1, 4)})
 ```
 
-```text
-$ tanny check --inductive -m inductive -m not_inductive tests/regress/inductive.py
-PASS tests/regress/inductive.py::inductive  inductive within int ∈ -1..3; 2 states
-FAIL tests/regress/inductive.py::not_inductive  induction non_negative at tests/regress/inductive.py:29: not inductive within int ∈ -1..3: a step from a state of the domains where the invariants hold breaks it
-    1. in the domains: x=3
-    2. flip() at tests/regress/inductive.py:37: x=-1
+```sh
+tanny check --inductive specs/flip.py
 ```
+
+```text
+PASS specs/flip.py::inductive  inductive within int ∈ -1..3; 2 states
+FAIL specs/flip.py::not_inductive  induction non_negative at specs/flip.py:8: not inductive within int ∈ -1..3: a step from a state of the domains where the invariants hold breaks it
+    1. in the domains: x=3
+    2. flip() at specs/flip.py:15: x=-1
+```
+
+`--inductive` reads Python only: a TypeScript model is `ERROR unsupported`.
 
 `x` is only ever 0 or 2, so `tanny check` passes both models, but
 `non_negative` is not inductive: from `x=3`, a state where it holds, `flip`
@@ -442,7 +724,7 @@ first, as without `--inductive`.
 Temporal Typing, `[experimental]`. It reads Python only: a `.ts` file is checked
 as a TypeScript specification, and the flag has no effect on it:
 
-```python
+```python file=specs/take.py
 free = 2
 
 
@@ -452,6 +734,14 @@ def take():
         return
     free -= 1
     assert free >= 0
+```
+
+```sh
+tanny check --plain specs/take.py
+```
+
+```text
+PASS specs/take.py::take  3 states
 ```
 
 The module's values that can change are the state, and its public functions
@@ -540,8 +830,66 @@ tanny translate [--root <DIR>] <PATH> <MODEL>
 
 Note that the emitted `Main.tla` of a Python file extends the built-in `Py` prelude module (`crates/tanny-translate/src/Py.tla`), which defines Python-compatible operators (`PyDiv`, `PyMod`, `PyIx`, `PySlice`, etc.). That of a TypeScript file extends `Ir` (`crates/tanny-ir/src/Ir.tla`), which defines the operators of the Temporal IR (`IrIn`, `IrDivFloor`, `IrAt`, etc.).
 
+The first lines of the hour clock's TLA⁺:
+
+```python file=specs/hour_clock.py
+from dataclasses import dataclass
+from typing import Annotated
+
+from temporal_typing import Action, Init, Invariant, Model, State, prime, spec
+
+
+@spec(
+    init=Init(lambda s: s.hr in range(1, 13)),
+    type_ok=Invariant(lambda s: s.hr in range(1, 13)),
+)
+@dataclass
+class HourClock:
+    hr: State[int]
+
+    def tick(self) -> Annotated[None, Action(lambda s: prime(s.hr) == (s.hr + 1 if s.hr != 12 else 1))]:
+        self.hr = self.hr + 1 if self.hr != 12 else 1
+
+
+hour_clock_model = Model(HourClock)
+```
+
 ```sh
-tanny translate specs/hour_clock.ts hourClockModel
+tanny translate specs/hour_clock.py hour_clock_model | head -8
+```
+
+```text
+\* Main.tla
+---- MODULE Main ----
+EXTENDS Integers, Sequences, FiniteSets, TLC, Py
+VARIABLES v_hr
+vars == <<v_hr>>
+Cur == [s_hr |-> v_hr]
+Run_tick == LET st0 == [s_hr |-> v_hr, o |-> "go", ret |-> None, line |-> 0] IN LET st1 == [st0 EXCEPT !.s_hr = (IF (st0.s_hr # 12) THEN (st0.s_hr + 1) ELSE 1)] IN st1
+A_tick ==
+```
+
+```ts file=specs/hour_clock.ts
+import { action, init, invariant, Model, prime, range, spec, type State } from "temporal-typing";
+
+@spec({
+  init: init((s: HourClock) => range(1, 13).includes(s.hr)),
+  typeOk: invariant((s: HourClock) => 1 <= s.hr && s.hr <= 12),
+})
+export class HourClock {
+  hr!: State<number>;
+
+  @action((s: HourClock) => prime(s.hr) === (s.hr !== 12 ? s.hr + 1 : 1))
+  tick(): void {
+    this.hr = this.hr !== 12 ? this.hr + 1 : 1;
+  }
+}
+
+export const hourClockModel = new Model(HourClock);
+```
+
+```sh
+tanny translate specs/hour_clock.ts hourClockModel | head -8
 ```
 
 ```text
@@ -551,7 +899,8 @@ EXTENDS Integers, Sequences, FiniteSets, TLC, Ir
 VARIABLES v_hr
 vars == <<v_hr>>
 Cur == [s_hr |-> v_hr]
-...
+Run_tick == LET st0 == [s_hr |-> v_hr, o |-> "go", ret |-> None, line |-> 0] IN LET S2(p1) == [p1 EXCEPT !.s_hr = (IF (p1.s_hr # 12) THEN (p1.s_hr + 1) ELSE 1)]
+      st3 == S2(st0) IN st3
 ```
 
 ### `tanny mcp`
@@ -740,75 +1089,75 @@ tanny mutate specs/bounded_queue.py ring_buffer_model
 tanny mutate --max 50 --json specs/
 ```
 
-```text
-bounded_queue.py::ring_buffer_model  killed 13 of 19; 3 invalid
-bounded_queue.py:90  push  self.size += 1 → pass  survives, but never taken: pop
-bounded_queue.py:90  push  1 → 0  survives, but never taken: pop
-bounded_queue.py:94  pop  assert item is not None → pass  survives
-bounded_queue.py:96  pop  buf[self.head] = None → pass  survives
-bounded_queue.py:97  pop  self.buf = tuple(buf) → pass  survives
-bounded_queue.py:100  pop  return item → pass  survives
-```
+Here the invariant holds of any counter, so no bug in `tick` is found. A TypeScript file is mutated the same way, and each mutant is shown as TypeScript would write it:
 
-A TypeScript file is mutated too, and each mutant is shown as TypeScript would write it (Temporal Typing's `typescript/examples/bounded_queue.ts`, `assert` being `assert item !== null` there):
+```python file=specs/counter.py
+from dataclasses import dataclass
+from typing import Annotated
+
+from temporal_typing import Action, Init, Invariant, Model, State, spec
+
+
+@spec(
+    init=Init(lambda s: s.n == 0),
+    not_negative=Invariant(lambda s: s.n >= 0),
+)
+@dataclass
+class Counter:
+    n: State[int]
+
+    def tick(self) -> Annotated[None, Action()]:
+        self.n = (self.n + 1) % 4
+
+
+counter_model = Model(Counter)
+```
 
 ```sh
-tanny mutate specs/bounded_queue.ts
+tanny mutate specs/counter.py
 ```
 
 ```text
-specs/bounded_queue.ts::ringBufferModel  killed 21 of 22; 1 invalid
-specs/bounded_queue.ts:98  pop  assert item !== null → (deleted)  survives
+specs/counter.py::counter_model  killed 0 of 6
+specs/counter.py:16  tick  self.n = (self.n + 1) % 4 → pass  survives
+specs/counter.py:16  tick  self.n + 1 → self.n - 1  survives
+specs/counter.py:16  tick  1 → 0  survives
+specs/counter.py:16  tick  1 → 2  survives
+specs/counter.py:16  tick  4 → 3  survives
+specs/counter.py:16  tick  4 → 5  survives
 ```
 
-Each mutant changes one place in the body of an action the model takes,
-or of the function a contract's model checks; in the body of each
-function those call, transitively; and in the body of each function
-`Model(by_contract=[f])` takes calls by, whose contract the model checks
-first. A trusted function, whose body is never read (an `Opaque()` one,
-or one of another module Tanny cannot translate), is not mutated. A
-mutant in a function is listed with its name in place of the action's.
-Clauses, the `Model`, `Requires` and `Ensures` are never mutated. The
-mutations:
+```ts file=specs/counter.ts
+import { action, init, invariant, Model, spec, type State } from "temporal-typing";
 
-| Operator | Mutation |
-| --- | --- |
-| `integer` | An integer literal one more, or one less where it is positive. |
-| `arithmetic` | `+` and `-` swapped, and `+=` and `-=`. |
-| `comparison` | `<` and `<=`, `>` and `>=`, `==` and `!=` swapped. |
-| `boolean` | `and` and `or` swapped. |
-| `condition` | An `if` or `elif` condition negated, as `not (...)`. |
-| `delete` | A statement replaced by `pass` (of a Temporal IR document, deleted). |
-| `return` | A returned value replaced by another of its type: a `bool` by its negation, an `int` by `0` (`1` where it is `0`). |
+@spec({
+  init: init((s: Counter) => s.n === 0),
+  notNegative: invariant((s: Counter) => s.n >= 0),
+})
+export class Counter {
+  n!: State<number>;
 
-Each mutant ends one of five ways:
+  @action()
+  tick(): void {
+    this.n = (this.n + 1) % 4;
+  }
+}
 
-- **killed**: the check FAILs. `--json` records the clause that caught it.
-- **survived**: the check PASSes. Listed, with `survives`.
-- **invalid**: the check gives an ERROR, as a mutant that leaves a name
-  undefined or returns a value not of its type. Not counted.
-- **timeout**: the check ran past ten times the model's own check, and
-  two seconds more, and was stopped. Listed, with `times out`, and not
-  counted: a mutant that removes a bound often makes the states without end.
-- **never-run**: on a line no reachable state runs (the PASS's
-  `never-run` warning, `checked.unreached`), or in an action no reachable
-  state takes. Such a mutant passes as the model does, so it is not
-  checked; each such line is listed once, with `never runs`. Make the
-  line reachable, or delete it, before you read anything into it.
+export const counterModel = new Model(Counter);
+```
 
-`killed K of N` counts the killed and the survivors. A model that does
-not PASS is not mutated: it is shown as `tanny check` shows it.
+```sh
+tanny mutate specs/counter.ts
+```
 
-Each mutant is checked in a process of its own, `--jobs` at a time (the
-machine's parallelism by default), each with one worker. `--max N`
-checks at most `N` of each model's mutants, spread evenly through the
-source, so the same `N` gives the same mutants on each run; the rest are
-counted as `unsampled`. `--json` gives the report of
-[mutate.v1.json](schemas/mutate.v1.json).
-
-It exits `0` when every mutant is killed, invalid, timed out or on a
-never-run line; `1` when one survives; and `2` when a model does not
-PASS, a file cannot be read, or the model named is not found.
+```text
+specs/counter.ts::counterModel  killed 1 of 6
+specs/counter.ts:11  tick  this.n = int.rem_trunc(this.n + 1, 4) → (deleted)  survives
+specs/counter.ts:11  tick  1 → 2  survives
+specs/counter.ts:11  tick  1 → 0  survives
+specs/counter.ts:11  tick  4 → 5  survives
+specs/counter.ts:11  tick  4 → 3  survives
+```
 
 #### Acting on a survivor
 

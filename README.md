@@ -85,35 +85,39 @@ The compiled binary is written to `target/release/tanny`.
 
 ## Quick Start
 
-Run `tanny check` on one or more Python files or directories containing `temporal_typing.Model` definitions (for TypeScript, see [TypeScript](#typescript) below):
+Save the hour clock, a clock that shows only the hour, and check it:
+
+```python file=specs/hour_clock.py
+from dataclasses import dataclass
+from typing import Annotated
+
+from temporal_typing import Action, Init, Invariant, Model, State, prime, spec
+
+
+@spec(
+    init=Init(lambda s: s.hr in range(1, 13)),
+    type_ok=Invariant(lambda s: s.hr in range(1, 13)),
+)
+@dataclass
+class HourClock:
+    hr: State[int]
+
+    def tick(self) -> Annotated[None, Action(lambda s: prime(s.hr) == (s.hr + 1 if s.hr != 12 else 1))]:
+        self.hr = self.hr + 1 if self.hr != 12 else 1
+
+
+hour_clock_model = Model(HourClock)
+```
 
 ```sh
-tanny check examples/
+tanny check specs/hour_clock.py
 ```
-
-Example output:
 
 ```text
-PASS examples/bank_account.py::small_account_model  884 states; deposit.amount ∈ 1..3, withdraw.amount ∈ 1..3; bounded by state_constraint
-FAIL examples/die_hard.py::impl_model  invariant not_solved at examples/die_hard.py:55
-    1. init: small=0, big=0
-    2. fill_big() at examples/die_hard.py:65: small=0, big=5
-    3. pour_big_to_small() at examples/die_hard.py:79: small=3, big=2
-    4. empty_small() at examples/die_hard.py:68: small=0, big=2
-    5. pour_big_to_small() at examples/die_hard.py:79: small=2, big=0
-    6. fill_big() at examples/die_hard.py:65: small=2, big=5
-    7. pour_big_to_small() at examples/die_hard.py:79: small=3, big=4
+PASS specs/hour_clock.py::hour_clock_model  12 states
 ```
 
-Each `Model(...)` discovered in the input paths receives one verdict (`PASS`, `FAIL`, or `ERROR`).
-
-### TypeScript
-
-Tanny checks a `.ts` file as the [Temporal IR](https://github.com/soasme/temporal-typing/blob/main/docs/ir.md) document that Temporal Typing's TypeScript front-end writes of it. The front-end type-checks the file with TypeScript's compiler, so it needs Node.js 22 or later. Install it in the project (`npm install temporal-typing`), and Tanny runs the `node_modules/.bin/temporal-typing` above the file, else the `temporal-typing` on `PATH`; `TANNY_TYPESCRIPT` names another command. That command is the project's own code, as its `npm` dependencies are: check a TypeScript file only in a checkout you would run `npm install` in.
-
-Save the hour clock as `specs/hour_clock.ts`. It is Temporal Typing's `typescript/examples/hour_clock.ts`:
-
-```ts
+```ts file=specs/hour_clock.ts
 import { action, init, invariant, Model, prime, range, spec, type State } from "temporal-typing";
 
 @spec({
@@ -140,7 +144,13 @@ tanny check specs/hour_clock.ts
 PASS specs/hour_clock.ts::hourClockModel  12 states
 ```
 
-A directory is checked with each TypeScript file under it that imports from `temporal-typing`, as with each Python file. A Temporal IR document (`.json`) that any front-end wrote is checked the same way. A `FAIL` prints its trace in TypeScript syntax, with the TypeScript file's lines.
+These are Temporal Typing's `examples/hour_clock.py` and `typescript/examples/hour_clock.ts`. `tanny check` takes files and directories: each `Model(...)` found in them receives one verdict (`PASS`, `FAIL`, or `ERROR`). A TypeScript file needs the front-end: see [TypeScript](#typescript).
+
+### TypeScript
+
+Tanny checks a `.ts` file as the [Temporal IR](https://github.com/soasme/temporal-typing/blob/main/docs/ir.md) document that Temporal Typing's TypeScript front-end writes of it. The front-end type-checks the file with TypeScript's compiler, so it needs Node.js 22 or later. Install it in the project (`npm install temporal-typing`), and Tanny runs the `node_modules/.bin/temporal-typing` above the file, else the `temporal-typing` on `PATH`; `TANNY_TYPESCRIPT` names another command. That command is the project's own code, as its `npm` dependencies are: check a TypeScript file only in a checkout you would run `npm install` in.
+
+Check the hour clock of the [Quick Start](#quick-start) as `specs/hour_clock.ts`. A directory is checked with each TypeScript file under it that imports from `temporal-typing`, as with each Python file. A Temporal IR document (`.json`) that any front-end wrote is checked the same way. A `FAIL` prints its trace in TypeScript syntax, with the TypeScript file's lines.
 
 ### Python and TypeScript
 
@@ -203,25 +213,88 @@ Print the TLA⁺ modules and `Main.cfg` configuration generated for a specific m
 tanny translate [--root <DIR>] <PATH> <MODEL>
 ```
 
-Example:
+Example, the first lines of the hour clock's TLA⁺:
+
+```python file=specs/hour_clock.py
+from dataclasses import dataclass
+from typing import Annotated
+
+from temporal_typing import Action, Init, Invariant, Model, State, prime, spec
+
+
+@spec(
+    init=Init(lambda s: s.hr in range(1, 13)),
+    type_ok=Invariant(lambda s: s.hr in range(1, 13)),
+)
+@dataclass
+class HourClock:
+    hr: State[int]
+
+    def tick(self) -> Annotated[None, Action(lambda s: prime(s.hr) == (s.hr + 1 if s.hr != 12 else 1))]:
+        self.hr = self.hr + 1 if self.hr != 12 else 1
+
+
+hour_clock_model = Model(HourClock)
+```
 
 ```sh
-tanny translate examples/die_hard.py impl_model
+tanny translate specs/hour_clock.py hour_clock_model | head -8
+```
+
+```text
+\* Main.tla
+---- MODULE Main ----
+EXTENDS Integers, Sequences, FiniteSets, TLC, Py
+VARIABLES v_hr
+vars == <<v_hr>>
+Cur == [s_hr |-> v_hr]
+Run_tick == LET st0 == [s_hr |-> v_hr, o |-> "go", ret |-> None, line |-> 0] IN LET st1 == [st0 EXCEPT !.s_hr = (IF (st0.s_hr # 12) THEN (st0.s_hr + 1) ELSE 1)] IN st1
+A_tick ==
+```
+
+```ts file=specs/hour_clock.ts
+import { action, init, invariant, Model, prime, range, spec, type State } from "temporal-typing";
+
+@spec({
+  init: init((s: HourClock) => range(1, 13).includes(s.hr)),
+  typeOk: invariant((s: HourClock) => 1 <= s.hr && s.hr <= 12),
+})
+export class HourClock {
+  hr!: State<number>;
+
+  @action((s: HourClock) => prime(s.hr) === (s.hr !== 12 ? s.hr + 1 : 1))
+  tick(): void {
+    this.hr = this.hr !== 12 ? this.hr + 1 : 1;
+  }
+}
+
+export const hourClockModel = new Model(HourClock);
+```
+
+```sh
+tanny translate specs/hour_clock.ts hourClockModel | head -8
+```
+
+```text
+\* Main.tla
+---- MODULE Main ----
+EXTENDS Integers, Sequences, FiniteSets, TLC, Ir
+VARIABLES v_hr
+vars == <<v_hr>>
+Cur == [s_hr |-> v_hr]
+Run_tick == LET st0 == [s_hr |-> v_hr, o |-> "go", ret |-> None, line |-> 0] IN LET S2(p1) == [p1 EXCEPT !.s_hr = (IF (p1.s_hr # 12) THEN (p1.s_hr + 1) ELSE 1)]
+      st3 == S2(st0) IN st3
 ```
 
 With `--json`, it gives every model's modules and configuration (or just
 `<MODEL>`'s), or the error that refused it, with `Py.tla` once as `prelude`
-and the errors outside every model as `unread`; it exits 2 if any is refused.
+and the errors outside every model as `unread`; it exits 2 if any is refused:
 
 ```sh
 tanny translate --json examples/die_hard.py
 ```
 
-For TypeScript, the model is the exported name, and the modules extend `Ir` in place of `Py`:
-
-```sh
-tanny translate specs/hour_clock.ts hourClockModel
-```
+For TypeScript, the model is the exported name, and the modules extend `Ir` in place of `Py`.
 
 ### `tanny mcp`
 
@@ -252,27 +325,77 @@ tanny diff base.json head.json
 
 ### `tanny mutate`
 
-A PASS says the code satisfies the specification, not that the specification constrains the code. Plant small bugs in the action bodies of each model that passes (an integer one off, `+` for `-`, `<` for `<=`, `and` for `or`, a condition negated, a statement deleted, a different return value) and name each one the specification still passes. It exits 1 when one survives:
+A PASS says the code satisfies the specification, not that the specification constrains the code. Plant small bugs in the action bodies of each model that passes (an integer one off, `+` for `-`, `<` for `<=`, `and` for `or`, a condition negated, a statement deleted, a different return value) and name each one the specification still passes. It exits 1 when one survives. Here the invariant holds of any counter, so no bug in `tick` is found:
+
+```python file=specs/counter.py
+from dataclasses import dataclass
+from typing import Annotated
+
+from temporal_typing import Action, Init, Invariant, Model, State, spec
+
+
+@spec(
+    init=Init(lambda s: s.n == 0),
+    not_negative=Invariant(lambda s: s.n >= 0),
+)
+@dataclass
+class Counter:
+    n: State[int]
+
+    def tick(self) -> Annotated[None, Action()]:
+        self.n = (self.n + 1) % 4
+
+
+counter_model = Model(Counter)
+```
 
 ```sh
-tanny mutate examples/bounded_queue.py
+tanny mutate specs/counter.py
 ```
 
 ```text
-bounded_queue.py::ring_buffer_model  killed 13 of 19; 3 invalid
-bounded_queue.py:90  push  self.size += 1 → pass  survives
+specs/counter.py::counter_model  killed 0 of 6
+specs/counter.py:16  tick  self.n = (self.n + 1) % 4 → pass  survives
+specs/counter.py:16  tick  self.n + 1 → self.n - 1  survives
+specs/counter.py:16  tick  1 → 0  survives
+specs/counter.py:16  tick  1 → 2  survives
+specs/counter.py:16  tick  4 → 3  survives
+specs/counter.py:16  tick  4 → 5  survives
 ```
 
-A TypeScript file is mutated the same way, and shown in TypeScript (a directory of TypeScript files is not read):
+```ts file=specs/counter.ts
+import { action, init, invariant, Model, spec, type State } from "temporal-typing";
+
+@spec({
+  init: init((s: Counter) => s.n === 0),
+  notNegative: invariant((s: Counter) => s.n >= 0),
+})
+export class Counter {
+  n!: State<number>;
+
+  @action()
+  tick(): void {
+    this.n = (this.n + 1) % 4;
+  }
+}
+
+export const counterModel = new Model(Counter);
+```
 
 ```sh
-tanny mutate specs/bounded_queue.ts
+tanny mutate specs/counter.ts
 ```
 
 ```text
-specs/bounded_queue.ts::ringBufferModel  killed 21 of 22; 1 invalid
-specs/bounded_queue.ts:98  pop  assert item !== null → (deleted)  survives
+specs/counter.ts::counterModel  killed 1 of 6
+specs/counter.ts:11  tick  this.n = int.rem_trunc(this.n + 1, 4) → (deleted)  survives
+specs/counter.ts:11  tick  1 → 2  survives
+specs/counter.ts:11  tick  1 → 0  survives
+specs/counter.ts:11  tick  4 → 5  survives
+specs/counter.ts:11  tick  4 → 3  survives
 ```
+
+A TypeScript file is mutated the same way, and shown in TypeScript (a directory of TypeScript files is not read).
 
 ### `tanny skill`
 

@@ -5,13 +5,29 @@ Design for the [roadmap](roadmap.md)'s item 2. Built: all but the constraints.
 
 ## How a module states one
 
-```python
+```python file=pool.py
 from typing import TYPE_CHECKING, Literal
 
 free = 2
 held: set[str] = set()
 
-# take and give, as in plain.md
+
+def take(who: Literal["a", "b", "c"]):
+    global free
+    if free == 0 or who in held:
+        return
+    held.add(who)
+    free -= 1
+
+
+def give(who: Literal["a", "b", "c"]):
+    global free
+    if who not in held:
+        return
+    held.remove(who)
+    free += 1
+    assert free <= 2
+
 
 if TYPE_CHECKING:
     from tanny import always, eventually, fair, leads_to
@@ -20,6 +36,16 @@ if TYPE_CHECKING:
     fair(give)
     returned = leads_to(free == 0, free > 0)
 ```
+
+```sh
+tanny check --plain pool.py
+```
+
+```text
+PASS pool.py::pool  7 states; take.who ∈ {'a', 'b', 'c'}, give.who ∈ {'a', 'b', 'c'}
+```
+
+TypeScript does not support `--plain` yet: a `.ts` file is checked as a TypeScript specification.
 
 The block never runs: Python imports nothing and calls nothing in it, and
 the module is the program it was. Tanny reads it from the source. Its names

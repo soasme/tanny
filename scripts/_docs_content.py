@@ -12,6 +12,7 @@ import re
 from pathlib import Path
 
 import markdown
+from _docs_examples import Tabs, examples
 
 ROOT = Path(__file__).resolve().parent.parent
 DOCS = ROOT / "docs"
@@ -25,6 +26,16 @@ def _code(lang: str, source: str, *, title: str = "") -> str:
     if title:
         attrs += f' data-title="{html.escape(title)}"'
     return f'<pre class="code-block"{attrs}><code>{html.escape(source.strip())}</code></pre>'
+
+
+def _tabs(t: Tabs) -> str:
+    """An example as one block with a tab for each language, each with its code and what its commands print."""
+    blocks = []
+    for g in t.groups:
+        run = "\n".join(f"$ {r.command}" + "".join("\n" + x for x in (r.output.body if r.output else [])) for r in g.runs)
+        code = html.escape("\n".join(g.code.body))
+        blocks.append(f'<pre class="code-block" data-lang="{g.lang}" data-title="{html.escape(g.file)}" data-run="{html.escape(run)}"><code>{code}</code></pre>')
+    return '<div class="code-tabs">' + "".join(blocks) + "</div>"
 
 
 def _admonition(kind: str, title: str, body_html: str) -> str:
@@ -178,7 +189,12 @@ def _md_body(slug: str, name: str, heading: str | None, links: dict[tuple[str, s
         elif text == heading:
             # The section's heading is the page's title: its subheadings go up a level.
             parts.extend(line[1:] if line.startswith("###") and "{#" in line else line for line in lines)
-    body = markdown.markdown("\n".join(parts), extensions=["tables", "fenced_code", "attr_list"])
+    lines = "\n".join(parts).split("\n")
+    tabs = examples(lines)
+    for i in reversed(range(len(tabs))):
+        lines[tabs[i].first : tabs[i].last + 1] = ["", f"EXAMPLE-{i}", ""]
+    body = markdown.markdown("\n".join(lines), extensions=["tables", "fenced_code", "attr_list"])
+    body = re.sub(r"<p>EXAMPLE-(\d+)</p>", lambda m: _tabs(tabs[int(m.group(1))]), body)
 
     def code(m: re.Match[str]) -> str:
         return f'<pre class="code-block" data-lang="{LANGS.get(m.group(1) or "", "text")}"><code>'

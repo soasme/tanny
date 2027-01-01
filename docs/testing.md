@@ -8,6 +8,7 @@ says which checks reach a TypeScript file.
 
 | layer | run | what it checks Tanny against |
 | --- | --- | --- |
+| docs | `make check-docs` | the examples of the README and `docs/`, in Python and in TypeScript: each command prints what the page shows |
 | conformance | `make conformance` | the verdicts Temporal Typing's suite states, and Tanny's own regressions |
 | oracle | `make oracle` | Python itself: `tests/reference.py` runs each model's code in CPython |
 | plain | `make oracle`, and `make fuzz` | `check --plain` against CPython, which explores each module of `tests/plain` and random ones by itself. On a difference, keep a shrunk module in `tests/plain` with its `Expected:` verdict; a wrong `PASS` is refused first, as AGENTS.md says |
@@ -19,7 +20,7 @@ says which checks reach a TypeScript file.
 | coverage | `make coverage` | which of Tanny's code the layers above run at all |
 | WebAssembly | `make test-javascript` | Tanny's own binary: `javascript/` gives the same verdicts, diagnostics and TLA⁺ for each example and regression |
 
-`make check` runs lint, tests, conformance, oracle and `tla`: about two
+`make check` runs lint, tests, the docs' examples, conformance, oracle and `tla`: about two
 minutes. It must pass before a push or a release.
 
 ## Conformance
@@ -38,7 +39,7 @@ check this path than the Python one:
 
 | layer | TypeScript |
 | --- | --- |
-| Tanny's tests (`make test`) | yes: `crates/tanny/tests/ir.rs` checks the documents of `tests/ir/` (the IR of a TypeScript file, with a verdict each), and runs a fake front-end to check how Tanny finds and calls it. It runs no real TypeScript front-end, so `make check` needs no node |
+| Tanny's tests (`make test`) | yes: `crates/tanny/tests/ir.rs` checks the documents of `tests/ir/` (the IR of a TypeScript file, with a verdict each), and runs a fake front-end to check how Tanny finds and calls it. It runs no real TypeScript front-end: `make check-docs` does, so `make check` needs node |
 | conformance | no: `scripts/conformance.py` reads the `Expected:` of `.py` files |
 | oracle, fuzz, guards, plain | no: each runs CPython |
 | TLA⁺ models | no: `Ir.tla` has no model like `MCPy.tla` |
