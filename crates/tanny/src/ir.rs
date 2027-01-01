@@ -286,6 +286,7 @@ fn job(doc: &Document, model: &Model, t: tanny_ir::Translation, options: &manyan
         show: Rc::new(show),
         marked: None,
         covers: t.covers,
+        triggers: t.triggers,
         by_contract: Vec::new(),
         trusted: t.trusted,
         clauses,

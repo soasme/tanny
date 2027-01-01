@@ -1277,6 +1277,7 @@ Every obligation in the model held across all reachable states. The detail line 
 - `by contract: <functions>` for each function `Model(..., by_contract=[f])` names, and `trusted: <functions>` for each function an action calls whose contract is trusted (an `Opaque()` one, a contract `Opaque(f)` gives `f`, or one whose body Tanny cannot translate): see [Calls by contract](#calls-by-contract).
 - `never taken: <actions>` for each action no reachable state enables, as Kani's vacuity check finds an assertion no run reaches: the `PASS` says nothing of them, which is often a `Requires` too strong. The verdict warns `never-taken`.
 - `never run: <file>:<line>, <line>, ...` for each line of a Python action's body that no reachable state runs: the `PASS` says nothing of it either, which is often a domain too small to reach a branch. The verdict warns `never-run`, and `checked.unreached` lists the lines.
+- `never triggered: <property> at <file>:<line>` for each `leads_to(p, q)` of a property that is not under a quantifier, whose `p` holds in no reachable state: `p ~> q` holds when `p` never does, so the `PASS` says nothing of it, which is often a `p` that names a state the model cannot reach. The verdict warns `never-triggered`. A `p` with a temporal operator is not looked at.
 
 A line *runs* when the check evaluates a statement on it while it computes
 the successors of a reachable state: the action's `Requires` held there,
@@ -1292,7 +1293,68 @@ specifications it refines, are not marked, and neither is a model of a
 Temporal IR document or TypeScript file, whose statements have no line of
 their own. Like the states, it is a fact of the model's bounds: a line the
 domains or a `state_constraint` keep from running may run with larger ones.
-The check finds both warnings in the same run as the verdict.
+The check finds these warnings in the same run as the verdict. A `p` that no
+reachable state satisfies is named, with or without fairness:
+
+```python file=specs/never_triggered.py
+from dataclasses import dataclass
+from typing import Annotated
+
+from temporal_typing import Action, Fairness, Model, Property, Requires, State, leads_to, spec, weak_fairness
+
+
+@spec(
+    fair=Fairness(lambda s: weak_fairness(s.tick())),
+    reaches_two=Property(lambda s: leads_to(s.n == 1, s.n == 2)),
+    reaches_zero=Property(lambda s: leads_to(s.n == 5, s.n == 0)),
+)
+@dataclass
+class Counter:
+    n: State[int] = 0
+
+    def tick(self) -> Annotated[None, Action(), Requires(lambda s: s.n < 2)]:
+        self.n += 1
+
+
+counter_model = Model(Counter, check_deadlock=False)
+```
+
+```sh
+tanny check specs/never_triggered.py
+```
+
+```text
+PASS specs/never_triggered.py::counter_model  3 states; never triggered: reaches_zero at specs/never_triggered.py:10 (warns never-triggered)
+```
+
+```ts file=specs/never_triggered.ts
+import { action, fairness, leadsTo, Model, property, requires, spec, type State, weakFairness } from "temporal-typing";
+
+@spec({
+  fair: fairness((s: Counter) => weakFairness(s.tick())),
+  reachesTwo: property((s: Counter) => leadsTo(s.n === 1, s.n === 2)),
+  reachesZero: property((s: Counter) => leadsTo(s.n === 5, s.n === 0)),
+})
+export class Counter {
+  n: State<number> = 0;
+
+  @requires((s: Counter) => s.n < 2)
+  @action()
+  tick(): void {
+    this.n += 1;
+  }
+}
+
+export const counterModel = new Model(Counter, { checkDeadlock: false });
+```
+
+```sh
+tanny check specs/never_triggered.ts
+```
+
+```text
+PASS specs/never_triggered.ts::counterModel  3 states; never triggered: reachesZero at specs/never_triggered.ts:6 (warns never-triggered)
+```
 
 If non-fatal warnings were attached to the model, ` (warns code1, code2)` is appended.
 
@@ -1443,6 +1505,7 @@ Diagnostics are reported either as an `ERROR` verdict's `kind` or in a verdict's
 | `symmetry-dropped` | A `Symmetry` declaration was ignored because symmetry reduction is unsound for the model (for example, when checking temporal properties). |
 | `never-taken` | A `PASS` whose model has an action no reachable state enables; the detail names it. |
 | `never-run` | A `PASS` whose model has a line of an action's body that no reachable state runs; the detail and `checked.unreached` name it. |
+| `never-triggered` | A `PASS` whose model has a `leads_to(p, q)` whose `p` no reachable state satisfies; the detail names the property and its line. |
 | `not-checked` | With `check --plain`, a public function that was not called: it uses no state, and its hints give no values. |
 | `unread-body` | An action calls a function of another module by its contract, trusted, as Tanny cannot translate its body; `checked.trusted` names it. |
 
