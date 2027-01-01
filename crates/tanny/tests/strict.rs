@@ -58,11 +58,8 @@ fn the_mcp_check_tool_takes_it_from_the_table() {
 }
 
 #[test]
-fn the_manual_gives_the_model_and_its_two_verdicts() {
+fn the_manual_gives_the_model() {
     let manual = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/manual.md")).unwrap();
     let model = SPEC.split_once("\"\"\"\n\n").unwrap().1;
     assert!(manual.contains(model), "docs/manual.md's Strict answers has tests/regress/strict.py's model");
-    assert!(manual.contains(
-        "tanny check --strict tests/regress/strict.py  # PASS tests/regress/strict.py::model  4 states; bounded by state_constraint"
-    ));
 }

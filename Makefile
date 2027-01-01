@@ -23,9 +23,9 @@ COV = $(OBJ)/cov
 # the share of tanny's code regions the layers run, below which coverage fails
 FLOOR = 89
 
-.PHONY: check test lint conformance oracle guards tla tla-oracle tlc-diff fuzz bench bench-check release coverage wasm test-javascript build-docs deploy-docs
+.PHONY: check test lint check-docs conformance oracle guards tla tla-oracle tlc-diff fuzz bench bench-check release coverage wasm test-javascript build-docs deploy-docs
 
-check: lint test conformance oracle tla
+check: lint test check-docs conformance oracle tla
 
 test:
 	cargo test --workspace
@@ -36,6 +36,16 @@ lint:
 
 release:
 	cargo build --release
+
+# every example of the docs prints what the docs show, in Python and in
+# TypeScript (node, for the suite's front-end); make check-docs W=--write
+# writes what they print into the docs
+W =
+FRONTEND = $(SUITE)/typescript/dist/src/cli.js
+
+check-docs: release
+	cd $(SUITE)/typescript && { [ -d node_modules ] || npm ci; } && npm run -s build && chmod +x dist/src/cli.js
+	python3 scripts/check_docs.py $(TANNY) $(FRONTEND) $(W)
 
 # the verdicts the suite and tanny's regressions state
 conformance: release

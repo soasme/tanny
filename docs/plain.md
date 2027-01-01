@@ -3,7 +3,7 @@
 How `tanny check --plain` reads a Python module that imports nothing from
 Temporal Typing. The command is experimental.
 
-```python
+```python file=pool.py
 from typing import Literal
 
 free = 2
@@ -30,6 +30,12 @@ def give(who: Literal["a", "b", "c"]):
 ```sh
 tanny check --plain pool.py
 ```
+
+```text
+PASS pool.py::pool  7 states; take.who ∈ {'a', 'b', 'c'}, give.who ∈ {'a', 'b', 'c'}
+```
+
+TypeScript does not support `--plain` yet: a `.ts` file is checked as a TypeScript specification.
 
 Tanny reads the file, never running it, and checks every state the calls
 can reach from the module's initial values.
@@ -132,13 +138,42 @@ checked today as having nothing to check, and helper modules are many.
 What must hold in every state, or of every step, is said in a block that never
 runs:
 
-```python
-from typing import TYPE_CHECKING
+```python file=pool.py
+from typing import TYPE_CHECKING, Literal
+
+free = 2
+held: set[str] = set()
+
+
+def take(who: Literal["a", "b", "c"]):
+    global free
+    if free == 0 or who in held:
+        return
+    held.add(who)
+    free -= 1
+
+
+def give(who: Literal["a", "b", "c"]):
+    global free
+    if who not in held:
+        return
+    held.remove(who)
+    free += 1
+    assert free <= 2
+
 
 if TYPE_CHECKING:
     from tanny import always
 
     never_over = always(free <= 2)
+```
+
+```sh
+tanny check --plain pool.py
+```
+
+```text
+PASS pool.py::pool  7 states; take.who ∈ {'a', 'b', 'c'}, give.who ∈ {'a', 'b', 'c'}
 ```
 
 `P` of `name = always(P)` is an expression over the module's state,

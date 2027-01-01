@@ -274,6 +274,12 @@ CODE_BLOCK_RE = re.compile(r'<pre class="code-block"([^>]*)><code>([\s\S]*?)</co
 HEADING_RE = re.compile(r"<(h[23])\s+([^>]*?)>([\s\S]*?)</\1>")
 
 
+def render_run(run: str) -> str:
+    """What an example's commands printed: each command after a `$ `, its output under it."""
+    lines = [f'<span class="code-cmd">{html.escape(x)}</span>' if x.startswith("$ ") else html.escape(x) for x in run.split("\n")]
+    return f'<pre class="code-pre code-run"><code>{chr(10).join(lines)}</code></pre>'
+
+
 def enhance_body(body_html: str, rel_root: str) -> tuple[str, list[tuple[str, str, str]]]:
     """Highlight code blocks, add anchor links, extract right-hand TOC entries."""
     body_html = body_html.replace("{ROOT}", rel_root)
@@ -284,19 +290,21 @@ def enhance_body(body_html: str, rel_root: str) -> tuple[str, list[tuple[str, st
         lang_m = re.search(r'data-lang="([^"]+)"', attrs)
         title_m = re.search(r'data-title="([^"]+)"', attrs)
         tour_m = re.search(r'data-tour="([^"]+)"', attrs)
+        run_m = re.search(r'data-run="([^"]*)"', attrs)
         lang = lang_m.group(1) if lang_m else "text"
         label = title_m.group(1) if title_m else lang
         tour_btn = f'<a class="code-tour-btn" href="{rel_root}{tour_m.group(1)}">Try in Tour &nearr;</a>' if tour_m else ""
-        highlighted = highlight_code(code_raw, lang)
+        highlighted = highlight_code(code_raw, {"ts": "typescript"}.get(lang, lang))
         return (
-            '<div class="code-wrap">'
+            f'<div class="code-wrap" data-lang="{html.escape(lang)}">'
             '<div class="code-head">'
-            f'<span class="code-label">{html.escape(label)}</span>'
+            f'<span class="code-label"{"" if title_m else " data-plain"}>{html.escape(label)}</span>'
             '<div class="code-actions">'
             f"{tour_btn}"
             '<button type="button" class="code-copy" aria-label="Copy code">Copy</button>'
             "</div></div>"
             f'<pre class="code-pre"><code>{highlighted}</code></pre>'
+            f"{render_run(html.unescape(run_m.group(1))) if run_m else ''}"
             "</div>"
         )
 
@@ -571,6 +579,26 @@ h2:hover .anchor, h3:hover .anchor, .anchor:focus { opacity: 1; text-decoration:
 }
 .formula-box code { background: transparent; font-size: 14.5px; }
 
+/* An example in several languages: a tab for each, each with its code and what it prints */
+.code-tabs { margin: 12px 0 16px; }
+.code-tabs > .code-wrap { margin: 0 0 8px; }
+.code-tabs.tabbed > .code-wrap { margin: 0; border-top-left-radius: 0; }
+.code-tabs > .code-wrap[hidden] { display: none; }
+.code-tabs.tabbed .code-label[data-plain] { visibility: hidden; }
+.tab-bar { display: flex; gap: 2px; }
+.tab-bar button {
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  padding: 4px 12px;
+  border: 1px solid var(--line-soft);
+  border-bottom: 0;
+  border-radius: 3px 3px 0 0;
+  background: var(--bg);
+  color: var(--muted);
+  cursor: pointer;
+}
+.tab-bar button[aria-selected="true"] { background: var(--surface); color: var(--fg); font-weight: 600; }
+
 /* Code Blocks */
 .code-wrap {
   margin: 12px 0 16px;
@@ -608,6 +636,8 @@ h2:hover .anchor, h3:hover .anchor, .anchor:focus { opacity: 1; text-decoration:
   line-height: 1.52;
 }
 .code-pre code { background: transparent; padding: 0; font-size: inherit; color: var(--fg); }
+.code-run { border-top: 1px solid var(--line-soft); color: var(--muted); }
+.code-cmd { color: var(--fg); font-weight: 600; }
 .tok-kw { color: var(--tok-kw); font-weight: 600; }
 .tok-tt { color: var(--tok-tt); font-weight: 600; }
 .tok-bi { color: var(--tok-bi); }
@@ -805,6 +835,40 @@ DOCS_JS = r"""
   }
   if (menuBtn) menuBtn.addEventListener("click", () => toggleSidebar(!sidebar.classList.contains("open")));
   if (sbBack) sbBack.addEventListener("click", () => toggleSidebar(false));
+
+  // An example in several languages: one tab shown, the language chosen kept across pages
+  const LANG_NAMES = { python: "Python", ts: "TypeScript" };
+  const groups = [...document.querySelectorAll(".code-tabs")];
+  function showLang(lang, fallback) {
+    groups.forEach((g) => {
+      const wraps = [...g.children].filter((c) => c.classList.contains("code-wrap"));
+      const pick = wraps.some((w) => w.dataset.lang === lang) ? lang : fallback ? wraps[0].dataset.lang : null;
+      if (!pick) return;
+      wraps.forEach((w) => { w.hidden = w.dataset.lang !== pick; });
+      g.querySelectorAll(".tab-bar button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.lang === pick)));
+    });
+  }
+  groups.forEach((g) => {
+    const bar = document.createElement("div");
+    bar.className = "tab-bar";
+    bar.setAttribute("role", "tablist");
+    [...g.children].filter((c) => c.classList.contains("code-wrap")).forEach((w) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.setAttribute("role", "tab");
+      b.dataset.lang = w.dataset.lang;
+      b.textContent = LANG_NAMES[w.dataset.lang] || w.dataset.lang;
+      b.addEventListener("click", () => {
+        try { localStorage.setItem("docs-lang", b.dataset.lang); } catch (_) {}
+        showLang(b.dataset.lang, false);
+      });
+      bar.appendChild(b);
+    });
+    g.insertBefore(bar, g.firstChild);
+    g.classList.add("tabbed");
+  });
+  const savedLang = (() => { try { return localStorage.getItem("docs-lang"); } catch (_) { return null; } })();
+  showLang(savedLang || "python", true);
 
   // Copy code buttons
   document.querySelectorAll(".code-copy").forEach((btn) => {

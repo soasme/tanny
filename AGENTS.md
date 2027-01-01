@@ -34,7 +34,13 @@ by the task and do not require repeated confirmation.
 
 * Commit as often as you can when you made progress.
 * `make check` must pass before push or release: cargo test, clippy,
-  rustfmt, and the conformance suite (`make conformance`).
+  rustfmt, the docs' examples (`make check-docs`), and the conformance suite
+  (`make conformance`).
+* An example of the docs is a `file=PATH` code fence, then the commands run
+  on it and the output each prints, each in a fence: see
+  `scripts/_docs_examples.py`. Show it in Python and in TypeScript, as
+  tabs, or say which language does not support it. Never write an output:
+  `make check-docs W=--write`.
 * The conformance suite is temporal-typing's, pinned as a submodule at a
   release. A verdict tanny gives that the suite does not expect is a bug in
   tanny, unless it is listed in `scripts/conformance.py`'s `KNOWN` with why.
