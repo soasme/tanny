@@ -11,7 +11,7 @@ says which checks reach a TypeScript file.
 | docs | `make check-docs` | the examples of the README and `docs/`, in Python and in TypeScript: each command prints what the page shows |
 | conformance | `make conformance` | the verdicts Temporal Typing's suite states, and Tanny's own regressions |
 | oracle | `make oracle` | Python itself: `tests/reference.py` runs each model's code in CPython |
-| plain | `make oracle`, and `make fuzz` | `check --plain` against CPython, which explores each module of `tests/plain` and random ones by itself. On a difference, keep a shrunk module in `tests/plain` with its `Expected:` verdict; a wrong `PASS` is refused first, as AGENTS.md says |
+| plain | `make oracle`, and `make fuzz` | `check` of code against CPython, which explores each module of `tests/plain` and random ones by itself. On a difference, keep a shrunk module in `tests/plain` with its `Expected:` verdict; a wrong `PASS` is refused first, as AGENTS.md says |
 | fuzz | `make fuzz RUNS=5000 SEED=n` | the oracle on random specifications, and mutants that must not crash |
 | guards | `make guards` | conformance, the oracle and its tests again, with each refusal switched off: each must be found |
 | TLA⁺ models | `make tla`, `make tla-oracle` | models of Tanny's logic, with bugs planted that each must catch |

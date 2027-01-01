@@ -348,6 +348,8 @@ def refusal_tanny(exe: str, path: Path, model: str) -> Diagnostic | str | None:
 
 def disagree(exe: str, path: Path) -> list[str]:
     """How tanny and the front-end disagree on ``path``: nothing, if they agree."""
+    if "temporal_typing" not in path.read_text():
+        return []  # tanny reads it as code, which the front-end does not
     want, models = diagnostics_python(path)
     got = diagnostics_tanny(exe, path)
     if isinstance(got, str):

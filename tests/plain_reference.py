@@ -448,7 +448,7 @@ def differs(exe: str, path: Path) -> tuple[str | None, str]:
     except Exception as e:
         refs = {path.stem: ("ERROR", repr(e), 0)}
     endless = any(why == "endless" for _, why, _ in refs.values())
-    command = [exe, "check", "--plain", "--json", "--memory", "1G", "--timeout", "2" if endless else "15", str(path)]
+    command = [exe, "check", "--json", "--memory", "1G", "--timeout", "2" if endless else "15", str(path)]
     try:
         run = subprocess.run(command, capture_output=True, text=True, timeout=30)
     except subprocess.TimeoutExpired:

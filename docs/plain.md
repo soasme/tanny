@@ -1,7 +1,8 @@
-# Plain code
+# Checking your own code
 
-How `tanny check --plain` reads a Python module that imports nothing from
-Temporal Typing. The command is experimental.
+How `tanny check` reads a Python module that imports nothing from Temporal
+Typing: no flag, no annotations. A file that imports it is read as written,
+and a directory holds both. The reading is experimental.
 
 ```python file=pool.py
 from typing import Literal
@@ -28,14 +29,14 @@ def give(who: Literal["a", "b", "c"]):
 ```
 
 ```sh
-tanny check --plain pool.py
+tanny check pool.py
 ```
 
 ```text
-PASS pool.py::pool  7 states; take.who ∈ {'a', 'b', 'c'}, give.who ∈ {'a', 'b', 'c'}
+PASS pool.py::pool (extracted)  7 states; take.who ∈ {'a', 'b', 'c'}, give.who ∈ {'a', 'b', 'c'}
 ```
 
-TypeScript does not support `--plain` yet: a `.ts` file is checked as a TypeScript specification.
+TypeScript does not support this yet: a `.ts` file is checked as a TypeScript specification.
 
 Tanny reads the file, never running it, and checks every state the calls
 can reach from the module's initial values.
@@ -187,8 +188,14 @@ mixed types cannot be compared with a tuple: that is refused. A field named
 are falsy. Methods, decorators, extra bases, mutable defaults, private or
 non-ASCII field names, and field or index assignment are `ERROR unsupported`.
 
-`--plain` is asked for, not guessed: a module with no `Model(...)` is
-checked today as having nothing to check, and helper modules are many.
+Each file is read as it is: one that imports `temporal_typing` is a
+specification, checked as written, and any other is read as code. A `(extracted)`
+after the model in a verdict line says the file was read as code. A directory
+skips each file of code with nothing to check, and says how many; a file named
+on the command line is never skipped, as its `ERROR no-actions` says. Where
+both are in one file, it is a specification and its other code is not read
+yet: the annotations do not add invariants, domains or checked writes to
+the code ([#90](https://github.com/soasme/tanny/issues/90)).
 
 ## Properties
 
@@ -230,7 +237,7 @@ tanny check --plain pool.py
 ```
 
 ```text
-PASS pool.py::pool  7 states; take.who ∈ {'a', 'b', 'c'}, give.who ∈ {'a', 'b', 'c'}
+PASS pool.py::pool (extracted)  7 states; take.who ∈ {'a', 'b', 'c'}, give.who ∈ {'a', 'b', 'c'}
 ```
 
 `P` of `name = always(P)` is an expression over the module's state,

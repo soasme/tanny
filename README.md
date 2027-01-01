@@ -7,7 +7,7 @@
 [![Python](https://img.shields.io/pypi/pyversions/tanny)](https://pypi.org/project/tanny/)
 [![License: MIT](https://img.shields.io/github/license/soasme/tanny)](https://github.com/soasme/tanny/blob/main/LICENSE)
 
-**Tanny** is a static model checker for Python and TypeScript specifications written with [Temporal Typing](https://github.com/soasme/temporal-typing).
+**Tanny** is a static model checker for Python code and for Python and TypeScript specifications written with [Temporal Typing](https://github.com/soasme/temporal-typing), which is optional.
 
 Website: [tanny.julin.ai](https://tanny.julin.ai), with the manual, a quick start, and the internals.
 
@@ -85,7 +85,43 @@ The compiled binary is written to `target/release/tanny`.
 
 ## Quick Start
 
-Save the hour clock, a clock that shows only the hour, and check it:
+Save a pool of two slots, ordinary Python with nothing of Tanny's in it, and check it:
+
+```python file=pool.py
+from typing import Literal
+
+free = 2
+held: set[str] = set()
+
+
+def take(who: Literal["a", "b", "c"]):
+    global free
+    if free == 0 or who in held:
+        return
+    held.add(who)
+    free -= 1
+
+
+def give(who: Literal["a", "b", "c"]):
+    global free
+    if who not in held:
+        return
+    held.remove(who)
+    free += 1
+    assert free <= 2
+```
+
+```sh
+tanny check pool.py
+```
+
+```text
+PASS pool.py::pool (extracted)  7 states; take.who ∈ {'a', 'b', 'c'}, give.who ∈ {'a', 'b', 'c'}
+```
+
+Tanny reads the file without running it. Its values that can change are the state, its public functions the actions, and a reachable `assert` that fails is a `FAIL`, with the calls that lead to it. The word in each line, `(extracted)`, says the file was read as code: [Checking your own code](docs/plain.md) gives the whole contract. TypeScript does not support it yet: a `.ts` file is checked as a TypeScript specification.
+
+To say more than the code does, write a specification with [Temporal Typing](https://github.com/soasme/temporal-typing), optional: a file that imports it is read as written. Save the hour clock, a clock that shows only the hour, and check it:
 
 ```python file=specs/hour_clock.py
 from dataclasses import dataclass
@@ -144,7 +180,7 @@ tanny check specs/hour_clock.ts
 PASS specs/hour_clock.ts::hourClockModel  12 states
 ```
 
-These are Temporal Typing's `examples/hour_clock.py` and `typescript/examples/hour_clock.ts`. `tanny check` takes files and directories: each `Model(...)` found in them receives one verdict (`PASS`, `FAIL`, or `ERROR`). A TypeScript file needs the front-end: see [TypeScript](#typescript).
+These are Temporal Typing's `examples/hour_clock.py` and `typescript/examples/hour_clock.ts`. `tanny check` takes files and directories and reads each file as it is: each `Model(...)` found in them receives one verdict (`PASS`, `FAIL`, or `ERROR`), and so does each module of code with something to check. A directory skips the files with nothing to check, and says how many. A TypeScript file needs the front-end: see [TypeScript](#typescript).
 
 ### TypeScript
 
@@ -160,7 +196,7 @@ Check the hour clock of the [Quick Start](#quick-start) as `specs/hour_clock.ts`
 | --- | --- | --- |
 | `check`: verdicts, `--json`, `--quiet`, `--model`, `--workers`, `--simulate`, `--itf`, `--strict`, `--trace`, `--timeout`, `--memory` | yes | yes |
 | `check --inductive` | yes | no: `ERROR unsupported`, as its models give domains by parameter, not by type |
-| `check --plain`: code without Temporal Typing | yes | no: the file is checked as a TypeScript specification |
+| `check` of code without Temporal Typing | yes | no: the file is checked as a TypeScript specification |
 | `translate`, `translate --json` | yes | yes |
 | `mutate` of a file | yes | yes |
 | `mutate` of a directory, and the MCP `mutate` tool | yes | no |
@@ -530,7 +566,7 @@ See [CHANGELOG.md](https://github.com/soasme/tanny/blob/main/CHANGELOG.md) for r
 - [Manual](https://github.com/soasme/tanny/blob/main/docs/manual.md) — installation, CLI reference, import resolution, verdicts, diagnostic codes, JSON schema, exit codes, and CI setup.
 - [Architecture](https://github.com/soasme/tanny/blob/main/docs/architecture.md) — workspace crates, the Python and TypeScript pipelines, translation to TLA⁺ (`Py.tla`, `Ir.tla`, body lowering, tagged `Assert`s, refinements, contracts), and conformance testing.
 - [What a PASS Trusts](https://github.com/soasme/tanny/blob/main/docs/trust.md) — each part a verdict passes through (Ruff's parser or the TypeScript front-end, the translation, `Py.tla` or `Ir.tla`, Manyan), file by file, what checks it independently, and what no check covers.
-- [Roadmap](https://github.com/soasme/tanny/blob/main/docs/roadmap.md) — where Tanny is going: plain code without annotations, a small property API, more checker features, wider language coverage, and proofs.
+- [Roadmap](https://github.com/soasme/tanny/blob/main/docs/roadmap.md) — where Tanny is going: checking code without annotations, a small property API, more checker features, wider language coverage, and proofs.
 - [Checker Specification](https://github.com/soasme/temporal-typing/blob/main/docs/checker.md) — upstream Temporal Typing specification defining what a checker must accept, reject, check, and report.
 
 ## Related Projects

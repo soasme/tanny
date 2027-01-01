@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `tanny check` reads each Python file as it is: one that imports Temporal Typing is checked as written, any other is extracted and checked, with `(extracted)` in its verdict lines; a directory skips files with nothing to check and says how many. `--plain` is kept, hidden, and changes nothing.
 - `tanny check --plain` takes a parameter's values from the guard that opens its function, and `--inferred` shows the state, domains, guards and updates it read ([#33](https://github.com/soasme/tanny/issues/33)).
 - The docs show each example in Python and TypeScript as tabs, with the command and its output, which `make check-docs` checks.
 - `tanny check --plain` checks `_` helpers without type hints, inferring their types at each call ([#33](https://github.com/soasme/tanny/issues/33)).

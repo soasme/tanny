@@ -1,7 +1,7 @@
-# Properties of plain code
+# Properties of your own code
 
 Design for the [roadmap](roadmap.md)'s item 2. Built: all but the constraints.
-[plain.md](plain.md) says what `check --plain` does today.
+[plain.md](plain.md) says what `tanny check` does with code today.
 
 ## How a module states one
 
@@ -38,14 +38,14 @@ if TYPE_CHECKING:
 ```
 
 ```sh
-tanny check --plain pool.py
+tanny check pool.py
 ```
 
 ```text
-PASS pool.py::pool  7 states; take.who ∈ {'a', 'b', 'c'}, give.who ∈ {'a', 'b', 'c'}
+PASS pool.py::pool (extracted)  7 states; take.who ∈ {'a', 'b', 'c'}, give.who ∈ {'a', 'b', 'c'}
 ```
 
-TypeScript does not support `--plain` yet: a `.ts` file is checked as a TypeScript specification.
+TypeScript does not support this yet: a `.ts` file is checked as a TypeScript specification.
 
 The block never runs: Python imports nothing and calls nothing in it, and
 the module is the program it was. Tanny reads it from the source. Its names

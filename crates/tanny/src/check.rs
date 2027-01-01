@@ -26,6 +26,9 @@ pub struct CheckReport {
     pub verdicts: Vec<Verdict>,
     pub diagnostics: Vec<String>,
     pub unread: Vec<String>,
+    /// The files of a directory with nothing to check.
+    #[serde(skip)]
+    pub skipped: usize,
 }
 
 #[derive(Debug, Serialize)]
@@ -96,6 +99,9 @@ pub struct Verdict {
     /// What `--inferred` shows of the module read, before the verdict.
     #[serde(skip)]
     pub inferred: String,
+    /// Read from code with no Temporal Typing, as the line says.
+    #[serde(skip)]
+    pub extracted: bool,
 }
 
 fn first_digests() -> u32 {
@@ -152,7 +158,8 @@ impl Verdict {
 
     pub(crate) fn line(&self) -> String {
         let what = [self.kind.as_deref(), self.name.as_deref()].into_iter().flatten().collect::<Vec<_>>().join(" ");
-        let mut out = format!("{} {}::{}  ", self.verdict, self.file, self.model);
+        let read = if self.extracted { " (extracted)" } else { "" };
+        let mut out = format!("{} {}::{}{read}  ", self.verdict, self.file, self.model);
         if !what.is_empty() {
             out.push_str(&what);
             if let Some(at) = &self.at {
@@ -189,8 +196,6 @@ pub struct Search {
     pub simulate: Option<manyan::Simulate>,
     pub trace: Option<PathBuf>,
     pub inductive: bool,
-    /// Read each Python file as plain code, without Temporal Typing.
-    pub plain: bool,
     /// Show what a plain module's reading inferred, before each verdict.
     pub inferred: bool,
     /// What every Manyan run of a check takes: `strict`, `timeout` and
@@ -237,11 +242,6 @@ impl Search {
         self
     }
 
-    /// Python files as plain code, where `plain`.
-    pub fn plainly(self, plain: bool) -> Search {
-        Search { plain, ..self }
-    }
-
     /// What a plain module's reading inferred, shown before its verdict, where `inferred`.
     pub fn showing(self, inferred: bool) -> Search {
         Search { inferred, ..self }
@@ -266,12 +266,31 @@ pub fn check_report(
     for dir in python.iter().filter(|p| p.is_dir()) {
         crate::ir::typescript_files(dir, &mut documents);
     }
-    let mut report = CheckReport { schema_version: SCHEMA_VERSION, verdicts: Vec::new(), diagnostics: Vec::new(), unread: Vec::new() };
-    if !python.is_empty() {
-        let load = if search.plain { tanny_frontend::load_plain } else { tanny_frontend::load };
-        let program = load(&python, roots);
-        for model in program.models.iter().filter(|m| models.is_empty() || models.contains(&m.name)) {
-            let v = verdict(&program, model, search);
+    let mut report =
+        CheckReport { schema_version: SCHEMA_VERSION, verdicts: Vec::new(), diagnostics: Vec::new(), unread: Vec::new(), skipped: 0 };
+    // each Python file is read as it says: as Temporal Typing, else as the code it is
+    let listed = tanny_frontend::python_files(&python);
+    let (specs, code): (Vec<PathBuf>, Vec<PathBuf>) = listed.iter().cloned().partition(|f| tanny_frontend::imports_temporal_typing(f));
+    let explicit: Vec<&PathBuf> = python.iter().filter(|p| !p.is_dir()).collect();
+    for (files, extracted) in [(specs, false), (code, true)] {
+        if files.is_empty() {
+            continue;
+        }
+        let program = if extracted { tanny_frontend::load_plain(&files, roots) } else { tanny_frontend::load(&files, roots) };
+        let nothing = |m: &Model| program.errors_of(m).first().is_some_and(|d| d.code == "no-actions");
+        // a file of a directory with nothing to check is counted, not given a verdict
+        let empty: Vec<&PathBuf> = files
+            .iter()
+            .filter(|f| !explicit.contains(f))
+            .filter(|f| program.models.iter().filter(|m| m.loc.path == **f).all(nothing))
+            .collect();
+        report.skipped += empty.len();
+        let search = Search { inferred: search.inferred && extracted, ..search.clone() };
+        for model in
+            program.models.iter().filter(|m| models.is_empty() || models.contains(&m.name)).filter(|m| !empty.contains(&&m.loc.path))
+        {
+            let mut v = verdict(&program, model, &search);
+            v.extracted = extracted;
             each(&v);
             report.verdicts.push(v);
         }
@@ -290,7 +309,6 @@ pub fn check(args: &CheckArgs) -> ExitCode {
         .inducting(args.inductive)
         .strictly(args.strict)
         .limited(args.timeout, args.memory)
-        .plainly(args.plain)
         .showing(args.inferred);
     let report = check_report(&args.paths, &args.root, &args.model, &search, |v| {
         if !args.json && !(args.quiet && v.verdict == "PASS") {
@@ -309,6 +327,12 @@ pub fn check(args: &CheckArgs) -> ExitCode {
     } else {
         for d in &report.unread {
             println!("{d}");
+        }
+        if report.skipped > 0 {
+            println!(
+                "skipped {} with nothing to check",
+                if report.skipped == 1 { "1 file".into() } else { format!("{} files", report.skipped) }
+            );
         }
     }
     if report.verdicts.iter().any(|v| v.verdict == "ERROR") || !report.unread.is_empty() {
@@ -422,6 +446,7 @@ pub(crate) fn verdict(program: &Program, model: &Model, search: &Search) -> Verd
         params: Vec::new(),
         checked: None,
         inferred: if search.inferred { crate::inferred::show(program, model) } else { String::new() },
+        extracted: false,
     };
     let diagnostics = program.diagnostics_of(model);
     v.warnings = diagnostics.iter().filter(|d| d.severity == Severity::Warning).map(|d| d.code.to_string()).collect();

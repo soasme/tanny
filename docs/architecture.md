@@ -147,7 +147,7 @@ Tanny has no TypeScript parser. TypeScript's meaning depends on its compiler's t
 
 Method bodies lower as in Python (a record of state and locals, `o` for control flow, loops as recursive operators), and the obligations are the same tagged `Assert`s: `tanny|assertion|...`, `tanny|conformance|<action>|predicate`, `frame <var>`, `ensures|<i>`. So the checking step below does not know the language. It decodes a trace into the source language from the document's `language`: a TypeScript set prints as `Set {1, 2}`, a map as `Map {k => v}`, a tuple as `[a, b]`, and `None` as `undefined`.
 
-What the document gives that Python's front-end gives from syntax, TypeScript gets from the front-end, with one difference: a model of a document gives its domains by parameter, not by type, so `--inductive` refuses it. `--plain` reads Python only. `tanny lsp` publishes the diagnostics of Python files only.
+What the document gives that Python's front-end gives from syntax, TypeScript gets from the front-end, with one difference: a model of a document gives its domains by parameter, not by type, so `--inductive` refuses it. Code with no Temporal Typing is read from Python only. `tanny lsp` publishes the diagnostics of Python files only.
 
 A translation of a document that Manyan rejects is Tanny's bug, or the front-end's, as in Python.
 
