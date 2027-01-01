@@ -273,11 +273,18 @@ function valueOf(e) {
       if (!ts.isArrayLiteralExpression(pair) || pair.elements.length !== 2) refuse("unsupported", p, "a Map entry is [key, value]");
       return pair.elements.map(valueOf);
     });
-    return { map: entries };
+    // a key written twice keeps its last value, as JavaScript does
+    const last = new Map(entries.map(([k, v]) => [JSON.stringify(k), [k, v]]));
+    return { map: [...last.values()] };
   }
   if (ts.isIdentifier(e)) {
     const b = bindings.find((x) => x.sym === symbolOf(e));
-    if (b && !written.has(b.sym)) return boundValue(b);
+    if (b) {
+      const v = boundValue(b);
+      // JavaScript shares a collection between the names bound to it
+      if (v !== null && typeof v === "object") refuse("unsupported", e, `${e.text} would share its collection with ${b.name}: write the value out again`);
+      return v;
+    }
   }
   return refuse("unsupported", e, `${words(e)} is not a value written out: a number, a string, a boolean, undefined, or an array, Set or Map of them`);
 }
