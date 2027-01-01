@@ -21,6 +21,27 @@ fn a_guard_that_opens_the_function_is_the_domain_of_its_parameter() {
 }
 
 #[test]
+fn a_list_or_set_no_function_writes_is_a_constant_that_gives_the_domain() {
+    let (_, tuple) = tanny(&["check", "--plain", "tests/plain/pool_guarded.py"]);
+    for file in ["pool_guarded_list", "pool_guarded_set"] {
+        let (code, out) = tanny(&["check", "--plain", &format!("tests/plain/{file}.py")]);
+        assert_eq!(code, 0, "{out}");
+        assert!(out.contains("7 states") && tuple.contains("7 states"), "{tuple}{out}");
+        assert!(out.contains("take.who ∈ {'a', 'b', 'c'}"), "{out}");
+    }
+}
+
+#[test]
+fn a_list_an_action_writes_is_state_and_the_error_names_the_write() {
+    let (code, out) = tanny(&["check", "--plain", "tests/plain/guard_collection_written.py"]);
+    assert_eq!(code, 2, "{out}");
+    assert!(
+        out.contains("take.who has no domain: USERS in its guard is state, written at tests/plain/guard_collection_written.py:19."),
+        "{out}"
+    );
+}
+
+#[test]
 fn inferred_shows_state_domains_guards_and_updates_with_their_lines() {
     let (code, out) = tanny(&["check", "--plain", "--inferred", "tests/plain/pool_guarded.py"]);
     assert_eq!(code, 0, "{out}");

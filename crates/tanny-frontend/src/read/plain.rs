@@ -27,6 +27,8 @@ struct Uses {
     assigned: BTreeSet<String>,
     /// Names changed in place, as `x` of `x[k] = v` and `x.add(v)`.
     changed: BTreeSet<String>,
+    /// Where each of those names, and `global` ones, is first written.
+    writes: BTreeMap<String, TextRange>,
     /// Names bound by a comprehension or a lambda.
     inner: BTreeSet<String>,
     /// Names bound by a `match`/`case` pattern.
@@ -63,6 +65,7 @@ impl Uses {
             Expr::Subscript(s) => self.root(&s.value),
             Expr::Name(n) => {
                 self.changed.insert(n.id.to_string());
+                self.writes.entry(n.id.to_string()).or_insert(n.range);
             }
             _ => {}
         }
@@ -75,6 +78,7 @@ impl Uses {
             Expr::Starred(s) => self.target(&s.value),
             Expr::Name(n) => {
                 self.assigned.insert(n.id.to_string());
+                self.writes.entry(n.id.to_string()).or_insert(n.range);
             }
             e => self.root(e),
         }
@@ -84,7 +88,12 @@ impl Uses {
 impl<'a> Visitor<'a> for Uses {
     fn visit_stmt(&mut self, s: &'a Stmt) {
         match s {
-            Stmt::Global(g) => self.global.extend(g.names.iter().map(|n| n.id.to_string())),
+            Stmt::Global(g) => {
+                for n in &g.names {
+                    self.global.insert(n.id.to_string());
+                    self.writes.entry(n.id.to_string()).or_insert(n.range);
+                }
+            }
             Stmt::Assign(a) => a.targets.iter().for_each(|t| self.target(t)),
             Stmt::AugAssign(a) => self.target(&a.target),
             Stmt::AnnAssign(a) => self.target(&a.target),
@@ -1671,6 +1680,7 @@ impl Reader {
         d: &ast::StmtFunctionDef,
         method: bool,
         constants: &BTreeMap<&str, &Expr>,
+        written_at: &BTreeMap<String, Loc>,
         domains: &mut Vec<(String, Vec<Value>)>,
         guarded: &mut Vec<(String, Loc)>,
         refusals: &mut Vec<(TextRange, &'static str, String)>,
@@ -1710,9 +1720,14 @@ impl Reader {
                     params.push(Param { name: param, ty: guard_ty, written });
                 }
                 _ => {
-                    let why = match &ty {
-                        Some(_) => format!("{written} has no values to call with"),
-                        None => "it has no hint and no opening guard".into(),
+                    let state_guard = domain::opening_guard(d, &param).and_then(|(_, set)| match set {
+                        Expr::Name(n) => Some((n.id.as_str(), written_at.get(n.id.as_str())?)),
+                        _ => None,
+                    });
+                    let why = match (&ty, state_guard) {
+                        (_, Some((n, at))) => format!("{n} in its guard is state, written at {}:{}", at.path.display(), at.line),
+                        (Some(_), _) => format!("{written} has no values to call with"),
+                        (None, _) => "it has no hint and no opening guard".into(),
                     };
                     let message = format!(
                         "{action}.{param} has no domain: {why}. Hint it as {param}: Literal[1, 2], \
@@ -2215,8 +2230,17 @@ impl Reader {
             if !public_actions.contains(&mname) {
                 continue;
             }
-            let params =
-                self.action_params(file, &cls_name, d, true, &BTreeMap::new(), &mut domains, &mut Vec::new(), &mut standalone_refusals);
+            let params = self.action_params(
+                file,
+                &cls_name,
+                d,
+                true,
+                &BTreeMap::new(),
+                &BTreeMap::new(),
+                &mut domains,
+                &mut Vec::new(),
+                &mut standalone_refusals,
+            );
             let returns = match d.returns.as_deref() {
                 Some(r) => self.ty(file, r).unwrap_or(Type::Var("_".into())),
                 None => Type::Var("_".into()),
@@ -2413,6 +2437,7 @@ impl Reader {
             d.parameters.iter().any(|p| p.name().as_str() == n) || (u.assigned.contains(n) && !u.global.contains(n))
         };
         let mut state = BTreeSet::new();
+        let mut written_at: BTreeMap<String, Loc> = BTreeMap::new();
         for (d, u) in &uses {
             for (range, why) in &u.hidden {
                 refusals.push((*range, "unsupported", format!("{}: {why}", d.name.id)));
@@ -2428,6 +2453,7 @@ impl Reader {
                 }
                 if names.contains(n) {
                     state.insert(n.clone());
+                    written_at.entry(n.clone()).or_insert_with(|| self.loc(file, u.writes[n].start()));
                 } else if obj_names.contains(n) {
                     if u.global.contains(n) || u.assigned.contains(n) {
                         refusals.push((d.name.range, "unsupported", format!("{}: cannot rebind module object {n}", d.name.id)));
@@ -2685,7 +2711,9 @@ impl Reader {
 
         let mut domains = Vec::new();
         let mut guarded = Vec::new();
-        let constants: BTreeMap<&str, &Expr> = bound.iter().filter(|b| !state.contains(&b.0)).map(|b| (b.0.as_str(), b.2)).collect();
+        // a list or set no function writes is a constant, though reading it makes it state
+        let constants: BTreeMap<&str, &Expr> =
+            bound.iter().filter(|b| !written_at.contains_key(&b.0)).map(|b| (b.0.as_str(), b.2)).collect();
         let mut inline_counter = 0usize;
         for (i, (d, u)) in uses.iter().enumerate() {
             let action = d.name.id.to_string();
@@ -2754,7 +2782,7 @@ impl Reader {
                 refusals.push((d.name.range, "unsupported", message));
                 continue;
             }
-            let params = self.action_params(file, &name, d, false, &constants, &mut domains, &mut guarded, &mut refusals);
+            let params = self.action_params(file, &name, d, false, &constants, &written_at, &mut domains, &mut guarded, &mut refusals);
             let returns = match d.returns.as_deref() {
                 Some(r) => self.ty(file, r).unwrap_or(Type::Var("_".into())),
                 None => Type::Var("_".into()),
