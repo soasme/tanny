@@ -19,6 +19,9 @@ jobs:
         with:
           components: clippy, rustfmt
       - uses: astral-sh/setup-uv@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
       - run: make check
       - run: uv run tanny check tests/temporal-typing/examples || test $? -eq 1
 
