@@ -4,11 +4,12 @@ Expected:
     ERROR missing-domain
 """
 
+VALUES = (1, 2)
 count = 0
 
 
 def bump(n):
     global count
     count += 1
-    if n not in (1, 2):
+    if n not in VALUES:
         return

@@ -26,7 +26,7 @@ fn inferred_shows_state_domains_guards_and_updates_with_their_lines() {
     assert_eq!(code, 0, "{out}");
     let want = "\
 tests/plain/pool_guarded.py::pool_guarded infers
-  constant USERS = (\"a\", \"b\", \"c\")
+  constant USERS = ('a', 'b', 'c')
   state free = 2
   state held = set()
   action take(who) at line 12
@@ -53,7 +53,7 @@ fn a_hint_is_shown_apart_from_a_guard() {
 fn an_unbounded_int_is_an_error_that_names_the_parameter() {
     let (code, out) = tanny(&["check", "--plain", "tests/plain/unbounded_int.py"]);
     assert_eq!(code, 2, "{out}");
-    let want = "ERROR tests/plain/unbounded_int.py::unbounded_int  missing-domain: tests/plain/unbounded_int.py:9: \
+    let want = "ERROR tests/plain/unbounded_int.py::unbounded_int  missing-domain: tests/plain/unbounded_int.py:10: \
 add.n has no domain: int has no values to call with. \
 Hint it as n: Literal[1, 2], or begin add with `if n not in (1, 2): return`";
     assert!(out.starts_with(want), "{out}");

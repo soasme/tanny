@@ -53,6 +53,24 @@ def domain(hint) -> list:
     raise LookupError(hint)
 
 
+MISSING = object()
+
+
+def probed(hint, module: dict) -> list:
+    """The values of ``hint``; with none, the ints or strings the module writes in a tuple,
+    list or set, and one of the type that it does not, for a function no hint bounds.
+    Calling with that one must change nothing where Tanny takes the written ones for the domain."""
+    if hint is not MISSING:
+        try:
+            return domain(hint)
+        except LookupError:
+            pass
+    written = [x for v in module.values() if isinstance(v, (tuple, list, set, frozenset)) for x in v if type(x) in (int, str)]
+    if not written or len({type(x) for x in written}) != 1 or hint not in (MISSING, type(written[0])):
+        raise LookupError(hint)
+    return sorted(set(written)) + [-1 if type(written[0]) is int else "\0outside"]
+
+
 def encode(v, seen: dict[int, int] | None):
     """A value as a key; with ``seen``, which names share a list, set or dict is part of it."""
     if seen is not None and isinstance(v, (list, set, dict)):
@@ -379,7 +397,7 @@ def _explore_all_in(source: str, model_name: str, module: dict) -> dict[str, tup
             continue
         hints = typing.get_type_hints(f)
         try:
-            values = [domain(hints[p]) for p in inspect.signature(f).parameters]
+            values = [probed(hints.get(p, MISSING), module) for p in inspect.signature(f).parameters]
         except LookupError:
             continue
         fn_calls += [(f, args) for args in itertools.product(*values)]

@@ -398,6 +398,9 @@ pub struct Model {
     /// `function.param` for a contract, and for a call by contract;
     /// `function.return` for its result).
     pub domains: Vec<(String, Vec<Value>)>,
+    /// The domains that the reader took from the guard that opens an action, by
+    /// the same keys, and the guard's place, not from a hint.
+    pub guarded: Vec<(String, Loc)>,
     /// The domains as the model gives them, by type: what an inductive
     /// check ranges each variable over.
     pub types: Vec<(String, Vec<Value>)>,
