@@ -1,8 +1,10 @@
 # Testing
 
-Tanny's claim is checker.md's rule: a verdict is Python's meaning of the
-model, and never a PASS for a check it did not make. Each layer below checks
-that claim against something Tanny does not share code with.
+Tanny's claim is checker.md's rule: a verdict is the language's meaning of
+the model (Python's, or TypeScript's), and never a PASS for a check it did
+not make. Each layer below checks that claim against something Tanny does
+not share code with. Most layers read Python files only: [TypeScript](#typescript)
+says which checks reach a TypeScript file.
 
 | layer | run | what it checks Tanny against |
 | --- | --- | --- |
@@ -27,6 +29,35 @@ minutes. It must pass before a push or a release.
 files are Temporal Typing's (`tests/temporal-typing`, a submodule at a
 release); `tests/regress/` are Tanny's, one model a fixed bug. A verdict the
 suite does not expect is Tanny's bug, unless `KNOWN` lists it with why.
+
+## TypeScript
+
+A TypeScript file is read by Temporal Typing's TypeScript front-end, which
+writes a Temporal IR document, and `tanny-ir` translates that. Fewer layers
+check this path than the Python one:
+
+| layer | TypeScript |
+| --- | --- |
+| Tanny's tests (`make test`) | yes: `crates/tanny/tests/ir.rs` checks the documents of `tests/ir/` (the IR of a TypeScript file, with a verdict each), and runs a fake front-end to check how Tanny finds and calls it. It runs no real TypeScript front-end, so `make check` needs no node |
+| conformance | no: `scripts/conformance.py` reads the `Expected:` of `.py` files |
+| oracle, fuzz, guards, plain | no: each runs CPython |
+| TLA⁺ models | no: `Ir.tla` has no model like `MCPy.tla` |
+| TLC | no: `make tlc-diff` reads only Python files |
+| benchmark | no |
+| coverage | yes: `make coverage` builds the front-end of the suite's submodule (`npm ci`), checks its `typescript/examples`, and runs its `typescript/fuzz/diff.py` on random TypeScript specifications, whose result it ignores |
+| WebAssembly | no: the browser build reads Python only |
+
+To check a TypeScript change by hand, build the front-end once, then run
+the suite's examples:
+
+```sh
+(cd tests/temporal-typing/typescript && npm ci && npm run build)
+export TANNY_TYPESCRIPT=$PWD/tests/temporal-typing/typescript/dist/src/cli.js
+target/release/tanny check tests/temporal-typing/typescript/examples
+```
+
+A bug fixed in TypeScript's reading gets its IR document in `tests/ir/`
+and a test in `ir.rs`, as a Python bug gets a model in `tests/regress/`.
 
 ## Oracle
 
@@ -237,8 +268,9 @@ that is a gap to fix.
 
 ## Known gaps
 
-- The front-end is a port of Temporal Typing's, not a reader of the IR
-  that front-end writes, so that Tanny needs no Python: from Homebrew,
+- The Python front-end is a port of Temporal Typing's, not a reader of the IR
+  that front-end writes, so that Tanny needs no Python (TypeScript is the other way:
+  Tanny reads the IR that its front-end writes, and needs node): from Homebrew,
   and in WebAssembly in a browser. On the suite's files they
   agree, by model, and on their mutants: `fuzz.py frontend --runs 200`,
   seeds 1 to 120, 0 of 28,680 differ against Temporal Typing's main. A

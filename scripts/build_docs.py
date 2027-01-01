@@ -19,7 +19,7 @@ from _docs_content import build_pages
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_OUT = ROOT / ".obj" / "site"
 NAME = "Tanny"
-TAGLINE = "A static model checker for Python specifications written with Temporal Typing."
+TAGLINE = "A static model checker for Python and TypeScript specifications written with Temporal Typing."
 REPO = "https://github.com/soasme/tanny"
 LANGUAGE = "Rust"
 DOMAIN = "tanny.julin.ai"
@@ -109,6 +109,8 @@ TT_KW = {
     "weak_fairness",
     "strong_fairness",
 }
+# the names temporal-typing exports to TypeScript that Python spells differently
+TS_TT_KW = {"action", "init", "invariant", "requires", "ensures", "modifies", "range", "equal", "actionInvariant", "assume"}
 PY_BI = {
     "int",
     "bool",
@@ -133,6 +135,28 @@ PY_BI = {
     "Literal",
     "Enum",
     "dataclass",
+}
+TS_KW = {
+    "import",
+    "export",
+    "from",
+    "class",
+    "return",
+    "if",
+    "else",
+    "for",
+    "while",
+    "const",
+    "let",
+    "new",
+    "this",
+    "true",
+    "false",
+    "null",
+    "undefined",
+    "type",
+    "void",
+    "readonly",
 }
 TLA_KW = {
     "MODULE",
@@ -160,12 +184,19 @@ TLA_KW = {
 PY_TOK = re.compile(
     r'(#[^\n]*)|("""[\s\S]*?"""|\'\'\'[\s\S]*?\'\'\'|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\')|(@[A-Za-z_]\w*)|(\b\d+\b)|(\b[A-Za-z_]\w*\b)'
 )
+TS_TOK = re.compile(
+    r'(//[^\n]*|/\*[\s\S]*?\*/)|("(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'|`[^`]*`)|(@[A-Za-z_]\w*)|(\b\d+n?\b)|(\b[A-Za-z_]\w*\b)'
+)
 TLA_TOK = re.compile(r'(\\\*[^\n]*)|("(?:\\.|[^"\\\n])*")|(\b\d+\b)|(\b[A-Za-z_]\w*\b)')
 BASH_TOK = re.compile(r'(#[^\n]*)|("(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\')|(^\$\s)', re.MULTILINE)
 
 
 def highlight_code(raw: str, lang: str) -> str:
-    if lang == "python":
+    if lang in ("python", "typescript"):
+        ts = lang == "typescript"
+        token = TS_TOK if ts else PY_TOK
+        keywords = TS_KW if ts else PY_KW
+        builtins = {"number", "string", "boolean", "bigint"} if ts else PY_BI
 
         def repl(m: re.Match[str]) -> str:
             cmt, s, dec, num, ident = m.groups()
@@ -177,17 +208,17 @@ def highlight_code(raw: str, lang: str) -> str:
                 return f'<span class="tok-dec">{html.escape(dec)}</span>'
             if num:
                 return f'<span class="tok-num">{html.escape(num)}</span>'
-            if ident in PY_KW:
+            if ident in keywords:
                 return f'<span class="tok-kw">{html.escape(ident)}</span>'
-            if ident in TT_KW:
+            if ident in TT_KW or (ts and ident in TS_TT_KW):
                 return f'<span class="tok-tt">{html.escape(ident)}</span>'
-            if ident in PY_BI:
+            if ident in builtins:
                 return f'<span class="tok-bi">{html.escape(ident)}</span>'
             return html.escape(ident)
 
         out = []
         last = 0
-        for m in PY_TOK.finditer(raw):
+        for m in token.finditer(raw):
             if m.start() > last:
                 out.append(html.escape(raw[last : m.start()]))
             out.append(repl(m))
@@ -990,7 +1021,7 @@ def render_page(
         if not is_current:
             nav_links.append(f'<a class="eco-link" href="{eurl}">{html.escape(ename)} &nearr;</a>')
 
-    page_title = f"{NAME} — Model Checking for Python Specifications" if not slug else f"{title} — {NAME}"
+    page_title = f"{NAME} — Model Checking for Python and TypeScript Specifications" if not slug else f"{title} — {NAME}"
     canonical_url = f"{SITE_URL}/" if not slug else f"{SITE_URL}/{slug}/"
     og_type = "website" if not slug else "article"
     if not slug:
@@ -1263,7 +1294,7 @@ def build(out_dir: Path) -> None:
         [
             "",
             "## Ecosystem",
-            "- [Temporal Typing](https://temporal-typing.julin.ai/): Python behavioural specification annotations.",
+            "- [Temporal Typing](https://temporal-typing.julin.ai/): Behavioural specification annotations for Python and TypeScript.",
             "- [Manyan](https://manyan.julin.ai/): Fast, embeddable TLA+ model checker in C11.",
             "",
         ]

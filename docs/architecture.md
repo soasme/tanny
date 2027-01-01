@@ -1,6 +1,8 @@
 # Architecture
 
-Tanny is structured as a pipeline that takes Python source files, extracts Temporal Typing declarations statically, translates each model into TLA⁺ with Python semantics, runs Manyan in process, and maps Manyan's results back into Python-level verdicts and traces.
+Tanny is structured as a pipeline that takes Python or TypeScript source files, extracts Temporal Typing declarations without running the code, translates each model into TLA⁺ with the semantics of its language, runs Manyan in process, and maps Manyan's results back into verdicts and traces in the file's language.
+
+Python goes through four stages:
 
 ```text
 Python source (.py)
@@ -18,20 +20,39 @@ Python source (.py)
      tanny         Decode obligations, tagged Asserts, and traces into PASS / FAIL / ERROR verdicts
 ```
 
+TypeScript takes the same last two stages. Before them, Temporal Typing's TypeScript front-end writes a Temporal IR document, and `tanny-ir` translates it:
+
+```text
+TypeScript source (.ts)
+       │
+       ▼
+ temporal-typing   Temporal Typing's TypeScript front-end, run with node: type-check, write a Temporal IR document
+       │
+       ▼
+ Temporal IR       JSON document of specs, models, action bodies & diagnostics (a .json file is checked from here)
+       │
+       ▼
+   tanny-ir        Lower specs, bodies, refinements, and contracts to TLA⁺ + Main.cfg + Ir.tla
+       │
+       ▼
+     manyan, tanny, as for Python
+```
+
 ## Workspace Layout
 
-The Cargo workspace contains four crates, with [`manyan`](https://crates.io/crates/manyan) (from [`soasme/manyan`](https://github.com/soasme/manyan)) pulled from crates.io to embed the Manyan C11 engine in process:
+The Cargo workspace contains five crates, with [`manyan`](https://crates.io/crates/manyan) (from [`soasme/manyan`](https://github.com/soasme/manyan)) pulled from crates.io to embed the Manyan C11 engine in process:
 
 | Crate | Path | Role |
 | --- | --- | --- |
-| `tanny` | [`crates/tanny`](../crates/tanny) | Binary crate. Drives the pipeline, formats text and JSON verdicts, decodes counterexamples into Python syntax, and maps outcomes to exit codes. |
-| `tanny-cli` | [`crates/tanny-cli`](../crates/tanny-cli) | `clap` CLI definition for `tanny check` and `tanny translate`. |
+| `tanny` | [`crates/tanny`](../crates/tanny) | Binary crate. Drives both pipelines, runs the TypeScript front-end (`ir.rs`), formats text and JSON verdicts, decodes counterexamples into Python or TypeScript syntax, and maps outcomes to exit codes. |
+| `tanny-cli` | [`crates/tanny-cli`](../crates/tanny-cli) | `clap` CLI definition of every command. |
 | `tanny-frontend` | [`crates/tanny-frontend`](../crates/tanny-frontend) | Static Python front-end implementing [checker.md](https://github.com/soasme/temporal-typing/blob/main/docs/checker.md) §1–3 and §6. |
-| `tanny-translate` | [`crates/tanny-translate`](../crates/tanny-translate) | Translator from the front-end IR to TLA⁺ modules and model configurations (checker.md §4–5). |
+| `tanny-translate` | [`crates/tanny-translate`](../crates/tanny-translate) | Translator from the Python front-end's IR to TLA⁺ modules and model configurations (checker.md §4–5). |
+| `tanny-ir` | [`crates/tanny-ir`](../crates/tanny-ir) | Reads a [Temporal IR](https://github.com/soasme/temporal-typing/blob/main/docs/ir.md) document and translates its models to TLA⁺ with [`Ir.tla`](../crates/tanny-ir/src/Ir.tla). This is the path of TypeScript. |
 
 Python packaging is handled by `maturin` (`bindings = "bin"` in `pyproject.toml`), with a thin wrapper in [`python/tanny`](../python/tanny) that locates the installed binary for `python -m tanny`.
 
-## Front-End (`tanny-frontend`)
+## Python Front-End (`tanny-frontend`)
 
 `tanny_frontend::load(paths, roots)` returns a `Program` without executing any Python code:
 
@@ -40,7 +61,7 @@ Python packaging is handled by `maturin` (`bindings = "bin"` in `pyproject.toml`
 3. **Extraction into IR:** Extracts `@spec` classes (`Spec`), module-level contract and helper functions (`Function`), `ModelValue` subclasses (`sorts`), and `Model(...)` bindings (`Model`). Python expressions and method bodies are preserved as `ruff_python_ast` nodes so translation can operate directly on the AST with accurate source locations.
 4. **Unit-scoped diagnostics:** Diagnostics are tagged with the unit (specification, contract, or model) they invalidate, or `None` for file-wide errors such as syntax errors. `Program::diagnostics_of(model)` collects only the diagnostics belonging to that model, the unit it checks, and any specifications it transitively refines—so an error in one unrelated model does not block other models in the same run.
 
-## Translation (`tanny-translate`)
+## Python Translation (`tanny-translate`)
 
 `tanny_translate::translate(program, model)` produces a `Translation` containing:
 
@@ -113,15 +134,32 @@ For each `-> Refines[AbstractSpec]` mapping on a concrete specification:
 
 A `Model` targeting a standalone function with `Requires` / `Ensures` translates to a single-step specification whose `Init` quantifies `arg_<p>` over each parameter's domain and sets `result = IF Guard THEN F_fn(...) ELSE None`, with `Next == UNCHANGED vars`, `check_deadlock = false`, and an invariant `Contract == Guard => <ensures and return Where>`.
 
+## TypeScript Front-End and Temporal IR (`tanny-ir`)
+
+Tanny has no TypeScript parser. TypeScript's meaning depends on its compiler's types, so a `.ts` file goes through [Temporal Typing's TypeScript front-end](https://github.com/soasme/temporal-typing/tree/main/typescript) first:
+
+1. **Find the front-end:** `crates/tanny/src/ir.rs` runs the command `TANNY_TYPESCRIPT` names, else the `node_modules/.bin/temporal-typing` in the nearest directory above the file, else `temporal-typing` on `PATH`. With none, the verdict is `ERROR no-front-end`.
+2. **Read the file:** `temporal-typing --ir FILE` type-checks it with TypeScript's compiler and prints a Temporal IR document, the JSON that [docs/ir.md](https://github.com/soasme/temporal-typing/blob/main/docs/ir.md) defines. The document holds its specifications, models, clauses, action bodies and diagnostics, with the line of each. The front-end exits 1 when the document has errors, and the document says which. A `.json` document is read the same way, without a front-end.
+3. **Collect files:** A directory gives each `.ts`, `.mts`, `.cts` and `.tsx` file under it that imports from `temporal-typing`, after its Python files. Declaration files (`.d.ts`), hidden directories and `node_modules` are skipped.
+4. **Errors:** A diagnostic of the document names the model it invalidates, as in Python, so an error in one model does not block another. Errors outside every model are `unread`.
+
+`tanny_ir::translate(document, model)` gives the same `Translation` as `tanny-translate`: a `Main.tla`, a module for each refined specification, and a `Main.cfg`. Its TLA⁺ extends `Ir` ([`Ir.tla`](../crates/tanny-ir/src/Ir.tla)) in place of `Py`. `Ir.tla` holds the operators of the IR whose TLA⁺ meaning differs: checked integer ranges (`IrIn`, `IrWrap`), floor and truncating division, 0-based indexing (`IrAt`, `IrSet`), slices, `IrFirst`, `IrLast`, `IrDropLast` and the others of a sequence. A runtime failure is `IrFail(msg)`, which asserts `"tanny|runtime|" \o msg`, so it reads as `FAIL runtime` as in Python.
+
+Method bodies lower as in Python (a record of state and locals, `o` for control flow, loops as recursive operators), and the obligations are the same tagged `Assert`s: `tanny|assertion|...`, `tanny|conformance|<action>|predicate`, `frame <var>`, `ensures|<i>`. So the checking step below does not know the language. It decodes a trace into the source language from the document's `language`: a TypeScript set prints as `Set {1, 2}`, a map as `Map {k => v}`, a tuple as `[a, b]`, and `None` as `undefined`.
+
+What the document gives that Python's front-end gives from syntax, TypeScript gets from the front-end, with one difference: a model of a document gives its domains by parameter, not by type, so `--inductive` refuses it. `--plain` reads Python only. `tanny lsp` publishes the diagnostics of Python files only.
+
+A translation of a document that Manyan rejects is Tanny's bug, or the front-end's, as in Python.
+
 ## Checking and Error Invariant (`tanny` + `manyan`)
 
-Tanny writes `Py.tla`, the translated modules, and `Main.cfg` into a temporary directory and calls `manyan::check`.
+Tanny writes `Py.tla` (`Ir.tla` for a TypeScript file), the translated modules, and `Main.cfg` into a temporary directory and calls `manyan::check`.
 
 A core design invariant of Tanny is:
 
 > **A translation that Manyan rejects with a parse, config, or untagged evaluation error is always Tanny's bug, reported as `ERROR internal`—never as a user `FAIL`.**
 
-Every user error is caught in `tanny-frontend` or `tanny-translate` with a source location, or turned into a tagged `Assert` / named obligation.
+Every user error is caught in `tanny-frontend`, `tanny-translate`, the TypeScript front-end or `tanny-ir` with a source location, or turned into a tagged `Assert` / named obligation.
 
 ## Conformance Testing
 
@@ -130,3 +168,4 @@ Tanny is validated against Temporal Typing's conformance suite, pinned as a Git 
 - [`scripts/conformance.py`](../scripts/conformance.py) parses the `Expected:` block from each `.py` file's module docstring in `tests/temporal-typing/tests/checker` and `tests/temporal-typing/examples`, runs `tanny check --json`, and asserts that every model's verdict, failure/error kind, failing name, and warnings match.
 - Any intentional divergence from the pinned upstream suite must be documented with rationale in `KNOWN` inside `scripts/conformance.py`.
 - `make check` runs `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, and `make conformance`.
+- TypeScript is checked by the tests of `tanny` (`crates/tanny/tests/ir.rs` and the documents in `tests/ir/`), and by `make coverage`, which runs the TypeScript examples of the suite. [Testing](testing.md) lists what no check of TypeScript covers.

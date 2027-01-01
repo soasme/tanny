@@ -45,10 +45,10 @@ MD_PAGES = [
      "Install Tanny from PyPI with uv or pip, or build it from source with Rust and a C11 compiler.",
      "manual.md", "Installation"),
     ("manual/commands", "Commands", "Manual", "manual",
-     "tanny check and tanny translate: their arguments, options and examples.",
+     "tanny check, translate, mutate and the other commands: their arguments, options and examples, for Python and TypeScript.",
      "manual.md", "Commands"),
     ("manual/discovery", "Files & Imports", "Manual", "manual",
-     "How Tanny finds Python files, models and the modules they import, without executing them.",
+     "How Tanny finds Python and TypeScript files, models and the modules they import, without executing them.",
      "manual.md", "File Discovery and Import Resolution"),
     ("manual/verdicts", "Verdicts", "Manual", "manual",
      "PASS, FAIL and ERROR: what each verdict means, its failure kinds, and how traces read.",
@@ -60,19 +60,19 @@ MD_PAGES = [
      "The schema of tanny check --json and tanny translate --json.",
      "manual.md", "JSON Output"),
     ("manual/exit-codes", "Exit Codes", "Manual", "manual",
-     "The exit codes of tanny check and tanny translate.",
+     "The exit codes of each tanny command.",
      "manual.md", "Exit Codes"),
     ("manual/ci", "CI Integration", "Manual", "manual",
      "Run Tanny in GitHub Actions and other CI pipelines.",
      "manual.md", "CI Integration"),
     ("internals/architecture", "Architecture", "Internals", "internals",
-     "Tanny's crates, its front-end, the Python-to-TLA⁺ translation, and how it checks in process with Manyan.",
+     "Tanny's crates, its Python and TypeScript pipelines, the translation to TLA⁺, and how it checks in process with Manyan.",
      "architecture.md", None),
     ("internals/testing", "Testing", "Internals", "internals",
-     "Each layer of Tanny's test harness: conformance, the Python oracle, coverage, TLA⁺ models and benchmarks.",
+     "Each layer of Tanny's test harness: conformance, the Python oracle, coverage, TLA⁺ models and benchmarks, and which of them reach TypeScript.",
      "testing.md", None),
     ("internals/trust", "What a PASS Trusts", "Internals", "internals",
-     "Each part a PASS passes through, file by file, what checks it independently, and what no check covers.",
+     "Each part a PASS passes through, for Python and for TypeScript, what checks it independently, and what no check covers.",
      "trust.md", None),
     ("benchmarks", "Benchmarks", "Reference", "get-started",
      "Tanny's checking time on the specs in bench/, measured by make bench, each state count confirmed by TLC.",
@@ -87,7 +87,17 @@ MD_PAGES = [
 
 FENCE_RE = re.compile(r"^(```|~~~)")
 HEAD_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
-LANGS = {"sh": "bash", "shell": "bash", "console": "bash", "bash": "bash", "python": "python", "py": "python", "tla": "tla"}
+LANGS = {
+    "sh": "bash",
+    "shell": "bash",
+    "console": "bash",
+    "bash": "bash",
+    "python": "python",
+    "py": "python",
+    "ts": "typescript",
+    "typescript": "typescript",
+    "tla": "tla",
+}
 
 
 def _anchor(text: str, seen: dict[str, int]) -> str:
@@ -219,18 +229,18 @@ def build_pages(version: str) -> list[dict[str, object]]:
             "tab": "get-started",
             "slug": "",
             "title": "Tanny",
-            "description": "A static model checker for Python specifications written with Temporal Typing: no code executed, no JVM, Python-level counterexamples.",
-            "keywords": "tanny model checker python temporal typing tla+ manyan formal verification",
+            "description": "A static model checker for Python and TypeScript specifications written with Temporal Typing: no code executed, no JVM, counterexamples in your language.",
+            "keywords": "tanny model checker python typescript temporal typing tla+ manyan formal verification",
             "body": f"""
-<p class="lead"><strong>A static model checker for Python specifications.</strong>
-Tanny reads the <a href="{TT}/" target="_blank" rel="noopener">Temporal Typing</a> declarations on your Python classes,
-translates each <code>Model</code> into TLA⁺ with Python's semantics, and checks it in process with
+<p class="lead"><strong>A static model checker for Python and TypeScript specifications.</strong>
+Tanny reads the <a href="{TT}/" target="_blank" rel="noopener">Temporal Typing</a> declarations on your Python or TypeScript classes,
+translates each <code>Model</code> into TLA⁺ with the semantics of its language, and checks it in process with
 <a href="https://manyan.julin.ai/" target="_blank" rel="noopener">Manyan</a>.</p>
 
 <ul class="plain-points">
-  <li><strong>Nothing executed.</strong> Tanny parses source with Ruff's parser: your modules are never imported or run.</li>
-  <li><strong>Python-level counterexamples.</strong> A failing trace names Python actions, arguments and state variables.</li>
-  <li><strong>No JVM.</strong> One Rust binary with Manyan linked in, on PyPI for Linux and macOS.</li>
+  <li><strong>Nothing executed.</strong> Tanny parses Python with Ruff's parser, and reads TypeScript through Temporal Typing's front-end, which type-checks it: your modules are never imported or run.</li>
+  <li><strong>Counterexamples in your language.</strong> A failing trace names the Python or TypeScript actions, arguments and state variables.</li>
+  <li><strong>No JVM.</strong> One Rust binary with Manyan linked in, on PyPI for Linux and macOS. TypeScript also needs Node.js 22 or later.</li>
 </ul>
 
 <p class="quick-links">
@@ -244,7 +254,7 @@ translates each <code>Model</code> into TLA⁺ with Python's semantics, and chec
 {_code("bash", '''uv tool install tanny   # or: pip install tanny''')}
 
 <h2 id="at-a-glance">At a Glance</h2>
-<p>The hour clock of Lamport's <em>Specifying Systems</em>, written with Temporal Typing:</p>
+<p>The hour clock of Lamport's <em>Specifying Systems</em>, written with Temporal Typing in Python:</p>
 {
                 _code(
                     "python",
@@ -270,7 +280,30 @@ hour_clock_model = Model(HourClock)''',
                     title="hour_clock.py",
                 )
             }
-<p>Tanny gives each model one verdict. A <code>FAIL</code> comes with the shortest trace that breaks the specification, in Python terms:</p>
+<p>And in TypeScript:</p>
+{
+                _code(
+                    "typescript",
+                    '''import { action, init, invariant, Model, prime, range, spec, type State } from "temporal-typing";
+
+@spec({
+  init: init((s: HourClock) => range(1, 13).includes(s.hr)),
+  typeOk: invariant((s: HourClock) => 1 <= s.hr && s.hr <= 12),
+})
+export class HourClock {
+  hr!: State<number>;
+
+  @action((s: HourClock) => prime(s.hr) === (s.hr !== 12 ? s.hr + 1 : 1))
+  tick(): void {
+    this.hr = this.hr !== 12 ? this.hr + 1 : 1;
+  }
+}
+
+export const hourClockModel = new Model(HourClock);''',
+                    title="hour_clock.ts",
+                )
+            }
+<p>Tanny gives each model one verdict. A <code>FAIL</code> comes with the shortest trace that breaks the specification, in the terms of the file's language:</p>
 {
                 _code(
                     "bash",
@@ -286,6 +319,22 @@ FAIL examples/die_hard.py::impl_model  invariant not_solved at examples/die_hard
     7. pour_big_to_small() at examples/die_hard.py:79: small=3, big=4''',
                 )
             }
+<p>The same check of a TypeScript file:</p>
+{
+                _code(
+                    "bash",
+                    '''$ tanny check die_hard.ts
+FAIL die_hard.ts::implModel  invariant notSolved at die_hard.ts:52
+    1. init: small=0, big=0
+    2. fillBig() at die_hard.ts:64: small=0, big=5
+    3. pourBigToSmall() at die_hard.ts:86: small=3, big=2
+    4. emptySmall() at die_hard.ts:69: small=0, big=2
+    5. pourBigToSmall() at die_hard.ts:86: small=2, big=0
+    6. fillBig() at die_hard.ts:64: small=2, big=5
+    7. pourBigToSmall() at die_hard.ts:86: small=3, big=4''',
+                )
+            }
+<p>TypeScript needs Node.js 22 or later and <code>npm install temporal-typing</code>. <code>--inductive</code>, <code>--plain</code>, <code>tanny lsp</code>, and <code>tanny mutate</code> of a directory or through MCP read Python only: see <a href="{{ROOT}}manual/commands/#python-and-typescript">Python and TypeScript</a>.</p>
 
 <h2 id="what-it-checks">What Tanny Checks</h2>
 <table>
@@ -297,7 +346,7 @@ FAIL examples/die_hard.py::impl_model  invariant not_solved at examples/die_hard
     <tr><td><code>conformance</code></td><td>A method body that does not do what its <code>Action</code>, <code>Ensures</code>, frame or return <code>Where</code> says</td></tr>
     <tr><td><code>contract</code></td><td>A function contract, for some argument in its domain</td></tr>
     <tr><td><code>refinement</code></td><td>A <code>Refines[A]</code> mapping that does not implement <code>A</code></td></tr>
-    <tr><td><code>deadlock</code>, <code>assertion</code>, <code>runtime</code></td><td>A state with no action enabled, a failing <code>assert</code>, or a Python runtime error</td></tr>
+    <tr><td><code>deadlock</code>, <code>assertion</code>, <code>runtime</code></td><td>A state with no action enabled, a failing <code>assert</code>, or a runtime error of the language</td></tr>
   </tbody>
 </table>
 
@@ -314,13 +363,13 @@ FAIL examples/die_hard.py::impl_model  invariant not_solved at examples/die_hard
             "tab": "get-started",
             "slug": "get-started/why",
             "title": "Why Tanny?",
-            "description": "Why a model checker for Python specifications, and the rules Tanny keeps so its verdicts can be trusted.",
+            "description": "Why a model checker for Python and TypeScript specifications, and the rules Tanny keeps so its verdicts can be trusted.",
             "keywords": "why motivation tlc tla+ mypy model checking python",
             "body": f"""
 <p><code>typing</code> declares the values a program takes and <code>mypy</code> checks them. <a href="{TT}/" target="_blank" rel="noopener">Temporal Typing</a> declares how a program's state may change; Tanny checks it. It explores every reachable state of a <code>Model</code> and either proves each obligation within the model's bounds or gives the shortest trace that breaks one.</p>
 
 <h2 id="specs-next-to-code">Specifications Next to the Code</h2>
-<p>A TLA⁺ specification in its own file drifts from the code it describes. With Temporal Typing the specification is on the Python class, and Tanny checks the method bodies against it: when an action has both an <code>Action(...)</code> predicate and a body, a body that does something else is a <code>conformance</code> failure.</p>
+<p>A TLA⁺ specification in its own file drifts from the code it describes. With Temporal Typing the specification is on the Python or TypeScript class, and Tanny checks the method bodies against it: when an action has both an <code>Action(...)</code> predicate and a body, a body that does something else is a <code>conformance</code> failure.</p>
 
 <h2 id="comparison">How It Compares</h2>
 <table>
@@ -328,12 +377,12 @@ FAIL examples/die_hard.py::impl_model  invariant not_solved at examples/die_hard
   <tbody>
     <tr><td><code>python -m temporal_typing</code></td><td>Well-formedness: levels, bindings, domains</td><td>Python</td><td>None: diagnostics only</td></tr>
     <tr><td>TLA⁺ by hand + TLC</td><td>Every reachable state of a separate spec</td><td>A JVM</td><td>TLA⁺ traces</td></tr>
-    <tr><td><strong>Tanny</strong></td><td>Every reachable state, liveness, contracts, refinement, and the code's conformance</td><td>Nothing: one binary</td><td>Python traces</td></tr>
+    <tr><td><strong>Tanny</strong></td><td>Every reachable state, liveness, contracts, refinement, and the code's conformance</td><td>Nothing: one binary (TypeScript also needs Node.js)</td><td>Python or TypeScript traces</td></tr>
   </tbody>
 </table>
 
 <h2 id="rules">The Rules It Keeps</h2>
-{_admonition("important", "Never PASS for a check not made", f'<p>Tanny implements the <a href="{TT}/concepts/diagnostics/" target="_blank" rel="noopener">Temporal Typing checker specification</a>: a construct it cannot give its exact Python meaning is an <code>ERROR</code>, never a silent <code>PASS</code>.</p>')}
+{_admonition("important", "Never PASS for a check not made", f'<p>Tanny implements the <a href="{TT}/concepts/diagnostics/" target="_blank" rel="noopener">Temporal Typing checker specification</a>: a construct it cannot give its exact meaning in its language is an <code>ERROR</code>, never a silent <code>PASS</code>.</p>')}
 <ul>
   <li><strong>The user's FAIL is the user's.</strong> A translation Manyan rejects is Tanny's bug: an <code>ERROR</code> of kind <code>internal</code>, never a <code>FAIL</code>.</li>
   <li><strong>Tested against an oracle.</strong> Every verdict Temporal Typing's conformance suite states must agree with Tanny's, and random specifications are checked against Python itself. See <a href="{{ROOT}}internals/testing/">Testing</a>.</li>
@@ -347,10 +396,10 @@ FAIL examples/die_hard.py::impl_model  invariant not_solved at examples/die_hard
             "tab": "get-started",
             "slug": "get-started/quickstart",
             "title": "Quick Start",
-            "description": "Check your first Python specification with Tanny, break it, and read the counterexample.",
+            "description": "Check your first Python or TypeScript specification with Tanny, break it, and read the counterexample.",
             "keywords": "quickstart tutorial counter tanny check translate json",
             "body": f"""
-<p>This walkthrough checks a bounded counter, then breaks its code to see the counterexample Tanny gives. It needs Tanny and the <code>temporal-typing</code> package: <code>pip install tanny</code> installs both.</p>
+<p>This walkthrough checks a bounded counter, then breaks its code to see the counterexample Tanny gives. It is in Python; <a href="#typescript">step 6</a> does the same in TypeScript. The Python steps need Tanny and the <code>temporal-typing</code> package: <code>pip install tanny</code> installs both.</p>
 
 <h2 id="write-a-spec">1. Write a Specification</h2>
 <p>Save the following as <code>counter.py</code>:</p>
@@ -442,6 +491,47 @@ FAIL counter.py::counter_model  conformance increment at counter.py:15: predicat
 }''',
                 )
             }
+<h2 id="typescript">6. The Same in TypeScript</h2>
+<p>Tanny reads a <code>.ts</code> file through Temporal Typing's TypeScript front-end, which needs Node.js 22 or later. In a project, run <code>npm install temporal-typing</code>, and save the following as <code>counter.ts</code>:</p>
+{
+                _code(
+                    "typescript",
+                    '''import { action, invariant, Model, prime, requires, spec, type State } from "temporal-typing";
+
+@spec({ bounded: invariant((s: Counter) => 0 <= s.x && s.x <= 5) })
+export class Counter {
+  x: State<number> = 0;
+
+  @requires((s: Counter) => s.x < 5)
+  @action((s: Counter) => prime(s.x) === s.x + 1)
+  increment(): void {
+    this.x += 1;
+  }
+
+  @action((s: Counter) => prime(s.x) === 0)
+  reset(): void {
+    this.x = 0;
+  }
+}
+
+export const counterModel = new Model(Counter);''',
+                    title="counter.ts",
+                )
+            }
+<p>Check it, change <code>this.x += 1</code> to <code>this.x += 2</code>, and check again. The commands and the verdicts are the same, and the trace is in TypeScript:</p>
+{
+                _code(
+                    "bash",
+                    '''$ tanny check counter.ts
+PASS counter.ts::counterModel  6 states
+
+$ tanny check counter.ts
+FAIL counter.ts::counterModel  conformance increment at counter.ts:8: predicate
+    1. init: x=0''',
+                )
+            }
+<p><code>tanny translate counter.ts counterModel</code> and <code>tanny check --json counter.ts</code> work too. Only Python has <code>--inductive</code>, <code>--plain</code> and <code>tanny lsp</code>: see <a href="{{ROOT}}manual/commands/#python-and-typescript">Python and TypeScript</a>.</p>
+
 <p>Next: the <a href="{{ROOT}}manual/commands/">Commands</a> reference, or the <a href="{TT}/tour/welcome/1.html">Tour</a> to learn the specification language.</p>
 """,
         },
