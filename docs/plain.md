@@ -300,8 +300,12 @@ generators, a loop, `try`, `switch`, a condition that is not a boolean (`if
 (n)` reads `n` by its truth), `==`, `/`, `**`, string concatenation, a
 function that returns a value, a collection used as a value, as in `const
 alias = held` or `xs = ys` or `xs[0] = k`, that would share what the state
-holds, and a method that touches module state. A name that nothing binds is
-`ERROR unknown-name`.
+holds, and a method that touches module state. A collection under two names,
+as `const held = base` or a field `items = DEFAULT`, is shared in JavaScript: a
+change through one name is seen through the other. Tanny refuses it, unless the
+second name holds a copy: `[...xs]` of numbers, strings or booleans, `new
+Set(xs)`, `new Map(m)` of those, or `structuredClone(xs)`, made at import. A
+name that nothing binds is `ERROR unknown-name`.
 
 TypeScript has no properties, `always` and the rest, yet, and a directory
 holds the Python files of `--plain` only: name each `.ts` file.

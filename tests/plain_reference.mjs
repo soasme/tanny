@@ -104,8 +104,9 @@ function models(source, file) {
 const ENCODE = `
 const __enc = (v) => {
   if (v === undefined) return { undefined: 1 };
-  if (v instanceof Set) return { set: [...v].map(__enc).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))) };
-  if (v instanceof Map) return { map: [...v].map(([k, x]) => [__enc(k), __enc(x)]).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))) };
+  const kind = Object.prototype.toString.call(v); // structuredClone makes its values in Node's own realm
+  if (kind === "[object Set]") return { set: [...v].map(__enc).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))) };
+  if (kind === "[object Map]") return { map: [...v].map(([k, x]) => [__enc(k), __enc(x)]).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))) };
   if (Array.isArray(v)) return { seq: v.map(__enc) };
   if (v !== null && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, __enc(x)]));
   return v;
@@ -120,7 +121,7 @@ function compile(source, model) {
 }
 
 function start(script, model) {
-  const context = vm.createContext({ exports: {}, require: createRequire(import.meta.url), console: { log() {} } });
+  const context = vm.createContext({ exports: {}, require: createRequire(import.meta.url), console: { log() {} }, structuredClone });
   script.runInContext(context);
   const ex = context.exports;
   const target = model.cls ? ex.__make() : ex;

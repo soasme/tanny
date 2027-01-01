@@ -263,15 +263,28 @@ function valueOf(e) {
   if (e.kind === ts.SyntaxKind.TrueKeyword) return true;
   if (e.kind === ts.SyntaxKind.FalseKeyword) return false;
   if (ts.isIdentifier(e) && e.text === "undefined") return null;
-  if (ts.isArrayLiteralExpression(e)) return { seq: e.elements.map(valueOf) };
+  if (ts.isArrayLiteralExpression(e)) {
+    if (isCopy(e)) return { seq: itemsOf(e.elements[0].expression, ["seq", "set"]) };
+    return { seq: e.elements.map((x) => valueOf(x)) };
+  }
+  if (isCopy(e)) {
+    // structuredClone(x): a copy of whatever x holds
+    const v = sourceOf(e.arguments[0]);
+    return JSON.parse(JSON.stringify(v));
+  }
+  if (ts.isNewExpression(e) && ts.isIdentifier(e.expression) && ["Set", "Map"].includes(e.expression.text) && e.arguments?.length === 1 && ts.isIdentifier(skip(e.arguments[0]))) {
+    const kind = e.expression.text.toLowerCase();
+    const items = itemsOf(e.arguments[0], kind === "set" ? ["seq", "set"] : ["map"]);
+    return { [kind]: kind === "set" ? dedup(items) : items };
+  }
   if (ts.isNewExpression(e) && ts.isIdentifier(e.expression) && ["Set", "Map"].includes(e.expression.text)) {
     const items = e.arguments?.length ? (ts.isArrayLiteralExpression(skip(e.arguments[0])) ? skip(e.arguments[0]).elements : refuse("unsupported", e, `${e.expression.text} of something but an array written out`)) : [];
     if (e.arguments?.length > 1) refuse("unsupported", e, "too many arguments");
-    if (e.expression.text === "Set") return { set: [...new Set(items.map(valueOf).map((v) => JSON.stringify(v)))].map((v) => JSON.parse(v)) };
+    if (e.expression.text === "Set") return { set: dedup(items.map((x) => valueOf(x))) };
     const entries = items.map((p) => {
       const pair = skip(p);
       if (!ts.isArrayLiteralExpression(pair) || pair.elements.length !== 2) refuse("unsupported", p, "a Map entry is [key, value]");
-      return pair.elements.map(valueOf);
+      return pair.elements.map((x) => valueOf(x));
     });
     // a key written twice keeps its last value, as JavaScript does
     const last = new Map(entries.map(([k, v]) => [JSON.stringify(k), [k, v]]));
@@ -282,12 +295,41 @@ function valueOf(e) {
     if (b) {
       const v = boundValue(b);
       // JavaScript shares a collection between the names bound to it
-      if (v !== null && typeof v === "object") refuse("unsupported", e, `${e.text} would share its collection with ${b.name}: write the value out again`);
+      if (v !== null && typeof v === "object") refuse("unsupported", e, `${e.text} is a collection that a second name would share: copy it with [...${e.text}], new Set(${e.text}), new Map(${e.text}) or structuredClone(${e.text})`);
       return v;
     }
   }
   return refuse("unsupported", e, `${words(e)} is not a value written out: a number, a string, a boolean, undefined, or an array, Set or Map of them`);
 }
+const dedup = (values) => [...new Set(values.map((v) => JSON.stringify(v)))].map((v) => JSON.parse(v));
+
+/** `[...x]` or `structuredClone(x)`: a copy, which shares nothing with x. */
+function isCopy(e) {
+  if (ts.isArrayLiteralExpression(e)) return e.elements.length === 1 && ts.isSpreadElement(e.elements[0]) && ts.isIdentifier(skip(e.elements[0].expression));
+  return ts.isCallExpression(e) && ts.isIdentifier(e.expression) && e.expression.text === "structuredClone" && e.arguments.length === 1 && ts.isIdentifier(skip(e.arguments[0]));
+}
+
+/** The value of the module binding x that a copy is taken of: as the module writes it out, so x may not change before the copy is taken. */
+let importing = true;
+function sourceOf(x) {
+  x = skip(x);
+  const b = ts.isIdentifier(x) ? bindings.find((y) => y.sym === symbolOf(x)) : undefined;
+  if (!b) refuse("unsupported", x, `${words(x)} is not a state or a constant of this module to take a copy of`);
+  if (importing && b.node.end > x.pos && !ts.findAncestor(x, ts.isClassLike)) refuse("unsupported", x, `${x.text} is declared after the copy of it`);
+  if (!importing && written.has(b.sym)) refuse("unsupported", x, `${x.text} changes: a copy of it is taken at import only`);
+  return boundValue(b);
+}
+
+/** The items a copy of collection x of one of these kinds holds, which are numbers, strings and booleans, as a copy of a collection of collections would share them. */
+function itemsOf(x, kinds) {
+  const v = sourceOf(x);
+  const kind = kinds.find((k) => v !== null && typeof v === "object" && v[k] !== undefined);
+  if (!kind) refuse("unsupported", x, `a copy of ${words(x)} is not of ${kinds.join(" or ")}`);
+  const items = v[kind];
+  if (items.flat(2).some((i) => i !== null && typeof i === "object")) refuse("unsupported", x, `a copy of ${words(x)} would share the collections it holds: use structuredClone`);
+  return items;
+}
+
 function boundValue(b) {
   if (!valued.has(b)) {
     valued.set(b, undefined);
@@ -305,6 +347,7 @@ for (const b of bindings) {
     refusals.push(e);
   }
 }
+importing = false;
 
 /** The IR type of a binding or field: its declared type, and its value's kind where that is written wider. */
 function typeOfDeclared(node, name) {
@@ -371,11 +414,11 @@ class Body {
     }
     if (ts.isIdentifier(node) && node.text === "undefined") return lit(null);
     if (ts.isIdentifier(node)) refuse(symbolOf(node) ? "unsupported" : "unknown-name", node, `${node.text} is not a parameter, a local, state or a constant of this module`);
-    if (ts.isArrayLiteralExpression(node)) return { k: "seq", items: node.elements.map((e) => this.expr(e)) };
-    if (ts.isNewExpression(node)) {
+    if (ts.isNewExpression(node) || isCopy(node)) {
       const v = valueOf(node);
-      return v.set !== undefined ? { k: "set", items: v.set.map(lit) } : { k: "map", entries: v.map.map((kv) => kv.map(lit)) };
+      return v.seq !== undefined ? { k: "seq", items: v.seq.map(lit) } : v.set !== undefined ? { k: "set", items: v.set.map(lit) } : { k: "map", entries: v.map.map((kv) => kv.map(lit)) };
     }
+    if (ts.isArrayLiteralExpression(node)) return { k: "seq", items: node.elements.map((e) => this.expr(e)) };
     if (ts.isPropertyAccessExpression(node)) return this.property(node);
     if (ts.isConditionalExpression(node)) return { k: "if", cond: this.boolean(node.condition), then: this.expr(node.whenTrue), else: this.expr(node.whenFalse) };
     if (ts.isBinaryExpression(node)) return this.binary(node);
@@ -508,7 +551,7 @@ class Body {
       const t = e.operatorToken.kind;
       if (t === K.EqualsToken) {
         const to = this.target(e.left);
-        const fresh = ts.isArrayLiteralExpression(skip(e.right)) || ts.isNewExpression(skip(e.right));
+        const fresh = ts.isArrayLiteralExpression(skip(e.right)) || ts.isNewExpression(skip(e.right)) || isCopy(skip(e.right));
         if (COLLECTIONS.has(this.kind(e.left)) && !fresh) refuse("unsupported", node, `${words(e.right)} would be shared with ${words(e.left)}: assign a collection written out`);
         return [{ k: "assign", [to.k]: to.name, value: this.expr(e.right) }];
       }

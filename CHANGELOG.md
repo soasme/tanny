@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `tanny check --plain` refuses a TypeScript collection bound to a second name, as `const held = base`, unless it is a copy (`[...xs]`, `new Map(m)`, `structuredClone(xs)`), and keeps the last value of a Map key written twice.
+
 ## 0.16.0
 
 - `tanny check --plain` checks a TypeScript module: top-level `let` and `const` state and class fields are the state, exported functions and public methods the actions, and their types or the guard that opens a function give the values to call with ([#33](https://github.com/soasme/tanny/issues/33)).
