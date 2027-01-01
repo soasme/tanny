@@ -19,9 +19,8 @@ tanny-frontend = { version = "0.15.3", path = "crates/tanny-frontend" }
 tanny-ir = { version = "0.15.3", path = "crates/tanny-ir" }
 tanny-translate = { version = "0.15.3", path = "crates/tanny-translate" }
 
-# pinned, with manyan-sys at the same version: later libraries (0.36.x, 0.38.0)
-# check some models up to 6x slower (soasme/manyan#1697)
-manyan = "=0.35.2"
+# pinned, with manyan-sys at the same version
+manyan = "=0.39.3"
 clap = { version = "4.5", features = ["derive", "string"] }
 ruff_python_ast = "0.0.25"
 ruff_python_parser = "0.0.25"
