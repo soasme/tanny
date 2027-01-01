@@ -2088,6 +2088,7 @@ impl Reader {
             constants: Vec::new(),
             symmetry: Vec::new(),
             domains: Vec::new(),
+            guarded: Vec::new(),
             types: Vec::new(),
             state_constraint: None,
             action_constraint: None,

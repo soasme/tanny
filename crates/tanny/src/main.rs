@@ -5,6 +5,7 @@ use tanny_cli::Command;
 mod check;
 mod clauses;
 mod diff;
+mod inferred;
 mod ir;
 mod itf;
 mod lsp;

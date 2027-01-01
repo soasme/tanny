@@ -93,6 +93,9 @@ pub struct Verdict {
     /// What a PASS checked, for `tanny diff` to compare.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub checked: Option<Checked>,
+    /// What `--inferred` shows of the module read, before the verdict.
+    #[serde(skip)]
+    pub inferred: String,
 }
 
 fn first_digests() -> u32 {
@@ -188,6 +191,8 @@ pub struct Search {
     pub inductive: bool,
     /// Read each Python file as plain code, without Temporal Typing.
     pub plain: bool,
+    /// Show what a plain module's reading inferred, before each verdict.
+    pub inferred: bool,
     /// What every Manyan run of a check takes: `strict`, `timeout` and
     /// `memory`.
     pub options: Options,
@@ -237,6 +242,11 @@ impl Search {
         Search { plain, ..self }
     }
 
+    /// What a plain module's reading inferred, shown before its verdict, where `inferred`.
+    pub fn showing(self, inferred: bool) -> Search {
+        Search { inferred, ..self }
+    }
+
     /// Every state: a function's contract is checked so, simulating,
     /// validating a trace, checking induction or not.
     pub(crate) fn every(&self) -> Search {
@@ -280,9 +290,11 @@ pub fn check(args: &CheckArgs) -> ExitCode {
         .inducting(args.inductive)
         .strictly(args.strict)
         .limited(args.timeout, args.memory)
-        .plainly(args.plain);
+        .plainly(args.plain)
+        .showing(args.inferred);
     let report = check_report(&args.paths, &args.root, &args.model, &search, |v| {
         if !args.json && !(args.quiet && v.verdict == "PASS") {
+            print!("{}", v.inferred);
             println!("{}", v.line());
         }
     });
@@ -409,6 +421,7 @@ pub(crate) fn verdict(program: &Program, model: &Model, search: &Search) -> Verd
         loop_to: None,
         params: Vec::new(),
         checked: None,
+        inferred: if search.inferred { crate::inferred::show(program, model) } else { String::new() },
     };
     let diagnostics = program.diagnostics_of(model);
     v.warnings = diagnostics.iter().filter(|d| d.severity == Severity::Warning).map(|d| d.code.to_string()).collect();

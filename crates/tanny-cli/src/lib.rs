@@ -127,6 +127,11 @@ pub struct CheckArgs {
     /// are the state, the functions that use them the actions.
     #[arg(long, conflicts_with_all = ["trace", "inductive"])]
     pub plain: bool,
+    /// [experimental] With --plain, show what was inferred before each verdict:
+    /// the state and its initial values, each action's domains, guards and
+    /// updates, with their lines.
+    #[arg(long, requires = "plain", conflicts_with = "json")]
+    pub inferred: bool,
     /// [experimental] Stop each run of the checker after this many seconds,
     /// with ERROR timeout.
     #[arg(long, value_name = "SECONDS", value_parser = clap::value_parser!(u64).range(1..))]
