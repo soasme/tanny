@@ -1,11 +1,26 @@
 # Changelog
 
-## Unreleased
+## 0.16.0
 
 - Warn `never-triggered` where a PASS leaves a `leads_to` whose condition no reachable state satisfies, in Python, TypeScript and `--plain` models ([#79](https://github.com/soasme/tanny/issues/79)).
 - `tanny check --plain` takes a parameter's values from the guard that opens its function, and `--inferred` shows the state, domains, guards and updates it read ([#33](https://github.com/soasme/tanny/issues/33)).
 - The docs show each example in Python and TypeScript as tabs, with the command and its output, which `make check-docs` checks.
 - `tanny check --plain` checks `_` helpers without type hints, inferring their types at each call ([#33](https://github.com/soasme/tanny/issues/33)).
+- Manyan stays pinned to 0.35.2: later libraries check some models up to 6x slower ([soasme/manyan#1697](https://github.com/soasme/manyan/issues/1697), [#2121](https://github.com/soasme/manyan/issues/2121)), and neither is fixed.
+
+Release checks (local run, Linux):
+
+- `make check`: 503/503 verdicts as expected; 266 regression cases, 5751
+  matrix cases, 1581 shared-value cases, 300 random specifications, 66
+  front-end files, and 191 plain models with 1500 random modules agree with
+  Python, 0 differ; 23/23 planted bugs found in the TLA+ models.
+- `make fuzz RUNS=10000 SEED=31346`: 10000 random specifications, 0 differ
+  (0 skipped); 10000 mutants, no crash or internal error (125 had no verdict
+  in time and ended with `--simulate`); 191 plain models and 10000 random
+  modules, 0 differ.
+- `make coverage`: 89.52% of regions (floor 89%).
+- `make tla-oracle`: Manyan and TLC agree on MCByContract (128 states),
+  MCLowering (70545) and MCPy (7289); 23/23 planted bugs found.
 
 ## 0.15.3
 
