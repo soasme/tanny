@@ -1710,9 +1710,13 @@ impl Reader {
                     params.push(Param { name: param, ty: guard_ty, written });
                 }
                 _ => {
-                    let why = match &ty {
-                        Some(_) => format!("{written} has no values to call with"),
-                        None => "it has no hint and no opening guard".into(),
+                    let guard_on = domain::opening_guard(d, &param).and_then(|(_, set)| set.as_name_expr()).filter(|_| !method);
+                    let why = match (&ty, guard_on) {
+                        (_, Some(n)) => {
+                            format!("its opening guard tests {}, which is state as a list or set can change: make it a tuple", n.id)
+                        }
+                        (Some(_), _) => format!("{written} has no values to call with"),
+                        (None, _) => "it has no hint and no opening guard".into(),
                     };
                     let message = format!(
                         "{action}.{param} has no domain: {why}. Hint it as {param}: Literal[1, 2], \

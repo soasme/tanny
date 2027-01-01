@@ -58,8 +58,9 @@ wrong.
 A module function whose first statement (after a docstring and `global`
 lines) is `if who not in USERS: return` needs no `Literal` hint: a call with
 a value outside `USERS` returns at once, so it is no step, and `who` takes
-each value of `USERS`. `USERS` is a tuple, list or set of ints or of strings,
-written out or bound once by the module and never changed. The test may be an
+each value of `USERS`. `USERS` is a tuple of ints or of strings bound once by the module, or
+a tuple, list or set written in the guard. A module list or set is state, as
+it can change, so it gives no domain. The test may be an
 `or` that starts with `who not in USERS`; `and`, an `else`, or any other
 statement before the guard gives no domain. The hint, if any, is `int` or
 `str`. A class's methods still need their hints.

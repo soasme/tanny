@@ -79,3 +79,10 @@ fn a_write_before_an_early_return_is_kept() {
     assert!(out.starts_with("FAIL tests/plain/early_return_keeps_writes.py::early_return_keeps_writes  assertion look"), "{out}");
     assert!(out.contains("poke()"), "{out}");
 }
+
+#[test]
+fn a_guard_on_a_module_list_says_it_is_state() {
+    let (code, out) = tanny(&["check", "--plain", "tests/plain/guard_on_state_list.py"]);
+    assert_eq!(code, 2, "{out}");
+    assert!(out.contains("bump.who has no domain: its opening guard tests USERS, which is state"), "{out}");
+}
