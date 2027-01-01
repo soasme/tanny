@@ -11,24 +11,27 @@
 
 Website: [tanny.julin.ai](https://tanny.julin.ai), with the manual, a quick start, and the internals.
 
-Temporal Typing expresses state-machine specifications—invariants, actions, preconditions, postconditions, fairness, temporal properties, and refinements—as ordinary Python type annotations. Tanny parses those declarations directly from Python source without executing user code, translates each `Model` into TLA⁺ with Python semantics, and model-checks it in process using [Manyan](https://github.com/soasme/manyan).
+Temporal Typing expresses state-machine specifications (invariants, actions, preconditions, postconditions, fairness, temporal properties, and refinements) as ordinary Python type annotations, or in TypeScript as decorators and types. Tanny reads a Python file's declarations from source with Ruff's parser, without executing user code. It reads a TypeScript file through Temporal Typing's TypeScript front-end, which type-checks the file and writes it as a Temporal IR document. Tanny translates each `Model` into TLA⁺ with the semantics of its language and model-checks it in process using [Manyan](https://github.com/soasme/manyan).
+
+The verdicts are the same for both languages. A few commands and flags take only Python: [the table below](#python-and-typescript) lists each.
 
 Tanny is written in Rust and distributed as a self-contained CLI and Python package with no JVM dependency.
 
 ## Features
 
-- **Static source analysis:** Parses Python files with Ruff's parser without importing or executing user modules.
+- **Python and TypeScript:** Checks `.py` and `.ts` files, and Temporal IR documents (`.json`) that any front-end wrote, with the same verdicts and exit codes.
+- **Static source analysis:** Parses Python files with Ruff's parser without importing or executing user modules. For TypeScript, runs Temporal Typing's front-end, which type-checks the file and does not run it.
 - **Full specification coverage:** Implements the [Temporal Typing checker specification](https://github.com/soasme/temporal-typing/blob/main/docs/checker.md), checking assumptions, invariants, action invariants, temporal properties under weak and strong fairness, method-body conformance, frame conditions, assertions, function contracts, deadlocks, and refinements.
-- **Python-level counterexamples:** Reports failing traces in terms of Python actions, arguments, and state variables.
+- **Source-level counterexamples:** Reports failing traces in terms of the file's own actions, arguments, and state variables, in Python or TypeScript syntax.
 - **In-process TLA⁺ model checking:** Embeds [Manyan](https://github.com/soasme/manyan) natively with deterministic multi-worker state exploration (`--workers`).
 - **CI-friendly output:** Supports human-readable output, `--quiet` filtering, versioned `--json` reports ([check.v1.json](docs/schemas/check.v1.json), [translate.v1.json](docs/schemas/translate.v1.json), [mutate.v1.json](docs/schemas/mutate.v1.json)), and standard exit codes.
 - **Inspectable translation:** Emits the generated TLA⁺ modules and model configuration via `tanny translate`.
 - **Mutation testing of specifications:** `tanny mutate` plants small bugs in action bodies and names each one the specification still passes.
-- **MCP server:** Exposes `check`, `translate` and `mutate` to AI coding agents over stdio via `tanny mcp`.
+- **MCP server:** Exposes `check`, `translate` and `mutate` to AI coding agents over stdio via `tanny mcp`. `mutate` takes Python only.
 
 ## Installation
 
-Prebuilt wheels are published to PyPI for Linux (`x86_64`, `aarch64`) macOS (`arm64`, `x86_64`), and Windows (`x86_64`), requiring Python 3.10 or later. On Windows a check runs with one worker: `--workers` is accepted and has no effect.
+Prebuilt wheels are published to PyPI for Linux (`x86_64`, `aarch64`) macOS (`arm64`, `x86_64`), and Windows (`x86_64`), requiring Python 3.10 or later. Checking TypeScript also needs Node.js 22 or later and the `temporal-typing` npm package: see [TypeScript](#typescript). On Windows a check runs with one worker: `--workers` is accepted and has no effect.
 
 Install globally with [uv](https://docs.astral.sh/uv/):
 
@@ -82,7 +85,7 @@ The compiled binary is written to `target/release/tanny`.
 
 ## Quick Start
 
-Run `tanny check` on one or more Python files or directories containing `temporal_typing.Model` definitions:
+Run `tanny check` on one or more Python files or directories containing `temporal_typing.Model` definitions (for TypeScript, see [TypeScript](#typescript) below):
 
 ```sh
 tanny check examples/
@@ -106,25 +109,64 @@ Each `Model(...)` discovered in the input paths receives one verdict (`PASS`, `F
 
 ### TypeScript
 
-Tanny checks a `.ts` file as the [Temporal IR](https://github.com/soasme/temporal-typing/blob/main/docs/ir.md) document that Temporal Typing's TypeScript front-end writes of it. The front-end type-checks the file with TypeScript's compiler. Install it in the project (`npm install temporal-typing`), and Tanny runs the `node_modules/.bin/temporal-typing` above the file, else the `temporal-typing` on `PATH`; `TANNY_TYPESCRIPT` names another command. That command is the project's own code, as its `npm` dependencies are: check a TypeScript file only in a checkout you would run `npm install` in.
+Tanny checks a `.ts` file as the [Temporal IR](https://github.com/soasme/temporal-typing/blob/main/docs/ir.md) document that Temporal Typing's TypeScript front-end writes of it. The front-end type-checks the file with TypeScript's compiler, so it needs Node.js 22 or later. Install it in the project (`npm install temporal-typing`), and Tanny runs the `node_modules/.bin/temporal-typing` above the file, else the `temporal-typing` on `PATH`; `TANNY_TYPESCRIPT` names another command. That command is the project's own code, as its `npm` dependencies are: check a TypeScript file only in a checkout you would run `npm install` in.
+
+Save the hour clock as `specs/hour_clock.ts`. It is Temporal Typing's `typescript/examples/hour_clock.ts`:
+
+```ts
+import { action, init, invariant, Model, prime, range, spec, type State } from "temporal-typing";
+
+@spec({
+  init: init((s: HourClock) => range(1, 13).includes(s.hr)),
+  typeOk: invariant((s: HourClock) => 1 <= s.hr && s.hr <= 12),
+})
+export class HourClock {
+  hr!: State<number>;
+
+  @action((s: HourClock) => prime(s.hr) === (s.hr !== 12 ? s.hr + 1 : 1))
+  tick(): void {
+    this.hr = this.hr !== 12 ? this.hr + 1 : 1;
+  }
+}
+
+export const hourClockModel = new Model(HourClock);
+```
 
 ```sh
-tanny check typescript/examples/hour_clock.ts
+tanny check specs/hour_clock.ts
 ```
 
 ```text
-PASS typescript/examples/hour_clock.ts::hourClockModel  12 states
+PASS specs/hour_clock.ts::hourClockModel  12 states
 ```
 
-A directory is checked with each TypeScript file under it that imports from `temporal-typing`, as with each Python file. A Temporal IR document (`.json`) that any front-end wrote is checked the same way.
+A directory is checked with each TypeScript file under it that imports from `temporal-typing`, as with each Python file. A Temporal IR document (`.json`) that any front-end wrote is checked the same way. A `FAIL` prints its trace in TypeScript syntax, with the TypeScript file's lines.
+
+### Python and TypeScript
+
+`tanny check`, `tanny translate`, `tanny mutate` and `tanny mcp` read both languages, with these differences:
+
+| | Python | TypeScript |
+| --- | --- | --- |
+| `check`: verdicts, `--json`, `--quiet`, `--model`, `--workers`, `--simulate`, `--itf`, `--strict`, `--trace`, `--timeout`, `--memory` | yes | yes |
+| `check --inductive` | yes | no: `ERROR unsupported`, as its models give domains by parameter, not by type |
+| `check --plain`: code without Temporal Typing | yes | no: the file is checked as a TypeScript specification |
+| `translate`, `translate --json` | yes | yes |
+| `mutate` of a file | yes | yes |
+| `mutate` of a directory, and the MCP `mutate` tool | yes | no |
+| `diff` of two `check --json` reports | yes | yes |
+| `--root`, and `[tool.tanny]` `root` | yes | no: TypeScript's compiler finds imports |
+| diagnostics of the front-end in `tanny check --json` | yes | yes |
+| diagnostics in an editor, `tanny lsp` | yes | no |
+| WebAssembly build in `javascript/` | yes | no |
 
 ## Usage
 
-`tanny` provides five subcommands: `check`, `translate`, `mcp`, `diff`, and `skill`.
+`tanny` provides seven subcommands: `check`, `translate`, `mcp`, `diff`, `skill`, `mutate` and `lsp`. Each works on Python; [TypeScript](#python-and-typescript) is read by `check`, `translate`, `mutate`, `mcp` and `diff`.
 
 ### `tanny check`
 
-Check every `Model` in the given Python files and directories:
+Check every `Model` in the given Python and TypeScript files and directories:
 
 ```sh
 tanny check [OPTIONS] <PATHS>...
@@ -132,7 +174,7 @@ tanny check [OPTIONS] <PATHS>...
 
 | Option | Description |
 | --- | --- |
-| `--root <DIR>` | Search `<DIR>` for imports before each file's own directory. May be repeated. |
+| `--root <DIR>` | Search `<DIR>` for Python imports before each file's own directory. May be repeated. |
 | `-m, --model <NAME>` | Check only models matching `<NAME>`. May be repeated. |
 | `--json` | Emit verdicts and diagnostics as JSON. |
 | `-q, --quiet` | Suppress `PASS` verdicts in text output. |
@@ -155,7 +197,7 @@ A `[tool.tanny]` table in `pyproject.toml` gives the defaults of `paths`, `--roo
 
 ### `tanny translate`
 
-Print the TLA⁺ modules and `Main.cfg` configuration generated for a specific model:
+Print the TLA⁺ modules and `Main.cfg` configuration generated for a specific model of a Python or TypeScript file:
 
 ```sh
 tanny translate [--root <DIR>] <PATH> <MODEL>
@@ -175,9 +217,15 @@ and the errors outside every model as `unread`; it exits 2 if any is refused.
 tanny translate --json examples/die_hard.py
 ```
 
+For TypeScript, the model is the exported name, and the modules extend `Ir` in place of `Py`:
+
+```sh
+tanny translate specs/hour_clock.ts hourClockModel
+```
+
 ### `tanny mcp`
 
-Run Tanny as a [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server over stdio, exposing `check`, `translate` and `mutate` to coding agents:
+Run Tanny as a [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server over stdio, exposing `check`, `translate` and `mutate` to coding agents. `check` and `translate` take Python and TypeScript files; `mutate` takes Python only:
 
 ```json
 {
@@ -192,7 +240,7 @@ Run Tanny as a [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) 
 
 ### `tanny lsp`
 
-[experimental] Run Tanny as a Language Server over stdio: your editor shows the front-end's diagnostics of each Python file as you edit it, without checking a model. The [manual](docs/manual.md#tanny-lsp) has Neovim and Helix settings.
+[experimental] Run Tanny as a Language Server over stdio: your editor shows the front-end's diagnostics of each Python file as you edit it, without checking a model. It reads Python only: a TypeScript file gets no diagnostics. The [manual](docs/manual.md#tanny-lsp) has Neovim and Helix settings.
 
 ### `tanny diff`
 
@@ -215,6 +263,17 @@ bounded_queue.py::ring_buffer_model  killed 13 of 19; 3 invalid
 bounded_queue.py:90  push  self.size += 1 → pass  survives
 ```
 
+A TypeScript file is mutated the same way, and shown in TypeScript (a directory of TypeScript files is not read):
+
+```sh
+tanny mutate specs/bounded_queue.ts
+```
+
+```text
+specs/bounded_queue.ts::ringBufferModel  killed 21 of 22; 1 invalid
+specs/bounded_queue.ts:98  pop  assert item !== null → (deleted)  survives
+```
+
 ### `tanny skill`
 
 Print the agent skill of the Temporal Typing release this Tanny checks, so an agent reads the one that matches the tools it runs; `tanny skill references/patterns.md` prints a file it links to:
@@ -230,10 +289,10 @@ tanny skill
 | Verdict | Meaning |
 | --- | --- |
 | `PASS` | Every obligation holds for all reachable states within the model's bounds. Prints the distinct state count, parameter domains, state constraint, and symmetry sets. |
-| `FAIL` | A specification obligation was violated. Prints the failure kind, failing clause or action name, detail, and a counterexample trace in Python terms. |
-| `ERROR` | The model could not be checked (invalid declaration, unsupported construct, vacuous initial state, or internal error). Prints a `file:line` diagnostic. |
+| `FAIL` | A specification obligation was violated. Prints the failure kind, failing clause or action name, detail, and a counterexample trace in the file's language. |
+| `ERROR` | The model could not be checked (invalid declaration, unsupported construct, vacuous initial state, no TypeScript front-end, or internal error). Prints a `file:line` diagnostic. |
 
-**Failure kinds:** `invariant`, `action-invariant`, `property`, `assumption`, `refinement`, `contract`, `deadlock`, `conformance` (method body violating its `Action`, `Ensures`, frame, or return-type `Where`), `assertion` (failing Python `assert`), and `runtime` (evaluation error such as out-of-range indexing).
+**Failure kinds:** `invariant`, `action-invariant`, `property`, `assumption`, `refinement`, `contract`, `deadlock`, `conformance` (method body violating its `Action`, `Ensures`, frame, or return-type `Where`), `assertion` (failing `assert`), and `runtime` (evaluation error such as out-of-range indexing).
 
 ### Exit codes
 
@@ -280,7 +339,8 @@ Passing `--json` writes a JSON object containing `verdicts`, top-level `diagnost
 ## In the browser
 
 `javascript/` runs Tanny, Manyan linked in, as WebAssembly in a worker, on
-Python files in memory. Its verdicts and TLA⁺ are the command line's: it is
+Python files in memory. It does not read TypeScript: that needs Node.js to run
+the front-end. Its verdicts and TLA⁺ are the command line's: it is
 the same program, and `make test-javascript` checks they agree.
 
 ```js
@@ -293,16 +353,19 @@ target (`rustup target add wasm32-unknown-emscripten`), and emcc.
 
 ## Architecture
 
-Tanny is organized as a Cargo workspace with four crates (and embeds [Manyan](https://crates.io/crates/manyan) from crates.io):
+Tanny is organized as a Cargo workspace with five crates (and embeds [Manyan](https://crates.io/crates/manyan) from crates.io):
 
 | Crate | Responsibility |
 | --- | --- |
 | [`tanny`](https://github.com/soasme/tanny/tree/main/crates/tanny) | Executable entry point; orchestrates checking and formats verdicts and traces. |
-| [`tanny-cli`](https://github.com/soasme/tanny/tree/main/crates/tanny-cli) | Command-line interface definitions (`check` and `translate`). |
-| [`tanny-frontend`](https://github.com/soasme/tanny/tree/main/crates/tanny-frontend) | Static parser and analyzer (checker spec §1–3, §6) built on `ruff_python_parser`. |
+| [`tanny-cli`](https://github.com/soasme/tanny/tree/main/crates/tanny-cli) | Command-line interface definitions. |
+| [`tanny-frontend`](https://github.com/soasme/tanny/tree/main/crates/tanny-frontend) | Python front-end: static parser and analyzer (checker spec §1–3, §6) built on `ruff_python_parser`. |
 | [`tanny-translate`](https://github.com/soasme/tanny/tree/main/crates/tanny-translate) | Translates Python specifications, method bodies, and models into TLA⁺ (checker spec §4–5). |
+| [`tanny-ir`](https://github.com/soasme/tanny/tree/main/crates/tanny-ir) | Reads a Temporal IR document, which is what a TypeScript file is read as, and translates its models into TLA⁺ with `Ir.tla`. |
 
 ### Translation model
+
+The bullets describe Python. A TypeScript model takes the same steps in `tanny-ir`, with `Ir.tla` in place of `Py.tla`.
 
 - **Method bodies:** Lowered to pure transformations over a record holding state variables and local bindings; loops are lowered to recursive TLA⁺ operators.
 - **Obligations:** Invariants, action invariants, assumptions, and temporal properties map directly to TLA⁺ `INVARIANT`, `ASSUME`, and `PROPERTY` clauses. Operational obligations—conformance of a method body to its `Action`, `Ensures`, frame (`Modifies`), return-type `Where`, Python `assert`, and runtime errors—are encoded as tagged `Assert` checks so counterexamples identify the exact failure kind.
@@ -342,14 +405,14 @@ See [CHANGELOG.md](https://github.com/soasme/tanny/blob/main/CHANGELOG.md) for r
 ## Documentation
 
 - [Manual](https://github.com/soasme/tanny/blob/main/docs/manual.md) — installation, CLI reference, import resolution, verdicts, diagnostic codes, JSON schema, exit codes, and CI setup.
-- [Architecture](https://github.com/soasme/tanny/blob/main/docs/architecture.md) — workspace crates, front-end pipeline, Python-to-TLA⁺ translation (`Py.tla`, body lowering, tagged `Assert`s, refinements, contracts), and conformance testing.
-- [What a PASS Trusts](https://github.com/soasme/tanny/blob/main/docs/trust.md) — each part a verdict passes through (Ruff's parser, the front-end, the translation, `Py.tla`, Manyan), file by file, what checks it independently, and what no check covers.
+- [Architecture](https://github.com/soasme/tanny/blob/main/docs/architecture.md) — workspace crates, the Python and TypeScript pipelines, translation to TLA⁺ (`Py.tla`, `Ir.tla`, body lowering, tagged `Assert`s, refinements, contracts), and conformance testing.
+- [What a PASS Trusts](https://github.com/soasme/tanny/blob/main/docs/trust.md) — each part a verdict passes through (Ruff's parser or the TypeScript front-end, the translation, `Py.tla` or `Ir.tla`, Manyan), file by file, what checks it independently, and what no check covers.
 - [Roadmap](https://github.com/soasme/tanny/blob/main/docs/roadmap.md) — where Tanny is going: plain code without annotations, a small property API, more checker features, wider language coverage, and proofs.
 - [Checker Specification](https://github.com/soasme/temporal-typing/blob/main/docs/checker.md) — upstream Temporal Typing specification defining what a checker must accept, reject, check, and report.
 
 ## Related Projects
 
-- [Temporal Typing](https://github.com/soasme/temporal-typing) — Temporal specification annotations for Python and the checker specification.
+- [Temporal Typing](https://github.com/soasme/temporal-typing) — Temporal specification annotations for Python and TypeScript, and the checker specification.
 - [Manyan](https://github.com/soasme/manyan) — Fast, embeddable TLA⁺ model checker written in C11.
 
 ## License

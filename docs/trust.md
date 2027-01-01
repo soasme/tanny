@@ -1,7 +1,8 @@
 # What a PASS Trusts
 
 A PASS says that each state the model reaches satisfies what the
-specification states, with Python's meaning. A user who acts on it trusts
+specification states, with the meaning of its language, Python's or
+TypeScript's. A user who acts on it trusts
 each part the verdict passes through. This page lists those parts, file by
 file, what checks each part independently, and what no check covers.
 Independently means with code that Tanny does not share: CPython,
@@ -15,9 +16,15 @@ A Python model passes through:
 file.py → ruff_python_parser → tanny-frontend → tanny-translate + Py.tla → Manyan → tanny (check.rs) → PASS
 ```
 
-A TypeScript file or a Temporal IR document passes through Temporal
-Typing's TypeScript front-end (run with node), `tanny-ir` with `Ir.tla`,
-Manyan, and `tanny`.
+A TypeScript file passes through Temporal Typing's TypeScript front-end
+(run with node, which reads the file with TypeScript's compiler and writes a
+Temporal IR document), `tanny-ir` with `Ir.tla`, Manyan, and `tanny`. A
+Temporal IR document skips the front-end. Most checks below read Python
+files only: [TypeScript](#typescript) says which reach a TypeScript file.
+
+```text
+file.ts → temporal-typing --ir → Temporal IR → tanny-ir + Ir.tla → Manyan → tanny (check.rs) → PASS
+```
 
 ## The checks
 
@@ -49,6 +56,25 @@ Ruff's `SemanticSyntaxChecker`.
   Typing's front-end refuses, which reads with CPython's `ast`.
 - **Not checked:** syntax that no suite file, regression or random
   specification has.
+
+## TypeScript
+
+A PASS of a TypeScript file trusts TypeScript's compiler and Temporal
+Typing's TypeScript front-end to read the file as its meaning in the
+IR, and `tanny-ir` to give the IR its meaning in TLA⁺. Of the checks above,
+Tanny's tests (`tests/ir.rs`, with the documents of `tests/ir/`) reach
+this path on every `make check`, and nothing else does. `make coverage` runs
+the suite's TypeScript examples and random TypeScript specifications
+(`typescript/fuzz/diff.py`), and ignores the result. Conformance, the oracle, fuzz,
+guards, TLC and the TLA⁺ models read Python files only.
+
+- **Checked by:** the tests of Temporal Typing's TypeScript front-end, which
+  this page does not cover, for what the front-end writes.
+- **Not checked:** what the front-end writes against what TypeScript does
+  when it runs the code. No reference runs a TypeScript model. A wrong PASS
+  of the front-end, as a decorator that replaces an action
+  (`Account.prototype.withdraw = f`) was once, is not caught by Tanny. Tanny
+  refuses a document that lacks what it needs, as an ERROR.
 
 ## Front-end: `crates/tanny-frontend`
 
@@ -113,7 +139,7 @@ each violation.
 | file | what a PASS trusts it for | checked by |
 | --- | --- | --- |
 | `check.rs` | the job given to Manyan; the PASS, FAIL or ERROR read from its outcome, by the tags of `Assert` and the obligations; each contract by its own check first; `Cover`, never-taken actions and never-run lines, from a second run with marks | conformance (verdict, kind, name, warnings); the oracle (kind, name, trace length, and with `--trace`, that a FAIL's trace is a behavior of the model); TLC each night; Tanny's tests |
-| `ir.rs`, and `crates/tanny-ir` (`lower.rs`, `Ir.tla`, `ir.rs`) | a TypeScript file or an IR document, checked as a Python model is | Tanny's tests (`tests/ir.rs`) |
+| `ir.rs`, and `crates/tanny-ir` (`lower.rs`, `Ir.tla`, `ir.rs`) | a TypeScript file or an IR document, checked as a Python model is | Tanny's tests (`tests/ir.rs`); nothing else: see [TypeScript](#typescript) |
 | `main.rs`, `crates/tanny-cli` | the command line and the exit code | Tanny's tests |
 
 `clauses.rs` and `diff.rs` (`tanny diff`), `itf.rs`, `mutate.rs`,

@@ -1,12 +1,14 @@
 # Tanny Manual
 
-Tanny is a static model checker for Python specifications written with [Temporal Typing](https://github.com/soasme/temporal-typing). It reads declarations from Python source without executing user code, translates each `Model` into TLA⁺, and checks it in process with [Manyan](https://github.com/soasme/manyan).
+Tanny is a static model checker for Python and TypeScript specifications written with [Temporal Typing](https://github.com/soasme/temporal-typing). It reads declarations from Python source, or from the Temporal IR document of TypeScript source, without executing user code, translates each `Model` into TLA⁺ with the semantics of its language, and checks it in process with [Manyan](https://github.com/soasme/manyan).
+
+Each command reads Python. A TypeScript file, or a Temporal IR document, is read by `tanny check`, `tanny translate`, `tanny mutate` (a file, not a directory), `tanny mcp` (`check` and `translate`) and `tanny diff`. [Python and TypeScript](#python-and-typescript) lists what each language has.
 
 This manual covers installation, CLI commands and flags, file and import resolution, configuration, verdicts, diagnostics, JSON output, exit codes, and CI integration. For the specification language itself, see Temporal Typing's [Guide](https://github.com/soasme/temporal-typing/blob/main/docs/guide.md), [Semantics](https://github.com/soasme/temporal-typing/blob/main/docs/semantics.md), and [Checker Specification](https://github.com/soasme/temporal-typing/blob/main/docs/checker.md).
 
 ## Installation
 
-Prebuilt wheels are published on PyPI for Linux (`x86_64`, `aarch64`) macOS (`arm64`, `x86_64`), and Windows (`x86_64`), supporting Python 3.10 and later. On Windows a check runs with one worker: `--workers` is accepted and has no effect.
+Prebuilt wheels are published on PyPI for Linux (`x86_64`, `aarch64`) macOS (`arm64`, `x86_64`), and Windows (`x86_64`), supporting Python 3.10 and later. Checking TypeScript also needs Node.js 22 or later and `npm install temporal-typing` in the project: see [`tanny check`](#tanny-check). On Windows a check runs with one worker: `--workers` is accepted and has no effect.
 
 ```sh
 # Install as a standalone CLI tool with uv
@@ -75,9 +77,39 @@ ERROR, a file it cannot read, arguments that are wrong). Each command's
 Commands and flags marked `[experimental]` may change in any release: see
 [Stability](#stability). Each command's exit codes are in [Exit Codes](#exit-codes).
 
+### Python and TypeScript
+
+Python is read from source with Ruff's parser. TypeScript is read by Temporal Typing's TypeScript front-end, which writes a Temporal IR document that Tanny checks: see [`tanny check`](#tanny-check). The commands and flags that differ:
+
+| | Python | TypeScript |
+| --- | --- | --- |
+| `check`: verdicts, `--json`, `--quiet`, `--model`, `--workers`, `--simulate`, `--itf`, `--strict`, `--trace`, `--timeout`, `--memory` | yes | yes |
+| `check --inductive` | yes | no: `ERROR unsupported`, as a model of a document gives domains by parameter, not by type |
+| `check --plain` | yes | no: the file is checked as a TypeScript specification, never as plain code |
+| `check --root`, `root` of `[tool.tanny]` | yes | no: TypeScript's compiler finds imports |
+| `translate`, `translate --json` | yes | yes |
+| `mutate` of a file | yes | yes |
+| `mutate` of a directory, the MCP `mutate` tool | yes | no: a directory of TypeScript files mutates nothing |
+| `diff` of two `check --json` reports | yes | yes |
+| `never-run` lines and `checked.unreached` | yes | no: a statement of a document has no line of its own |
+| diagnostics from `tanny lsp` | yes | no |
+| `javascript/`, Tanny in WebAssembly | yes | no |
+
+Every other field and exit code is the same.
+
 ### `tanny check`
 
-Check every `Model(...)` found in the supplied Python files and directories, TypeScript files, and Temporal IR documents (`.json`). Tanny reads a `.ts` file with Temporal Typing's TypeScript front-end, which type-checks it with TypeScript's compiler and writes it as a Temporal IR document. Tanny runs the command `TANNY_TYPESCRIPT` names; without it, the `node_modules/.bin/temporal-typing` in the nearest directory above the file that has one, else the `temporal-typing` command on `PATH`. That command is the project's own code, as its `npm` dependencies are: check a TypeScript file only in a checkout you would run `npm install` in. A directory gives its Python files, and its TypeScript files that import from `temporal-typing`; hidden directories and `node_modules` are not searched.
+Check every `Model(...)` found in the supplied Python files and directories, TypeScript files and directories, and Temporal IR documents (`.json`). Tanny reads a `.ts` file with Temporal Typing's TypeScript front-end, which type-checks it with TypeScript's compiler and writes it as a Temporal IR document. Tanny runs the command `TANNY_TYPESCRIPT` names; without it, the `node_modules/.bin/temporal-typing` in the nearest directory above the file that has one, else the `temporal-typing` command on `PATH`. That command is the project's own code, as its `npm` dependencies are: check a TypeScript file only in a checkout you would run `npm install` in. A directory gives its Python files, and its TypeScript files that import from `temporal-typing`; hidden directories and `node_modules` are not searched.
+
+Save Temporal Typing's hour clock as `specs/hour_clock.ts` in a project that has run `npm install temporal-typing`, and check it:
+
+```sh
+tanny check specs/hour_clock.ts
+```
+
+```text
+PASS specs/hour_clock.ts::hourClockModel  12 states
+```
 
 ```sh
 tanny check [OPTIONS] <PATHS>...
@@ -85,8 +117,8 @@ tanny check [OPTIONS] <PATHS>...
 
 | Option | Default | Description |
 | --- | --- | --- |
-| `<PATHS>...` | `paths` of [`[tool.tanny]`](#configuration), else required | One or more Python files or directories to scan. |
-| `--root <DIR>` | `root` of [`[tool.tanny]`](#configuration), else none | Directory searched for absolute imports before each file's own package root. Repeat to pass multiple roots; searched in the order given. |
+| `<PATHS>...` | `paths` of [`[tool.tanny]`](#configuration), else required | One or more Python or TypeScript files or directories to scan, or Temporal IR documents. |
+| `--root <DIR>` | `root` of [`[tool.tanny]`](#configuration), else none | Python only. Directory searched for absolute imports before each file's own package root. Repeat to pass multiple roots; searched in the order given. |
 | `-m, --model <NAME>` | *(all models)* | Check only models whose variable name equals `<NAME>`. Repeat to select multiple models. |
 | `--json` | `false` | Print verdicts and top-level diagnostics as JSON to stdout instead of human-readable text. |
 | `-q, --quiet` | `false` | Suppress `PASS` lines in human-readable text output (no effect with `--json`). |
@@ -122,11 +154,29 @@ tanny check --simulate 10000 --depth 50 examples/two_phase_commit.py
 # Whether the states the implementation logged are a behavior of the model
 tanny check -m impl_model --trace run.ndjson examples/die_hard.py
 
-# Whether the invariants are inductive within the model's domains
+# Whether the invariants are inductive within the model's domains (Python only)
 tanny check --inductive examples/mutex.py
 
 # Integers past 2**31 - 1, as TLA⁺ has them
 tanny check --strict tests/regress/strict.py
+
+# TypeScript: a file, with the options above; a directory gives its .ts files too
+tanny check -m implModel --workers 4 specs/die_hard.ts
+tanny check --simulate 10000 --depth 50 specs/
+```
+
+A TypeScript `FAIL` reads as its Python one does, in TypeScript's names (`specs/die_hard.ts` is Temporal Typing's `typescript/examples/die_hard.ts`):
+
+```text
+$ tanny check -m implModel specs/die_hard.ts
+FAIL specs/die_hard.ts::implModel  invariant notSolved at specs/die_hard.ts:52
+    1. init: small=0, big=0
+    2. fillBig() at specs/die_hard.ts:64: small=0, big=5
+    3. pourBigToSmall() at specs/die_hard.ts:86: small=3, big=2
+    4. emptySmall() at specs/die_hard.ts:69: small=0, big=2
+    5. pourBigToSmall() at specs/die_hard.ts:86: small=2, big=0
+    6. fillBig() at specs/die_hard.ts:64: small=2, big=5
+    7. pourBigToSmall() at specs/die_hard.ts:86: small=3, big=4
 ```
 
 #### Strict answers
@@ -389,7 +439,8 @@ first, as without `--inductive`.
 #### Plain code
 
 `tanny check --plain FILE` checks a Python module that imports nothing from
-Temporal Typing, `[experimental]`:
+Temporal Typing, `[experimental]`. It reads Python only: a `.ts` file is checked
+as a TypeScript specification, and the flag has no effect on it:
 
 ```python
 free = 2
@@ -478,13 +529,27 @@ tanny translate [--root <DIR>] <PATH> <MODEL>
 
 | Argument / Option | Description |
 | --- | --- |
-| `<PATH>` | Python file defining the model. |
+| `<PATH>` | Python or TypeScript file, or Temporal IR document, defining the model. |
 | `<MODEL>` | Variable name of the `Model(...)` to translate. |
 | `--root <DIR>` | Directory searched for absolute imports before the file's own package root. May be repeated. `root` of [`[tool.tanny]`](#configuration) when not given. |
 
 `tanny translate` writes each module (`Main.tla`, plus any refined abstract specification modules) and `Main.cfg` to stdout separated by TLA⁺ comments (`\* Main.tla`, `\* Main.cfg`). If the model is not found or has frontend or translation errors, diagnostics are written to stderr and `tanny` exits with status `2`.
 
-Note that the emitted `Main.tla` extends the built-in `Py` prelude module (`crates/tanny-translate/src/Py.tla`), which defines Python-compatible operators (`PyDiv`, `PyMod`, `PyIx`, `PySlice`, etc.).
+Note that the emitted `Main.tla` of a Python file extends the built-in `Py` prelude module (`crates/tanny-translate/src/Py.tla`), which defines Python-compatible operators (`PyDiv`, `PyMod`, `PyIx`, `PySlice`, etc.). That of a TypeScript file extends `Ir` (`crates/tanny-ir/src/Ir.tla`), which defines the operators of the Temporal IR (`IrIn`, `IrDivFloor`, `IrAt`, etc.).
+
+```sh
+tanny translate specs/hour_clock.ts hourClockModel
+```
+
+```text
+\* Main.tla
+---- MODULE Main ----
+EXTENDS Integers, Sequences, FiniteSets, TLC, Ir
+VARIABLES v_hr
+vars == <<v_hr>>
+Cur == [s_hr |-> v_hr]
+...
+```
 
 ### `tanny mcp`
 
@@ -509,9 +574,9 @@ Example MCP client configuration:
 
 The server exposes three tools whose `structuredContent` is the same report as `--json`:
 
-- `check`: `paths`, with optional `root`, `models`, `workers`, and `simulate`, `depth` and `seed` (see [Simulation](#simulation)).
-- `translate`: `path`, with optional `root` and `model`.
-- `mutate`: `path`, with optional `root`, `model`, and `max`.
+- `check`: `paths` (Python and TypeScript), with optional `root`, `models`, `workers`, and `simulate`, `depth` and `seed` (see [Simulation](#simulation)).
+- `translate`: `path` (Python or TypeScript), with optional `root` and `model`.
+- `mutate`: `path` (Python only), with optional `root`, `model`, and `max`.
 
 ### `tanny lsp`
 
@@ -532,9 +597,10 @@ place it names to the end of that line. It checks no model: a `FAIL` and
 the warnings of a check, such as `never-taken`, come only from `tanny check`.
 Imports are found by the `root` of the [`[tool.tanny]`](#configuration)
 nearest the file, as `tanny check` run in the file's directory finds it; a
-wrong table is an error on the file's first line. TypeScript files get no
-diagnostics: Tanny reads them by running Temporal Typing's TypeScript
-front-end on the file on disk.
+wrong table is an error on the file's first line. It reads Python only. A TypeScript
+file gets no diagnostics, as Tanny reads it by running Temporal Typing's
+TypeScript front-end on the file on disk: `tanny check --json` lists its
+diagnostics, and an editor can run that on save.
 
 Neovim (0.11 or later), in `init.lua`:
 
@@ -681,6 +747,17 @@ bounded_queue.py:97  pop  self.buf = tuple(buf) → pass  survives
 bounded_queue.py:100  pop  return item → pass  survives
 ```
 
+A TypeScript file is mutated too, and each mutant is shown as TypeScript would write it (Temporal Typing's `typescript/examples/bounded_queue.ts`, `assert` being `assert item !== null` there):
+
+```sh
+tanny mutate specs/bounded_queue.ts
+```
+
+```text
+specs/bounded_queue.ts::ringBufferModel  killed 21 of 22; 1 invalid
+specs/bounded_queue.ts:98  pop  assert item !== null → (deleted)  survives
+```
+
 Each mutant changes one place in the body of an action the model takes,
 or of the function a contract's model checks; in the body of each
 function those call, transitively; and in the body of each function
@@ -754,7 +831,9 @@ A survivor is a change of behaviour that no clause notices. For each:
   statements have no line of their own, so a mutant is placed at the
   nearest line the document gives, most often the action's, and shown
   as its language would write it, about. No IR line is marked never-run:
-  only a mutant of an action no reachable state takes is.
+  only a mutant of an action no reachable state takes is. A directory is
+  read as Python: `tanny mutate` of a directory of TypeScript files names
+  no model and prints nothing, so pass each file.
 - A mutant is judged within the model's bounds: the domains, constants
   and `state_constraint`. A survivor may be killed by a larger model, and
   a mutant the model cannot tell apart from the original is not always
@@ -779,9 +858,10 @@ tanny skill references/patterns.md
 
 ## File Discovery and Import Resolution
 
-- **Directory scanning:** When a directory is passed to `tanny check`, `tanny` recursively collects all `*.py` files in lexicographical order, skipping hidden entries (names starting with `.`) and `__pycache__`.
+- **Directory scanning:** When a directory is passed to `tanny check`, `tanny` recursively collects all `*.py` files in lexicographical order, skipping hidden entries (names starting with `.`) and `__pycache__`. It then collects each `.ts`, `.mts`, `.cts` and `.tsx` file that imports from `temporal-typing`, skipping `.d.ts` files and `node_modules`.
 - **Which models run:** Only `Model(...)` declarations in the explicitly passed files/directories are checked. Modules loaded transitively through `from ... import ...` supply referenced `@spec` classes, helper functions, type aliases, and `ModelValue` sorts, without executing models defined in those imported files.
-- **Import search order:**
+- **Imports of a TypeScript file:** TypeScript's compiler finds them, so `--root` is not used.
+- **Import search order (Python):**
   - Relative imports (`from .foo import Bar`, `from ..pkg import Baz`) resolve relative to the importing file's directory.
   - Absolute `from pkg.mod import Name` imports search each `--root` directory in order, followed by the importing file's package root (the nearest ancestor directory outside any `__init__.py` package hierarchy). Both `pkg/mod.py` and `pkg/mod/__init__.py` are checked.
 - **No execution:** User code is never imported by Python or executed; all declarations are extracted statically from the syntax tree. So code that Python runs when it imports a module, and that may change what the module declares, is `unsupported`, in each file Tanny reads: at the top of a module, a statement other than an import, a definition, a name bound or a docstring (as `Account.withdraw = f`, `patch(Account)` or an `if`, except `if __name__ == "__main__":`); a decorator other than `@property`, `@spec` and `@dataclass` (not `frozen=True`, whose writes raise); and in a class, an `if` or a loop, a `metaclass`, or a special method other than `__init__`, `__post_init__`, `__repr__` and `__str__` (as `__setattr__` or `__eq__`).
@@ -919,12 +999,12 @@ first such `Cover` declared, with no trace. A `Cover` that raises is a
 
 ### `FAIL`
 
-A specification obligation was violated. The output shows `FAIL <file>::<model>  <kind> <name>[ at <file>:<line>][: <detail>]`, followed by a counterexample trace formatted in Python syntax:
+A specification obligation was violated. The output shows `FAIL <file>::<model>  <kind> <name>[ at <file>:<line>][: <detail>]`, followed by a counterexample trace formatted in the syntax of the file's language, Python or TypeScript:
 
 - Step `1` is always `init: var1=val1, var2=val2, ...`.
-- Subsequent steps show the Python action name and bound argument values, the line of the action's `def` (`deposit(amount=2) at bank.py:21: ...`), and the resulting state variables.
+- Subsequent steps show the action name and bound argument values, the line of the action's `def` (`deposit(amount=2) at bank.py:21: ...`), and the resulting state variables.
 - For temporal property (`liveness`) violations, a lasso loop ends with `back to state <N>`.
-- TLA⁺ values are decoded back into Python representations (`True`/`False`, `None`, `'str'`, tuples/lists, `frozenset(...)`, `{k: v}`, and `Sort('name')` for `ModelValue` instances).
+- TLA⁺ values are decoded back into the language's representations. Python: `True`/`False`, `None`, `'str'`, tuples/lists, `frozenset(...)`, `{k: v}`, and `Sort('name')` for `ModelValue` instances. TypeScript: `true`/`false`, `undefined`, `"str"`, `[a, b]`, `Set {1, 2}`, `Map {k => v}`, and `123n` for a `bigint`.
 
 The `at` of the verdict is the line of the clause that failed: the
 `Invariant`, `ActionInvariant`, `Property`, `Assume` or `Cover`; the
@@ -953,8 +1033,8 @@ same as `at`, of the verdict and of each step.
 | `cover` | A `Cover` clause holds in no reachable state the constraints keep, and nothing else failed. |
 | `deadlock` | A reachable state has no enabled action and `check_deadlock=True`. |
 | `conformance` | A method body disagreed with its `Action` predicate (`predicate`), `Ensures` postcondition (`ensures`), `Modifies` frame (`frame <var>`), or return-type `Where` (`result`). |
-| `assertion` | A Python `assert` statement inside a method body evaluated to false (`assert at line <N>`). |
-| `runtime` | A Python runtime error occurred while evaluating a method body or expression (e.g., division/modulo by zero, index out of range, `KeyError`, popping an empty list). |
+| `assertion` | An `assert` statement inside a method body evaluated to false (`assert at line <N>`). |
+| `runtime` | A runtime error occurred while evaluating a method body or expression (e.g., division/modulo by zero, index out of range, `KeyError`, popping an empty list, or in TypeScript an integer past its declared range). |
 | `trace` | With `--trace`, the trace is no behavior of the model: see [Trace validation](#trace-validation). |
 | `induction` | With `--inductive`, a step from a state of the domains where the invariants hold breaks one: see [Inductive invariants](#inductive-invariants). |
 
@@ -972,13 +1052,13 @@ what a loop iterates over. An item is never changed in place: write
 
 ## Diagnostics
 
-Diagnostics are reported either as an `ERROR` verdict's `kind` or in a verdict's `warnings` list.
+Diagnostics are reported either as an `ERROR` verdict's `kind` or in a verdict's `warnings` list. The tables are Python's. For a TypeScript file, Temporal Typing's front-end writes the diagnostics into the IR document, with the same fields and the codes of the checker specification (`unsupported: try is not supported in a body` at the file's line), and Tanny adds `no-front-end`.
 
 ### Error codes
 
 | Category | Code | Meaning |
 | --- | --- | --- |
-| Parsing & modules | `syntax-error` | File could not be read or failed Python parsing. |
+| Parsing & modules | `syntax-error` | File could not be read or failed Python parsing, or a Temporal IR document could not be read. |
 | | `no-front-end` | A TypeScript file, and no TypeScript front-end to read it: `npm install temporal-typing`. |
 | | `duplicate-module` | Two loaded files resolve to the same dotted module name. |
 | | `unresolved-import` | A referenced symbol was imported from a module not found under `--root` or the package root. |
@@ -1000,7 +1080,7 @@ Diagnostics are reported either as an `ERROR` verdict's `kind` or in a verdict's
 | | `bad-write` | A method body assigns to a `Constant` field. |
 | | `bad-arity` | Wrong number of arguments to an operator, builtin, primitive, or action call. |
 | | `level-error` | Temporal or primed expression used in an invalid TLA⁺ level context (e.g., `prime(...)` inside a state-level predicate). |
-| | `unsupported` | Valid Python construct outside the subset supported by Tanny. |
+| | `unsupported` | Valid Python or TypeScript construct outside the subset supported by Tanny. |
 | Internal | `internal` | Manyan rejected Tanny's generated TLA⁺ translation. This is always a bug in Tanny; please report it with `tanny translate` output. |
 
 ### Warning codes
@@ -1060,7 +1140,7 @@ With `--json`, `tanny check` prints a single JSON object to stdout (formal JSON 
 | `verdicts[].detail` | `string` | Summary (`PASS`), failure detail (`FAIL`), or diagnostic message (`ERROR`). |
 | `verdicts[].at` | `string`, absent if none | Where the `FAIL` is in the source, as `file:line`, as the text output's `at` gives it (see [`FAIL`](#fail)). |
 | `verdicts[].warnings` | `string[]` | Deduplicated warning codes associated with the model. |
-| `verdicts[].trace` | `string[]` | Counterexample steps in Python syntax (`FAIL` only; empty otherwise). |
+| `verdicts[].trace` | `string[]` | Counterexample steps in the file's syntax, Python or TypeScript (`FAIL` only; empty otherwise). |
 | `verdicts[].temporal_trace` | `0`, absent if no `steps` | The version of the trace `steps` is (temporal-typing docs/ir.md §10-11): a `FAIL` with `steps` is a trace a front-end reads back. |
 | `verdicts[].steps` | `object[]`, absent if empty | The counterexample as Temporal IR values (temporal-typing docs/ir.md §2), of a Python model as of an IR one: each step's `action` (`null` for the initial state), its `args`, the `state` after it, and, absent for the initial state, `at`, the `file:line` of the action. A Python `tuple[T, ...]` and `list[T]` are each a `seq`, a `set` and `frozenset` a `set`, a `dict` a `map`, a `ModelValue` a `model`, and `None` `null`: the replay reads which one from the class's annotations. A front-end reads it back to replay the trace as a test. Absent when a value of the trace is not an IR value. |
 | `verdicts[].checked` | `object`, `PASS` only | What the `PASS` checked: `states`, the `domains` by `action.parameter` (and `function.parameter`, `function.return` for a call by contract) with each value as the source language prints it, whether a state constraint `bounded` the search, the `symmetry` sets applied, the `trusted` functions, `Opaque()` ones, whose contracts it took unchecked (absent if none), and, absent if none, the lines of action bodies no reachable state runs, `unreached`, sorted, as `file:line`; whether it checks deadlock, `check_deadlock`; its `clauses`, each clause it checks, action it takes and contract its calls are taken by: a `kind`, the action or function it is `of`, its `name`, and a `digest` that its layout and comments do not change, of it and the names of what it reads (see [`tanny diff`](#tanny-diff)); `digests`, the version of the digests; and its `constants`, each constant's value by name, absent if none. `tanny diff` compares it. |
