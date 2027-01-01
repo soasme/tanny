@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `tanny check --plain` ends the trace of a failing assertion or runtime error in the call that fails, shows only the values each step changes, and `--replay` runs the original program to reproduce the failure on its source line ([#33](https://github.com/soasme/tanny/issues/33)).
 - `tanny check --plain` takes a parameter's values from the guard that opens its function, and `--inferred` shows the state, domains, guards and updates it read ([#33](https://github.com/soasme/tanny/issues/33)).
 - The docs show each example in Python and TypeScript as tabs, with the command and its output, which `make check-docs` checks.
 - `tanny check --plain` checks `_` helpers without type hints, inferring their types at each call ([#33](https://github.com/soasme/tanny/issues/33)).

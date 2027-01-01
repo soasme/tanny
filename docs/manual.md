@@ -810,6 +810,12 @@ own is the fairness they assume. The block never runs.
   function that reaches names by `globals()`, `exec` or `setattr`.
 - A list, set or dict that two names share is refused, as everywhere.
 
+`--replay` runs the original program after each `FAIL assertion` or `FAIL
+runtime`, only when asked: it calls the trace's functions in order, shows
+the values each changes and the failing line, and ends with `reproduced` or,
+with exit status 2, `not reproduced`. It runs `python3` and the module's code
+at import.
+
 [docs/plain.md](plain.md) gives the whole contract.
 
 ### `tanny translate`
@@ -1550,6 +1556,7 @@ These are:
 - `tanny check --inductive`
 - `tanny check --plain`
 - `tanny check --inferred`
+- `tanny check --replay`
 - `tanny check --timeout`
 - `tanny check --memory`
 - `tanny mutate`

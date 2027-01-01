@@ -271,6 +271,111 @@ changes nothing makes nothing fair.
 A type checker does not find `tanny` yet. State and action constraints are
 [designed](plain-properties.md), not built.
 
+## Replay
+
+A `FAIL assertion` or `FAIL runtime` shows each call that leads to it, with
+its arguments and, after the first state, only the values it changes. The
+last step is the call that fails. It reaches no state, so it shows the kind
+and the line of the `assert`. Without the guard `who in held`, the same caller
+takes twice, and free and held slots no longer sum to the capacity:
+
+```python file=pool.py
+from typing import Literal
+
+free = 2
+held: set[str] = set()
+
+
+def take(who: Literal["a", "b", "c"]):
+    global free
+    if free == 0:
+        return
+    held.add(who)
+    free -= 1
+    assert free + len(held) == 2
+
+
+def give(who: Literal["a", "b", "c"]):
+    global free
+    if who not in held:
+        return
+    held.remove(who)
+    free += 1
+    assert free <= 2
+```
+
+```sh
+tanny check --plain pool.py
+```
+
+```text
+FAIL pool.py::pool  assertion take at pool.py:13: assert at line 13
+    1. init: free=2, held=frozenset()
+    2. take(who='a') at pool.py:7: free=1, held=frozenset({'a'})
+    3. take(who='a') at pool.py:7: assertion at pool.py:13
+```
+
+Tanny never runs the program to check it. `--replay` runs it, only when
+asked: it imports the module, calls the functions of the trace in order, and
+shows the values each call changes, as Python holds them, and the source line
+that fails.
+
+```sh
+tanny check --plain --replay pool.py
+```
+
+```text
+FAIL pool.py::pool  assertion take at pool.py:13: assert at line 13
+    1. init: free=2, held=frozenset()
+    2. take(who='a') at pool.py:7: free=1, held=frozenset({'a'})
+    3. take(who='a') at pool.py:7: assertion at pool.py:13
+replay pool.py::pool
+  1. take(who='a'): free=1, held={'a'}
+  2. take(who='a'): AssertionError
+     pool.py:13: assert free + len(held) == 2
+reproduced: assertion at pool.py:13
+```
+
+A replay that does not fail at that line prints `not reproduced`, and the
+exit status is 2. A `FAIL` of a property is not replayed: no line of the
+program states it. `--replay` runs `python3`, and the module's own code at
+import: use it on code you trust. With the guard back, the same domains pass:
+
+```python file=pool.py
+from typing import Literal
+
+free = 2
+held: set[str] = set()
+
+
+def take(who: Literal["a", "b", "c"]):
+    global free
+    if free == 0 or who in held:
+        return
+    held.add(who)
+    free -= 1
+    assert free + len(held) == 2
+
+
+def give(who: Literal["a", "b", "c"]):
+    global free
+    if who not in held:
+        return
+    held.remove(who)
+    free += 1
+    assert free <= 2
+```
+
+```sh
+tanny check --plain --replay pool.py
+```
+
+```text
+PASS pool.py::pool  7 states; take.who ∈ {'a', 'b', 'c'}, give.who ∈ {'a', 'b', 'c'}
+```
+
+TypeScript does not support `--plain` yet, so it has no replay.
+
 ## How it is checked
 
 A second reader in `tanny-frontend` fills the same `Spec` and `Model` that
@@ -299,4 +404,5 @@ which keeps what two names share, and evaluates each property's predicate in
 each state and step. It reads none of the rules above. For each
 model in `tests/plain/` and for random ones, Tanny's verdict, state count
 and shortest trace length must be CPython's, or Tanny's must be an `ERROR`
-that refuses the code. `make oracle` runs it.
+that refuses the code. Of each `FAIL assertion` and `FAIL runtime`, the
+`--replay` must reproduce it. `make oracle` runs it.
