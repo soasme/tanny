@@ -204,6 +204,89 @@ fn an_action_no_state_reached_enables_is_a_warning_of_its_pass() {
     assert!(text.contains("::door_model  2 states; never taken: unlock (warns never-taken)"), "{text}");
 }
 
+const LEADS: &str = r#"
+from dataclasses import dataclass
+from typing import Annotated
+
+from temporal_typing import Action, Fairness, Model, Property, Requires, State, leads_to, spec, weak_fairness
+
+
+@spec(
+    fair=Fairness(lambda s: weak_fairness(s.tick())),
+    never=Property(lambda s: leads_to(s.n == 5, s.n == 0)),
+    reached=Property(lambda s: leads_to(s.n == 1, s.n == 2)),
+)
+@dataclass
+class Counter:
+    n: State[int] = 0
+
+    def tick(self) -> Annotated[None, Action(), Requires(lambda s: s.n < 2)]:
+        self.n += 1
+
+
+@spec(never=Property(lambda s: leads_to(s.n == 5, s.n == 0)))
+@dataclass
+class Lazy:
+    n: State[int] = 0
+
+    def tick(self) -> Annotated[None, Action(), Requires(lambda s: s.n < 2)]:
+        self.n += 1
+
+
+vacuous = Model(Counter, properties=["never"], check_deadlock=False)
+reached = Model(Counter, properties=["reached"], check_deadlock=False)
+unfair = Model(Lazy, check_deadlock=False)
+"#;
+
+const LEADS_PLAIN: &str = r#"
+from typing import TYPE_CHECKING
+
+n = 0
+
+
+def tick():
+    global n
+    if n < 2:
+        n += 1
+
+
+if TYPE_CHECKING:
+    from tanny import fair, leads_to
+
+    never = leads_to(n == 9, n == 0)
+    reached = leads_to(n == 1, n == 2)
+    fair(tick())
+"#;
+
+#[test]
+fn a_leads_to_no_reachable_state_triggers_is_a_warning_of_its_pass() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("leads.py"), LEADS).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_tanny")).args(["check", "--json", "leads.py"]).current_dir(dir.path()).output().unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let v = &json["verdicts"];
+    // with fairness, and without it
+    for (i, line) in [(0, 10), (2, 21)] {
+        assert_eq!(v[i]["verdict"], "PASS", "{v}");
+        assert_eq!(v[i]["detail"], format!("3 states; never triggered: never at leads.py:{line}"), "{v}");
+        assert_eq!(v[i]["warnings"], serde_json::json!(["never-triggered"]), "{v}");
+    }
+    assert_eq!(v[1]["detail"], "3 states", "{v}");
+    assert_eq!(v[1]["warnings"], serde_json::json!([]), "{v}");
+}
+
+#[test]
+fn a_plain_leads_to_no_reachable_state_triggers_is_a_warning_of_its_pass() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("leads.py"), LEADS_PLAIN).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_tanny")).args(["check", "--plain", "leads.py"]).current_dir(dir.path()).output().unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(0), "{text}");
+    assert!(text.contains("3 states; never triggered: never at leads.py:16 (warns never-triggered)"), "{text}");
+    assert!(!text.contains("reached"), "{text}");
+}
+
 const KINDS: &str = r#"
 from dataclasses import dataclass, field
 from typing import Annotated, Optional

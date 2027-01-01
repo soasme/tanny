@@ -1470,7 +1470,12 @@ impl<'p> T<'p> {
             "leads_to" => {
                 arity(2)?;
                 temporal(self)?;
-                Ok((format!("(({}) ~> ({}))", self.truth(cx, &args[0])?, self.truth(cx, &args[1])?), Type::Bool))
+                let p = self.truth(cx, &args[0])?;
+                // under a quantifier, `p` has a free name
+                if cx.bound.is_empty() {
+                    self.leads.borrow_mut().push(p.clone());
+                }
+                Ok((format!("(({p}) ~> ({}))", self.truth(cx, &args[1])?), Type::Bool))
             }
             "weak_fairness" | "strong_fairness" => {
                 arity(1)?;
