@@ -359,9 +359,10 @@ fn a_python_document_s_counterexample_is_printed_in_python() {
     let (code, text) = check(&fixture("shown.json"), &[]);
     assert_eq!(code, Some(1), "{text}");
     assert!(text.contains("FAIL shown.py::shown_model  invariant unmoved at shown.py:1"), "{text}");
-    let step = "2. go(p=Proc('p2')) at shown.py:1: n=1, flag=True, name='a', pair=(1, 'b'), single=(1,), items=[1, 2], empty=[], \
-                frozen=(3,), s=frozenset({1, 2}), none_set=frozenset(), m={1: 'c'}, who=Proc('p2'), opt=None";
-    assert!(text.contains(step), "{text}");
+    let init = "1. init: n=0, flag=True, name='a', pair=(1, 'b'), single=(1,), items=[1, 2], empty=[], \
+                frozen=(3,), s=frozenset({1, 2}), none_set=frozenset(), m={1: 'c'}, who=Proc('p1'), opt=None";
+    let step = "2. go(p=Proc('p2')) at shown.py:1: n=1, who=Proc('p2')";
+    assert!(text.contains(init) && text.contains(step), "{text}");
 }
 
 #[test]
