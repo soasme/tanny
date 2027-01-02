@@ -350,7 +350,7 @@ FAIL die_hard.ts::implModel  invariant notSolved at die_hard.ts:52
     7. pourBigToSmall() at die_hard.ts:86: small=3, big=4''',
                 )
             }
-<p>TypeScript needs Node.js 22 or later and <code>npm install temporal-typing</code>. <code>--inductive</code>, <code>--plain</code>, <code>tanny lsp</code>, and <code>tanny mutate</code> of a directory or through MCP read Python only: see <a href="{{ROOT}}manual/commands/#python-and-typescript">Python and TypeScript</a>.</p>
+<p>TypeScript needs Node.js 22 or later and <code>npm install temporal-typing</code>. <code>--inductive</code>, code with no Temporal Typing, <code>tanny lsp</code>, and <code>tanny mutate</code> of a directory or through MCP read Python only: see <a href="{{ROOT}}manual/commands/#python-and-typescript">Python and TypeScript</a>.</p>
 
 <h2 id="what-it-checks">What Tanny Checks</h2>
 <table>
@@ -546,7 +546,7 @@ FAIL counter.ts::counterModel  conformance increment at counter.ts:8: predicate
     1. init: x=0''',
                 )
             }
-<p><code>tanny translate counter.ts counterModel</code> and <code>tanny check --json counter.ts</code> work too. Only Python has <code>--inductive</code>, <code>--plain</code> and <code>tanny lsp</code>: see <a href="{{ROOT}}manual/commands/#python-and-typescript">Python and TypeScript</a>.</p>
+<p><code>tanny translate counter.ts counterModel</code> and <code>tanny check --json counter.ts</code> work too. Only Python has <code>--inductive</code>, code with no Temporal Typing and <code>tanny lsp</code>: see <a href="{{ROOT}}manual/commands/#python-and-typescript">Python and TypeScript</a>.</p>
 
 <p>Next: the <a href="{{ROOT}}manual/commands/">Commands</a> reference, or the <a href="{TT}/tour/welcome/1.html">Tour</a> to learn the specification language.</p>
 """,
