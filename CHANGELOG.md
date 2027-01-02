@@ -9,6 +9,21 @@
 - `tanny check` reads each Python file as it is: one that imports Temporal Typing is checked as written, any other is extracted and checked, with `(extracted)` in its verdict lines; a directory skips files with nothing to check and says how many. `--plain` changes nothing for Python, and still asks for a TypeScript module to be read as code.
 - Manyan stays pinned to 0.35.2, as in 0.16.0.
 
+Release checks (local run, Linux):
+
+- `make check`: 509/509 verdicts as expected; 272 regression cases, 5751
+  matrix cases, 1581 shared-value cases, 300 random specifications, 66
+  front-end files, and 216 plain models with 1500 random modules agree with
+  Python, 0 differ; 57 TypeScript plain models with 100 random modules, 0
+  differ; 23/23 planted bugs found in the TLA+ models.
+- `make fuzz RUNS=10000 SEED=31347`: 10000 random specifications, 0 differ
+  (0 skipped); 10000 mutants, no crash or internal error (143 had no verdict
+  in time and ended with `--simulate`); 216 plain models and 10000 random
+  modules, 0 differ.
+- `make coverage`: 89.61% of regions (floor 89%).
+- `make tla-oracle`: Manyan and TLC agree on MCByContract (128 states),
+  MCLowering (70545) and MCPy (7289); 23/23 planted bugs found.
+
 ## 0.16.0
 
 - `tanny check --plain` checks a TypeScript module: top-level `let` and `const` state and class fields are the state, exported functions and public methods the actions, and their types or the guard that opens a function give the values to call with ([#33](https://github.com/soasme/tanny/issues/33)).
