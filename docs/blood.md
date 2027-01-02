@@ -92,7 +92,7 @@ trace, write a `test` that makes its calls, and run `blood test`.
 
 | Blood | Tanny |
 | --- | --- |
-| `u8`, `u16`, `u32`, `u64`, `bool` | state, parameters and results. A number above 2³¹ − 1 is more than TLC holds, and is taken as an overflow |
+| `u8`, `u16`, `u32`, `u64`, `bool` | state, parameters and results. A number above 2³¹ − 1 is more than TLC holds: an addition or a multiplication that reaches it is a `FAIL` as an overflow, which is a false alarm for a `u32` or a `u64` that holds one, and a constant above it is an `ERROR` |
 | `enum E { A, B }` with no data | a field of the state, a parameter and a `match`: `FAIL` and `PASS` show `mode=Busy` |
 | `type T = u8 where self <= 2` | the values of a parameter |
 | `if`, `match`, `is`, `for`, `while`, `loop` and `continue(..)` | as the compiler lowers them. An action takes at most 1000 steps of its blocks, as a loop of Python or TypeScript does: a longer one is a `FAIL` that says which loop |
