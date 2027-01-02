@@ -462,11 +462,11 @@ def give(who: Literal["a", "b", "c"]):
 ```
 
 ```sh
-tanny check --plain pool.py
+tanny check pool.py
 ```
 
 ```text
-FAIL pool.py::pool  assertion take at pool.py:13: assert at line 13
+FAIL pool.py::pool (extracted)  assertion take at pool.py:13: assert at line 13
     1. init: free=2, held=frozenset()
     2. take(who='a') at pool.py:7: free=1, held=frozenset({'a'})
     3. take(who='a') at pool.py:7: assertion at pool.py:13
@@ -478,7 +478,7 @@ shows the values each call changes, as Python holds them, and the source line
 that fails.
 
 ```sh
-tanny check --plain --replay pool.py
+tanny check --replay pool.py
 ```
 
 ```text
@@ -493,8 +493,11 @@ replay pool.py::pool
 reproduced: assertion at pool.py:13
 ```
 
-A replay that does not fail at that line prints `not reproduced`, and the
-exit status is 2. A `FAIL` of a property is not replayed: no line of the
+A replay says `reproduced` only when the call fails with the exception the
+trace has (`AssertionError` of an assertion, as `ZeroDivisionError` of a
+division by zero) and, of an assertion, on its line; else it says what
+differed, as `not reproduced: the trace has KeyError, the call raised
+ZeroDivisionError`, and the exit status is 2. A `FAIL` of a property is not replayed: no line of the
 program states it. `--replay` runs `python3`, and the module's own code at
 import: use it on code you trust. With the guard back, the same domains pass:
 
@@ -524,14 +527,15 @@ def give(who: Literal["a", "b", "c"]):
 ```
 
 ```sh
-tanny check --plain --replay pool.py
+tanny check --replay pool.py
 ```
 
 ```text
-PASS pool.py::pool  7 states; take.who ∈ {'a', 'b', 'c'}, give.who ∈ {'a', 'b', 'c'}
+PASS pool.py::pool (extracted)  7 states; take.who ∈ {'a', 'b', 'c'}, give.who ∈ {'a', 'b', 'c'}
 ```
 
-TypeScript does not support `--plain` yet, so it has no replay.
+Only a Python file read as code is replayed: one that imports `temporal_typing`
+or a `.ts` file is refused, with exit status 2.
 
 ## How it is checked
 

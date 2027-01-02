@@ -1,5 +1,5 @@
 """Run the program a FAIL was found in: `python3 replay.py FILE MODEL KIND LINE`,
-with the calls and state names on stdin as JSON."""
+with the calls, state names and the exceptions the trace names on stdin as JSON."""
 
 import importlib.util
 import json
@@ -37,11 +37,19 @@ for i, call in enumerate(job["calls"], 1):
         frame = [f for f in traceback.extract_tb(e.__traceback__) if f.filename == module.__file__][-1]
         print(f"  {i}. {call}: {type(e).__name__} {e}".rstrip())
         print(f"     {path}:{frame.lineno}: {frame.line}")
-        if i == len(job["calls"]) and line in ("", str(frame.lineno)):
-            print(f"reproduced: {kind} at {path}:{frame.lineno}")
-            sys.exit(0)
-        print(f"not reproduced: {call} raised {type(e).__name__}")
-        sys.exit(1)
+        if i < len(job["calls"]):
+            print(f"not reproduced: {call} raised {type(e).__name__}")
+            sys.exit(1)
+        differs = []
+        if job["raised"] and type(e).__name__ not in job["raised"]:
+            differs.append(f"the trace has {' or '.join(job['raised'])}, the call raised {type(e).__name__}")
+        if line and line != str(frame.lineno):
+            differs.append(f"the trace has line {line}, the call raised at line {frame.lineno}")
+        if differs:
+            print(f"not reproduced: {'; '.join(differs)}")
+            sys.exit(1)
+        print(f"reproduced: {kind} at {path}:{frame.lineno}" + ("" if job["raised"] else "; the trace names no exception"))
+        sys.exit(0)
     after = state()
     changed = ", ".join(f"{n}={v}" for n, v in after.items() if v != before[n]) or "unchanged"
     print(f"  {i}. {call}: {changed}")

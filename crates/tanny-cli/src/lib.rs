@@ -132,10 +132,10 @@ pub struct CheckArgs {
     /// values, each action's domains, guards and updates, with their lines.
     #[arg(long, conflicts_with = "json")]
     pub inferred: bool,
-    /// [experimental] With --plain, run the original program after each
-    /// assertion or runtime FAIL: call the trace's functions in order, show
-    /// the values they change, and the failing line.
-    #[arg(long, requires = "plain", conflicts_with = "json")]
+    /// [experimental] Of each file read as code, run the original program after
+    /// each assertion or runtime FAIL: call the trace's functions in order,
+    /// show the values they change, and the failing line.
+    #[arg(long, conflicts_with = "json")]
     pub replay: bool,
     /// [experimental] Stop each run of the checker after this many seconds,
     /// with ERROR timeout.

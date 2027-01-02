@@ -442,8 +442,8 @@ def _explore_all_in(source: str, model_name: str, module: dict) -> dict[str, tup
 
 
 def replay(exe: str, path: Path, model: str) -> str:
-    """What `tanny check --plain --replay` says of ``model``: its last line."""
-    run = subprocess.run([exe, "check", "--plain", "--replay", "-m", model, "--timeout", "15", str(path)], capture_output=True, text=True, timeout=60)
+    """What `tanny check --replay` says of ``model``: its last line."""
+    run = subprocess.run([exe, "check", "--replay", "-m", model, "--timeout", "15", str(path)], capture_output=True, text=True, timeout=60)
     return run.stdout.splitlines()[-1] if run.stdout.strip() else run.stderr[-300:]
 
 

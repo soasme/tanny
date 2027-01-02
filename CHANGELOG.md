@@ -3,7 +3,7 @@
 ## Unreleased
 
 - `tanny check --plain` refuses a TypeScript collection bound to a second name, as `const held = base`, unless it is a copy (`[...xs]`, `new Map(m)`, `structuredClone(xs)`), and keeps the last value of a Map key written twice.
-- `tanny check --plain` ends the trace of a failing assertion or runtime error in the call that fails, shows only the values each step changes, and `--replay` runs the original program to reproduce the failure on its source line ([#33](https://github.com/soasme/tanny/issues/33)).
+- `tanny check --plain` ends the trace of a failing assertion or runtime error in the call that fails, shows only the values each step changes, and `--replay` runs the original program, with no `--plain`, and says `reproduced` only where it fails with the exception and on the line the trace has ([#33](https://github.com/soasme/tanny/issues/33)).
 - `tanny check` reads each Python file as it is: one that imports Temporal Typing is checked as written, any other is extracted and checked, with `(extracted)` in its verdict lines; a directory skips files with nothing to check and says how many. `--plain` changes nothing for Python, and still asks for a TypeScript module to be read as code.
 
 ## 0.16.0
