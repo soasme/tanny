@@ -136,6 +136,11 @@ fn the_approval_that_counts_the_ones_before_it_passes() {
 }
 
 #[test]
+fn a_state_in_a_namespace_and_a_file_of_its_own_passes() {
+    program("tank", 0, "PASS tests/blood/tank/src/state.blood::tank (extracted)  4 states\n", true);
+}
+
+#[test]
 fn an_overflow_the_compiler_traps_is_a_failure_of_the_model() {
     if !compiler() {
         return;

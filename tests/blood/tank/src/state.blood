@@ -1,0 +1,6 @@
+namespace tank.model
+
+pub enum Phase { Warm, Hot }
+
+// the state is in a namespace and a file of its own
+pub struct Tank { level: u8 = 0, phase: Phase = .Warm }
