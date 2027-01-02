@@ -672,10 +672,10 @@ def differs(exe: str, path: Path) -> tuple[str | None, str]:
         # a behavior over time is a lasso, of no one length
         if ref == "FAIL" and kind != "property" and len(got["trace"]) != n + (kind in BROKEN):
             return f"{got['model']}: {python} steps, Tanny {len(got['trace'])}: {got['trace']}", tanny
-        # the trace ends in the call that fails, which CPython runs to the same failure:
-        # an assertion, or a runtime error of an action, not of a property
+        # the trace ends in the call that fails, which CPython runs to the same failure: an
+        # assertion, or a runtime error of an action; or it loops, which CPython runs once
         # a failure found with a value a library call may give is not the real program's: replay runs that one
-        if ref == "FAIL" and not libraries(path.read_text()) and (kind == "assertion" or got.get("failing")) and not (replayed := replay(exe, path, got["model"])).startswith("reproduced"):
+        if ref == "FAIL" and not libraries(path.read_text()) and (kind == "assertion" or got.get("failing") or any(t.startswith("back to state") for t in got["trace"])) and not (replayed := replay(exe, path, got["model"])).startswith("reproduced"):
             return f"{got['model']}: {python}, Tanny's call {got.get('failing')} in {got['trace']}: {replayed}", tanny
         if got["model"] == path.stem or not summary or (verdict == "FAIL" and not summary.startswith("FAIL")):
             summary = tanny

@@ -833,13 +833,17 @@ own is the fairness they assume. The block never runs.
   function that reaches names by `globals()`, `exec` or `setattr`.
 - A list, set or dict that two names share is refused, as everywhere.
 
-`--replay` runs the original program after each `FAIL assertion` or `FAIL
-runtime`, only when asked: it calls the trace's functions in order, shows
-the values each changes and the failing line, and ends with `reproduced`, only
-where the exception is the trace's and, of an assertion, on its line, or, with
-exit status 2, `not reproduced` and what differed. It replays a Python file read
-as code only: a specification or a `.ts` file is refused. It runs `python3` and
-the module's code at import.
+`--replay` runs the original program after each `FAIL assertion`, `FAIL
+runtime` or `FAIL property` that a loop breaks, only when asked: it calls the
+trace's functions in order and shows the values each changes. Of an assertion
+or a runtime failure it shows the failing line, and ends with `reproduced`, only
+where the exception is the trace's and, of an assertion, on its line. Of a
+property it runs the calls up to the loop, then the loop once, and ends with
+`reproduced: state N repeats` where the program holds the values of state N
+again. Else it ends with `not reproduced` and what differed, with exit status
+2. It replays a Python file read as code, with `python3`, and a TypeScript
+module with `--plain`, with `node`: a specification is refused. It runs the
+module's code at import.
 
 [docs/plain.md](plain.md) gives the whole contract.
 
@@ -1672,7 +1676,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: soasme/tanny@v0.16.0
+      - uses: soasme/tanny@v0.17.0
         with:
           root: src/
           paths: specs/
@@ -1707,7 +1711,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0       # the base commit, for its worktree
-      - uses: soasme/tanny@v0.16.0
+      - uses: soasme/tanny@v0.17.0
         with:
           root: src/
           paths: specs/
@@ -1745,7 +1749,7 @@ Add Tanny to `.pre-commit-config.yaml`. The hook lives in [tanny-pre-commit](htt
 ```yaml
 repos:
   - repo: https://github.com/soasme/tanny-pre-commit
-    rev: v0.16.0
+    rev: v0.17.0
     hooks:
       - id: tanny
         args: [--root, src/]

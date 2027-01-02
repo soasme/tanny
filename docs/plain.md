@@ -659,8 +659,14 @@ has none yet.
 A `FAIL assertion` or `FAIL runtime` shows each call that leads to it, with
 its arguments and, after the first state, only the values it changes. The
 last step is the call that fails. It reaches no state, so it shows the kind
-and the line of the `assert`. Without the guard `who in held`, the same caller
-takes twice, and free and held slots no longer sum to the capacity:
+and the line of the `assert`, or in TypeScript of the `throw`.
+
+Tanny never runs the program to check it. `--replay` runs it, only when
+asked: it imports the module, calls the functions of the trace in order, and
+shows the values each call changes, as the language holds them, and the source
+line that fails. Python runs with `python3`, and TypeScript, which needs
+`--plain`, with `node`. Without the guard `who in held`, the same caller takes
+twice, and free and held slots no longer sum to the capacity:
 
 ```python file=pool.py
 from typing import Literal
@@ -698,17 +704,12 @@ FAIL pool.py::pool (extracted)  assertion take at pool.py:13: assert at line 13
     3. take(who='a') at pool.py:7: assertion at pool.py:13
 ```
 
-Tanny never runs the program to check it. `--replay` runs it, only when
-asked: it imports the module, calls the functions of the trace in order, and
-shows the values each call changes, as Python holds them, and the source line
-that fails.
-
 ```sh
 tanny check --replay pool.py
 ```
 
 ```text
-FAIL pool.py::pool  assertion take at pool.py:13: assert at line 13
+FAIL pool.py::pool (extracted)  assertion take at pool.py:13: assert at line 13
     1. init: free=2, held=frozenset()
     2. take(who='a') at pool.py:7: free=1, held=frozenset({'a'})
     3. take(who='a') at pool.py:7: assertion at pool.py:13
@@ -719,13 +720,61 @@ replay pool.py::pool
 reproduced: assertion at pool.py:13
 ```
 
+```ts file=pool.ts
+let free = 2;
+const held = new Set<string>();
+
+export function take(who: "a" | "b" | "c") {
+  if (free === 0) return;
+  held.add(who);
+  free -= 1;
+  if (free + held.size !== 2) throw new Error("free and held slots do not sum to capacity");
+}
+
+export function give(who: "a" | "b" | "c") {
+  if (!held.has(who)) return;
+  held.delete(who);
+  free += 1;
+  if (free > 2) throw new Error("free is over its capacity");
+}
+```
+
+```sh
+tanny check --plain pool.ts
+```
+
+```text
+FAIL pool.ts::pool  assertion take at pool.ts:8: assert at line 8
+    1. init: free=2, held=Set {}
+    2. take(who="a") at pool.ts:4: free=1, held=Set {"a"}
+    3. take(who="a") at pool.ts:4: assertion at pool.ts:8
+```
+
+```sh
+tanny check --plain --replay pool.ts
+```
+
+```text
+FAIL pool.ts::pool  assertion take at pool.ts:8: assert at line 8
+    1. init: free=2, held=Set {}
+    2. take(who="a") at pool.ts:4: free=1, held=Set {"a"}
+    3. take(who="a") at pool.ts:4: assertion at pool.ts:8
+replay pool.ts::pool
+  1. take(who="a"): free=1, held=Set {"a"}
+  2. take(who="a"): Error free and held slots do not sum to capacity
+     pool.ts:8: if (free + held.size !== 2) throw new Error("free and held slots do not sum to capacity");
+reproduced: assertion at pool.ts:8
+```
+
 A replay says `reproduced` only when the call fails with the exception the
-trace has (of an assertion, the one its line raises, `AssertionError` or the
-class of its `raise`; of a division by zero, `ZeroDivisionError`) and, of an assertion, on its line; else it says what
+trace has and, of an assertion, on its line. In Python that is the one its
+line raises, `AssertionError` or the class of its `raise`, and, of a division
+by zero, `ZeroDivisionError`; in TypeScript, the class of its `throw new`, or
+`AssertionError` of a call of `node:assert`. Otherwise it says what
 differed, as `not reproduced: the trace has KeyError, the call raised
-ZeroDivisionError`, and the exit status is 2. A `FAIL` of a property is not replayed: no line of the
-program states it. `--replay` runs `python3`, and the module's own code at
-import: use it on code you trust. With the guard back, the same domains pass:
+ZeroDivisionError`, and the exit status is 2. `--replay` runs the module's own
+code at import: use it on code you trust. With the guard back, the same
+domains pass:
 
 ```python file=pool.py
 from typing import Literal
@@ -760,8 +809,88 @@ tanny check --replay pool.py
 PASS pool.py::pool (extracted)  7 states; take.who ∈ {'a', 'b', 'c'}, give.who ∈ {'a', 'b', 'c'}
 ```
 
-Only a Python file read as code is replayed: one that imports `temporal_typing`
-or a `.ts` file is refused, with exit status 2.
+```ts file=pool.ts
+let free = 2;
+const held = new Set<string>();
+
+export function take(who: "a" | "b" | "c") {
+  if (free === 0 || held.has(who)) return;
+  held.add(who);
+  free -= 1;
+  if (free + held.size !== 2) throw new Error("free and held slots do not sum to capacity");
+}
+
+export function give(who: "a" | "b" | "c") {
+  if (!held.has(who)) return;
+  held.delete(who);
+  free += 1;
+  if (free > 2) throw new Error("free is over its capacity");
+}
+```
+
+```sh
+tanny check --plain --replay pool.ts
+```
+
+```text
+PASS pool.ts::pool  7 states; take.who ∈ {"a", "b", "c"}, give.who ∈ {"a", "b", "c"}
+```
+
+A property that a loop breaks, `FAIL property` with `back to state N`, is
+replayed too: the calls that lead to state N, then the calls of the loop once.
+The replay says `reproduced: state N repeats` where the program holds the
+values of state N again. Here `finish` is enabled when the lamp is on, and
+weak fairness does not make it run, as `flip` disables it again. The TypeScript
+reading has no properties yet, so the example is Python's:
+
+```python file=lamp.py
+from typing import TYPE_CHECKING
+
+on = False
+done = False
+
+
+def flip():
+    global on
+    on = not on
+
+
+def finish():
+    global done
+    if on:
+        done = True
+
+
+if TYPE_CHECKING:
+    from tanny import eventually, fair
+
+    finished = eventually(done)
+    fair(flip)
+    fair(finish)
+```
+
+```sh
+tanny check --replay lamp.py
+```
+
+```text
+FAIL lamp.py::lamp (extracted)  property finished at lamp.py:21
+    1. init: done=False, on=False
+    2. flip() at lamp.py:7: on=True
+    back to state 1
+replay lamp.py::lamp
+  loop from state 1: done=False, on=False
+  1. flip(): on=True
+  2. flip(): on=False
+reproduced: state 1 repeats
+```
+
+A loop with no call, where the program may stay in state N for ever, is
+`reproduced: state N repeats` with nothing run. An invariant
+that fails is not replayed, as no line of the program states it. Only code
+read as code is replayed: a specification, a Python file that imports
+`temporal_typing` or a `.ts` file read without `--plain`, is refused, with exit
+status 2.
 
 ## How it is checked
 
@@ -799,15 +928,15 @@ which keeps what two names share, and evaluates each property's predicate in
 each state and step. It reads none of the rules above. For each
 model in `tests/plain/` and for random ones, Tanny's verdict, state count
 and shortest trace length must be CPython's, or Tanny's must be an `ERROR`
-that refuses the code. Of each `FAIL assertion` and `FAIL runtime`, the
-`--replay` must reproduce it. `make oracle` runs it.
+that refuses the code. Of each `FAIL assertion`, `FAIL runtime` and lasso
+of a property, the `--replay` must reproduce it. `make oracle` runs it.
 
 `tests/plain_reference.mjs` does the same of TypeScript with Node: it
 transpiles the module, runs it afresh for each sequence of calls, with every
 argument that the types give, and finds each state by replaying the calls
 that reach it. It reads the types only for the values to call with. Tanny's
 verdict, state count and shortest trace must be Node's, or an `ERROR` that
-refuses the code. Then random sequences of calls, as Node runs them, are
+refuses the code, and the `--replay` of each `FAIL` must reproduce it. Then random sequences of calls, as Node runs them, are
 checked by `tanny check --trace` to be behaviors of Tanny's model. It reads
 every `.ts` file of `tests/plain/`, with its `Expected:`, and random modules,
 of functions and of classes.

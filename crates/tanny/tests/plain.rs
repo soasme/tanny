@@ -152,28 +152,53 @@ fn replay_refuses_a_file_with_temporal_typing() {
     let text = String::from_utf8(out.stdout).unwrap();
     assert_eq!(out.status.code(), Some(2), "{text}");
     assert!(text.starts_with("FAIL counter.py::model  invariant"), "{text}");
-    assert!(text.ends_with("replay: only a Python file read as code, with no Temporal Typing, is replayed\n"), "{text}");
+    assert!(text.ends_with(CODE_ONLY), "{text}");
+}
+
+const CODE_ONLY: &str =
+    "replay: only code read as code is replayed: a Python file with no Temporal Typing, or a TypeScript module with --plain\n";
+
+#[test]
+fn replay_refuses_a_typescript_specification() {
+    let (code, out) = typescript(&["check", "--replay", "tests/temporal-typing/typescript/examples/die_hard.ts"]);
+    assert_eq!(code, 2, "{out}");
+    assert!(out.contains("FAIL ") && out.ends_with(CODE_ONLY), "{out}");
+}
+
+/// What the replay script of `language` (`py` or `mjs`) says of the module `m` whose `f` is called, as `job` says the trace is.
+fn replayed_job(language: &str, body: &str, kind: &str, line: &str, job: &str) -> (i32, String) {
+    use std::io::Write;
+    use std::process::Stdio;
+    let dir = tempfile::tempdir().unwrap();
+    let file = format!("m.{}", if language == "py" { "py" } else { "ts" });
+    std::fs::write(dir.path().join(&file), body).unwrap();
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("src/replay.{language}"));
+    let front_end = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/temporal-typing/typescript/dist/src/cli.js");
+    let mut command = if language == "py" {
+        let mut python = Command::new("python3");
+        python.arg(script).args([&file, "m", kind, line]);
+        python
+    } else {
+        let mut node = Command::new("node");
+        node.args(["--input-type=module", "-e", &std::fs::read_to_string(script).unwrap()]).arg(front_end).args([&file, "m", kind, line]);
+        node
+    };
+    let mut child = command.current_dir(dir.path()).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    child.stdin.take().unwrap().write_all(job.as_bytes()).unwrap();
+    let out = child.wait_with_output().unwrap();
+    (out.status.code().unwrap(), String::from_utf8(out.stdout).unwrap())
 }
 
 /// What `replay.py` says of a module whose `f` is called, as a trace that names `raised` and `line` has it.
 fn replayed(body: &str, kind: &str, line: &str, raised: &[&str]) -> (i32, String) {
-    use std::io::Write;
-    use std::process::Stdio;
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("m.py"), body).unwrap();
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/replay.py");
-    let mut child = Command::new("python3")
-        .arg(script)
-        .args(["m.py", "m", kind, line])
-        .current_dir(dir.path())
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let job = format!(r#"{{"calls": ["f()"], "variables": [], "raised": {:?}}}"#, raised);
-    child.stdin.take().unwrap().write_all(job.as_bytes()).unwrap();
-    let out = child.wait_with_output().unwrap();
-    (out.status.code().unwrap(), String::from_utf8(out.stdout).unwrap())
+    let job = format!(r#"{{"calls": ["f()"], "variables": [], "raised": {raised:?}, "loop_to": null}}"#);
+    replayed_job("py", body, kind, line, &job)
+}
+
+/// What `replay.mjs` says of a module whose `f` is called.
+fn replayed_typescript(body: &str, kind: &str, line: &str, raised: &[&str]) -> (i32, String) {
+    let job = format!(r#"{{"calls": ["f()"], "variables": [], "raised": {raised:?}, "loop_to": null}}"#);
+    replayed_job("mjs", body, kind, line, &job)
 }
 
 #[test]
@@ -218,16 +243,115 @@ fn replay_runs_nothing_where_the_check_passes() {
 }
 
 #[test]
-fn replay_does_not_run_a_property_failure() {
+fn replay_does_not_run_an_invariant_failure() {
     let (code, out) = tanny(&["check", "--plain", "--replay", "tests/plain/object_property_broken.py"]);
     assert_eq!(code, 1, "{out}");
-    assert!(out.ends_with("replay: only an assertion or a runtime failure with a failing call is replayed\n"), "{out}");
+    assert!(out.ends_with(NOT_RUN), "{out}");
+}
+
+const NOT_RUN: &str = "replay: only an assertion or a runtime failure with a failing call, or a property a loop breaks, is replayed\n";
+
+#[test]
+fn replay_runs_the_prefix_and_the_loop_of_a_property_failure_and_says_which_state_repeats() {
+    let (code, out) = tanny(&["check", "--replay", "tests/plain/live_not_for_good.py"]);
+    assert_eq!(code, 1, "{out}");
+    let want = "\
+replay tests/plain/live_not_for_good.py::live_not_for_good
+  1. toggle(): opened=True
+  2. enter(): done=True
+  loop from state 3: done=True, opened=True
+  3. toggle(): opened=False
+  4. toggle(): opened=True
+reproduced: state 3 repeats
+";
+    assert!(out.ends_with(want), "{out}");
+}
+
+#[test]
+fn replay_of_a_loop_with_no_call_says_the_first_state_repeats() {
+    let (code, out) = tanny(&["check", "--replay", "tests/plain/live_unfair.py"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.ends_with("  loop from state 1: free=2, held=set()\nreproduced: state 1 repeats\n"), "{out}");
+}
+
+#[test]
+fn replay_says_not_reproduced_where_the_loop_does_not_return_to_its_state() {
+    let body = "n = 0\n\n\ndef f():\n    global n\n    n += 1\n";
+    let job = r#"{"calls": ["f()", "f()"], "variables": ["n"], "raised": [], "loop_to": 2}"#;
+    let (code, out) = replayed_job("py", body, "property", "", job);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.ends_with("  loop from state 2: n=1\n  2. f(): n=2\nnot reproduced: the loop ends in n=2, not state 2's n=1\n"), "{out}");
+    let body = "let n = 0;\n\nexport function f() {\n  n += 1;\n}\n";
+    let (code, out) = replayed_job("mjs", body, "property", "", job);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.ends_with("  loop from state 2: n=1\n  2. f(): n=2\nnot reproduced: the loop ends in n=2, not state 2's n=1\n"), "{out}");
+}
+
+#[test]
+fn replay_of_a_typescript_module_says_which_state_repeats() {
+    let body = "let open = false;\n\nexport function f() {\n  open = !open;\n}\n";
+    let job = r#"{"calls": ["f()", "f()", "f()"], "variables": ["open"], "raised": [], "loop_to": 2}"#;
+    let (code, out) = replayed_job("mjs", body, "property", "", job);
+    assert_eq!(code, 0, "{out}");
+    let want =
+        "  1. f(): open=true\n  loop from state 2: open=true\n  2. f(): open=false\n  3. f(): open=true\nreproduced: state 2 repeats\n";
+    assert!(out.ends_with(want), "{out}");
 }
 
 #[test]
 fn replay_reaches_the_line_of_a_runtime_error() {
     let (_, out) = tanny(&["check", "--plain", "--replay", "tests/plain/raises_without_assert.py"]);
     assert!(out.ends_with("reproduced: runtime at tests/plain/raises_without_assert.py:18\n"), "{out}");
+}
+
+#[test]
+fn replay_runs_a_typescript_module_to_the_failing_line() {
+    let (code, out) = typescript(&["check", "--plain", "--replay", "tests/plain/pool_duplicate.ts"]);
+    assert_eq!(code, 1, "{out}");
+    let want = "\
+replay tests/plain/pool_duplicate.ts::pool_duplicate
+  1. take(who=\"a\"): free=1, held=Set {\"a\"}
+  2. take(who=\"a\"): Error free and held slots do not sum to capacity
+     tests/plain/pool_duplicate.ts:15: if (free + held.size !== 2) throw new Error(\"free and held slots do not sum to capacity\");
+reproduced: assertion at tests/plain/pool_duplicate.ts:15
+";
+    assert!(out.ends_with(want), "{out}");
+}
+
+#[test]
+fn replay_calls_the_methods_of_a_typescript_class_with_their_arguments_in_order() {
+    let (code, out) = typescript(&["check", "--plain", "--replay", "tests/plain/class_pool_duplicate.ts"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("replay tests/plain/class_pool_duplicate.ts::Pool\n  1. take(who=\"a\", n=1): Error free and held"), "{out}");
+    assert!(out.ends_with("reproduced: assertion at tests/plain/class_pool_duplicate.ts:16\n"), "{out}");
+}
+
+#[test]
+fn replay_reads_the_exception_of_a_typescript_assertion_from_its_line() {
+    let (code, out) = typescript(&["check", "--plain", "--replay", "tests/plain/assert_import.ts"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.ends_with("     tests/plain/assert_import.ts:14: assert(n <= 2);\nreproduced: assertion at tests/plain/assert_import.ts:14\n"),
+        "{out}"
+    );
+}
+
+#[test]
+fn replay_says_what_differs_of_a_typescript_exception_and_line() {
+    let (code, out) = replayed_typescript("export function f() {\n  throw new TypeError(\"x\");\n}\n", "assertion", "2", &[]);
+    assert_eq!(code, 0, "{out}");
+    let body = "export function f() {\n  if (false) {\n    throw new RangeError(\"x\");\n  }\n  throw new TypeError(\"y\");\n}\n";
+    let (code, out) = replayed_typescript(body, "assertion", "3", &[]);
+    assert_eq!(code, 1, "{out}");
+    let want = "not reproduced: the trace has RangeError, the call raised TypeError; the trace has line 3, the call raised at line 5\n";
+    assert!(out.ends_with(want), "{out}");
+}
+
+#[test]
+fn replay_says_a_typescript_module_that_does_not_load_is_not_reproduced() {
+    let (code, out) = typescript(&["check", "--plain", "--replay", "tests/plain/library_fails.ts"]);
+    assert_eq!(code, 2, "{out}");
+    assert!(out.ends_with("not reproduced: the module raised Error at import: Cannot find module 'fancy'\n"), "{out}");
 }
 
 /// The TypeScript front-end that `make frontend` builds: it says where the compiler is.
