@@ -1,0 +1,23 @@
+namespace account_fixed
+
+type Amount = u64 where self >= 1 && self <= 2
+
+// the same, and an approval counts the ones before it
+pub struct Account { balance: u64 = 2, approved: u64 = 0 }
+
+pub fn approve(mut a: Account, amount: Amount) {
+    if a.balance >= a.approved + amount {
+        a.approved = a.approved + amount
+    }
+}
+
+pub fn pay(mut a: Account) {
+    assert a.approved <= a.balance
+    a.balance = a.balance - a.approved
+    a.approved = 0
+}
+
+pub fn main() {
+    let a = Account {}
+    pay(mut a)
+}

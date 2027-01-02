@@ -3,6 +3,7 @@
 ## Unreleased
 
 - `tanny check --plain` reads a TSX button and its `useState` setter, maps the click and its captured values to [React.tla](https://github.com/soasme/React.tla), and says the count one click commits in React 18.3.1 and 19.3.1 (`setCount(count + 1)` twice commits 1, two updaters commit 2); it refuses any other React version and any code it does not read, among them a name that hides the state or its setter, as a handler's parameter ([#82](https://github.com/soasme/tanny/issues/82)).
+- `tanny check` and `tanny translate` read a Blood package with Blood's compiler (experimental, and not part of a release until the maintainer says so): the state struct and the public functions that take it as `mut`, loops, branches, `match`, overflow traps and `assert`s, and two tasks that share a state of atomics, as [docs/blood.md](docs/blood.md) says. It refuses by name `fails`, effects, `fork`, `Mutex`, collections and strings.
 
 ## 0.17.0
 

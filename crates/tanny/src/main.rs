@@ -2,6 +2,7 @@ use std::process::ExitCode;
 
 use tanny_cli::Command;
 
+mod blood;
 mod check;
 mod clauses;
 mod diff;

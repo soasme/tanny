@@ -17,9 +17,9 @@ use crate::check::{CheckReport, Job, SCHEMA_VERSION, Search, Show, TranslateErro
 /// The reader of plain TypeScript, which node runs.
 const PLAIN_TYPESCRIPT: &str = include_str!("plain_typescript.mjs");
 
-/// Whether a path is a Temporal IR document, or a TypeScript file read as one: not Python.
+/// Whether a path is a Temporal IR document, or a TypeScript file or a Blood package read as one: not Python.
 pub(crate) fn is_document(path: &Path) -> bool {
-    path.extension().is_some_and(|e| e == "json") || is_typescript(path)
+    path.extension().is_some_and(|e| e == "json") || is_typescript(path) || crate::blood::is_blood(path)
 }
 
 /// The TypeScript specifications under a directory, in order: each `.ts`
@@ -60,7 +60,9 @@ fn read(path: &Path, plain: bool) -> Result<Document, String> {
 /// The document's text: of a TypeScript file, what its front-end writes, or,
 /// where `plain`, what `check --plain` reads of it.
 pub(crate) fn text(path: &Path, plain: bool) -> Result<String, String> {
-    if is_typescript(path) && plain {
+    if crate::blood::is_blood(path) {
+        crate::blood::document(path)
+    } else if is_typescript(path) && plain {
         plain_typescript(path, false)
     } else if is_typescript(path) {
         typescript(path)
@@ -247,6 +249,7 @@ pub(crate) fn check(path: &Path, models: &[String], search: &Search, report: &mu
     let shown = if search.plain && search.inferred { inferred(path) } else { Default::default() };
     for model in doc.models.iter().filter(|m| models.is_empty() || models.contains(&m.name)) {
         let mut v = verdict(&doc, model, search);
+        v.extracted = crate::blood::is_blood(path);
         v.inferred = shown.get(&model.name).cloned().unwrap_or_default();
         each(&v);
         report.verdicts.push(v);
@@ -334,6 +337,7 @@ fn job(doc: &Document, model: &Model, t: tanny_ir::Translation, options: &manyan
             "an inductive check ranges each variable over its type's domain, and a Temporal IR document gives domains by parameter, not by type".into(),
         )),
         first: "init",
+        hidden: if doc.language == Language::Blood { crate::blood::internal } else { |_| false },
     }
 }
 
@@ -501,13 +505,13 @@ impl IrShow {
             Tla::Model(m) if m == "None" => match lang {
                 Python => "None".into(),
                 Typescript => "undefined".into(),
-                Rust => "()".into(),
+                Rust | Blood => "()".into(),
             },
             Tla::Model(m) => match self.model_values.iter().find(|(n, _)| n == m).map(|(_, v)| v) {
                 Some(Value::Tagged(Tagged::Model(sort, name))) => match lang {
                     Python => format!("{sort}('{name}')"),
                     Typescript => format!("{name:?}"),
-                    Rust => format!("{sort}({name:?})"),
+                    Rust | Blood => format!("{sort}({name:?})"),
                 },
                 _ => m.clone(),
             },
@@ -519,8 +523,8 @@ impl IrShow {
                     Python if ty.and_then(Type::name) == Some("list") => format!("[{}]", items(xs, elem(ty))),
                     Python if xs.len() == 1 => format!("({},)", items(xs, elem(ty))),
                     Python => format!("({})", items(xs, elem(ty))),
-                    Rust if is_tuple && xs.len() == 1 => format!("({},)", tuple_items(xs, ty)),
-                    Rust if is_tuple => format!("({})", tuple_items(xs, ty)),
+                    Rust | Blood if is_tuple && xs.len() == 1 => format!("({},)", tuple_items(xs, ty)),
+                    Rust | Blood if is_tuple => format!("({})", tuple_items(xs, ty)),
                     Typescript if is_tuple => format!("[{}]", tuple_items(xs, ty)),
                     _ => format!("[{}]", items(xs, elem(ty))),
                 }
@@ -529,7 +533,7 @@ impl IrShow {
                 Python if xs.is_empty() => "frozenset()".into(),
                 Python => format!("frozenset({{{}}})", items(xs, elem(ty))),
                 Typescript => format!("Set {{{}}}", items(xs, elem(ty))),
-                Rust => format!("{{{}}}", items(xs, elem(ty))),
+                Rust | Blood => format!("{{{}}}", items(xs, elem(ty))),
             },
             Tla::Function(kvs) => {
                 // a variant is a record of its tag and fields

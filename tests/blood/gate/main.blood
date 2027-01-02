@@ -1,0 +1,31 @@
+namespace gate
+
+@derive(Copy, Eq) pub enum Mode { Idle, Busy, Done }
+
+// a gate that moves through its modes when it is told what to do
+pub struct Gate { mode: Mode = .Idle, jobs: u8 = 0 }
+
+pub fn start(mut g: Gate) {
+    match g.mode {
+        .Idle => {
+            g.mode = .Busy
+            if g.jobs < 2 { g.jobs = g.jobs + 1 }
+        }
+        .Busy => {}
+        .Done => {}
+    }
+}
+
+pub fn finish(mut g: Gate) {
+    if g.mode is .Busy { g.mode = .Done }
+}
+
+pub fn reset(mut g: Gate, to: Mode) {
+    g.mode = to
+    assert g.jobs <= 2
+}
+
+pub fn main() {
+    let g = Gate {}
+    start(mut g)
+}

@@ -1,0 +1,5 @@
+Package {
+    name: "refused_sync"
+    version: "0.1.0"
+    entry: "refused_sync.main"
+}

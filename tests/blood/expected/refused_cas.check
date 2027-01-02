@@ -1,0 +1,1 @@
+ERROR tests/blood/refused_cas/main.blood::refused_cas (extracted)  unsupported: tests/blood/refused_cas/main.blood:5: refused_cas.bump uses compare_exchange, which tanny does not read yet: it reads load, store, fetch_add, fetch_sub and swap of an atomic

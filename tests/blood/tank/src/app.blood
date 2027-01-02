@@ -1,0 +1,17 @@
+namespace tank.app
+
+pub fn fill(mut t: tank.model.Tank) {
+    if t.level < 3 { t.level = t.level + 1 }
+    if t.level == 3 { t.phase = .Hot }
+}
+
+pub fn drain(mut t: tank.model.Tank) {
+    t.level = 0
+    t.phase = .Warm
+    assert t.level == 0
+}
+
+pub fn main() {
+    let t = tank.model.Tank {}
+    fill(mut t)
+}

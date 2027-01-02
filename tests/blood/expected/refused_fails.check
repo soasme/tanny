@@ -1,0 +1,1 @@
+ERROR tests/blood/refused_fails/main.blood::refused_fails (extracted)  unsupported: tests/blood/refused_fails/main.blood:7: refused_fails.push has `fails`: a failure is a value the caller handles, which tanny does not read yet

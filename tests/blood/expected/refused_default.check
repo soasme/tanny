@@ -1,0 +1,1 @@
+ERROR tests/blood/refused_default/main.blood::refused_default (extracted)  unsupported: tests/blood/refused_default/main.blood:3: field level of refused_default.Gauge has no default: write `level: u8 = 0`, as the initial state is the defaults

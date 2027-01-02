@@ -1,0 +1,5 @@
+Package {
+    name: "tank"
+    version: "0.1.0"
+    entry: "tank.app.main"
+}

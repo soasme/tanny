@@ -1,0 +1,12 @@
+namespace refused_cas
+
+pub struct Hits { n: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64) }
+
+pub fn bump(s: Hits) {
+    let (_old, _ok) = s.n.compare_exchange(0, 1, .SeqCst, .SeqCst)
+}
+
+pub fn main() {
+    let h = Hits {}
+    bump(h)
+}

@@ -1,0 +1,5 @@
+Package {
+    name: "refused_default"
+    version: "0.1.0"
+    entry: "refused_default.main"
+}

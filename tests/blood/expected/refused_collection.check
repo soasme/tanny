@@ -1,0 +1,1 @@
+ERROR tests/blood/refused_collection/main.blood::refused_collection (extracted)  unsupported: tests/blood/refused_collection/main.blood:5: refused_collection.note uses something tanny does not read yet: tanny reads integers, booleans, enums of plain variants and the state struct, not collections, strings or other structs

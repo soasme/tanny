@@ -1,0 +1,5 @@
+Package {
+    name: "refused_collection"
+    version: "0.1.0"
+    entry: "refused_collection.main"
+}

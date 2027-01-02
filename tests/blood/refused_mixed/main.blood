@@ -1,0 +1,17 @@
+namespace refused_mixed
+
+pub struct Hits { n: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64), plain: u8 = 0 }
+
+pub fn bump(s: Hits) {
+    let _old = s.n.fetch_add(1, .SeqCst)
+}
+
+pub fn set(mut s: Hits) {
+    s.plain = 1
+}
+
+pub fn main() {
+    let h = Hits {}
+    bump(h)
+    set(mut h)
+}

@@ -1,0 +1,1 @@
+PASS tests/blood/ops/main.blood::ops (extracted)  89 states; mix.d ∈ 0..3, mix.on ∈ {false, true}, split.by ∈ 1..3

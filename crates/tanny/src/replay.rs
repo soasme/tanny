@@ -33,6 +33,10 @@ fn raised(detail: &str) -> Vec<&'static str> {
 /// read as code is run: a specification's actions are not its functions.
 pub(crate) fn run(v: &Verdict, plain: bool) -> bool {
     let typescript = crate::ir::is_typescript(Path::new(&v.file));
+    if crate::blood::is_blood(Path::new(&v.file)) {
+        println!("replay: Blood is not replayed: a `blood test` that makes the calls of the trace runs them");
+        return false;
+    }
     if !(v.extracted || typescript && plain) {
         println!("replay: only code read as code is replayed: a Python file with no Temporal Typing, or a TypeScript module with --plain");
         return false;

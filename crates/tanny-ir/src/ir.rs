@@ -12,6 +12,7 @@ pub enum Language {
     Python,
     Typescript,
     Rust,
+    Blood,
 }
 
 #[derive(Debug, Clone, Deserialize)]

@@ -1,0 +1,1 @@
+ERROR tests/blood/refused_provide/main.blood::refused_provide (extracted)  unsupported: tests/blood/refused_provide/main.blood:6: refused_provide.record uses `provide`: Blood's effects (`needs`, `provide`, `std.sys`) are not read yet: tanny does not model a service

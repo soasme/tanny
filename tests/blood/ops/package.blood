@@ -1,0 +1,5 @@
+Package {
+    name: "ops"
+    version: "0.1.0"
+    entry: "ops.main"
+}

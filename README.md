@@ -20,6 +20,7 @@ Tanny is written in Rust and distributed as a self-contained CLI and Python pack
 ## Features
 
 - **Python and TypeScript:** Checks `.py` and `.ts` files, and Temporal IR documents (`.json`) that any front-end wrote, with the same verdicts and exit codes.
+- **Blood (experimental):** Checks a [Blood](https://blood-lang.org) package as it checks Python code, reading what Blood's own compiler says of it: [Checking Blood code](docs/blood.md). It is not part of a release yet.
 - **Static source analysis:** Parses Python files with Ruff's parser without importing or executing user modules. For TypeScript, runs Temporal Typing's front-end, which type-checks the file and does not run it.
 - **Full specification coverage:** Implements the [Temporal Typing checker specification](https://github.com/soasme/temporal-typing/blob/main/docs/checker.md), checking assumptions, invariants, action invariants, temporal properties under weak and strong fairness, method-body conformance, frame conditions, assertions, function contracts, deadlocks, and refinements.
 - **Source-level counterexamples:** Reports failing traces in terms of the file's own actions, arguments, and state variables, in Python or TypeScript syntax.

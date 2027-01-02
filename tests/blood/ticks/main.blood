@@ -1,0 +1,33 @@
+namespace ticks
+
+type Step = u8 where self >= 1 && self <= 3
+
+// a counter that a loop advances, and a flag that a branch sets
+pub struct Clock { ticks: u8 = 0, wraps: u8 = 0, late: bool = false }
+
+pub fn advance(mut c: Clock, by: Step) {
+    for _ in 0..by {
+        c.ticks = c.ticks + 1
+        if c.ticks == 4 {
+            c.ticks = 0
+            if c.wraps < 3 { c.wraps = c.wraps + 1 }
+        }
+    }
+    if c.wraps >= 2 { c.late = true }
+}
+
+pub fn reset(mut c: Clock, hard: bool) -> u8 {
+    let before = c.wraps
+    c.ticks = 0
+    if hard {
+        c.wraps = 0
+        c.late = false
+    }
+    before
+}
+
+pub fn main() {
+    let c = Clock {}
+    let .Some(step) = Step.check(1) else { return }
+    advance(mut c, step)
+}

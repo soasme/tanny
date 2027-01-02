@@ -1,0 +1,14 @@
+namespace refused_provide
+
+pub struct Hits { n: u64 = 0 }
+
+pub fn record(mut h: Hits) {
+    provide { std.sys.Clock.Fixed } {
+        h.n = std.sys.Clock.now()
+    }
+}
+
+pub fn main() {
+    let h = Hits {}
+    record(mut h)
+}

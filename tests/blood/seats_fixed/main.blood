@@ -1,0 +1,20 @@
+namespace seats_fixed
+
+// the same seat, taken by one atomic step that says who got it
+pub struct Seats {
+    taken: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64),
+    booked: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64),
+}
+
+pub fn reserve(s: Seats) {
+    let before = s.taken.swap(1, .SeqCst)
+    if before == 0 {
+        let _b = s.booked.fetch_add(1, .SeqCst)
+    }
+    assert s.booked.load(.SeqCst) <= 1
+}
+
+pub fn main() {
+    let s = Seats {}
+    reserve(s)
+}

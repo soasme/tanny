@@ -1,0 +1,22 @@
+namespace vault_broken
+
+// the postcondition is too strong: a take from two coins returns two
+pub struct Vault { coins: u8 = 2, audits: u8 = 0 }
+
+pub fn take(mut v: Vault) -> u8
+    requires v.coins > 0
+    ensures { r => r <= 1 }
+{
+    defer if v.audits < 3 { v.audits = v.audits + 1 }
+    v.coins = v.coins - 1
+    v.coins + 1
+}
+
+pub fn put(mut v: Vault) {
+    if v.coins < 2 { v.coins = v.coins + 1 }
+}
+
+pub fn main() {
+    let v = Vault {}
+    let r = take(mut v)
+}

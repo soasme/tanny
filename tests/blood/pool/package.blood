@@ -1,0 +1,5 @@
+Package {
+    name: "pool"
+    version: "0.1.0"
+    entry: "pool.main"
+}
