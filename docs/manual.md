@@ -1412,6 +1412,9 @@ the domain satisfies is `FAIL contract f`. A call taken by contract in a
 loop or a comprehension, and a call to an `Opaque()` function anywhere but
 an action's body, are `unsupported`. Each call is a choice of its own, so
 two calls `f(x)` in one body may give two values.
+`weak_fairness` or `strong_fairness` of an action that makes a call by contract
+is `unsupported`: fairness forces a step that changes state, so it would force
+a value that the function need never return, and `eventually` would pass wrongly.
 
 Two more calls are taken by a contract, trusted the same way:
 

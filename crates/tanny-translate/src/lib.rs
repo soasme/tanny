@@ -126,6 +126,8 @@ pub(crate) struct T<'p> {
     choices: RefCell<Vec<(String, String)>>,
     /// The opaque functions an action calls, by qualified name.
     trusted: RefCell<BTreeSet<String>>,
+    /// The actions whose bodies call a function by its contract.
+    pub(crate) contracted: RefCell<BTreeSet<String>>,
     /// The functions whose bodies tanny cannot read, by qualified name, and
     /// why: None where it can.
     unread: RefCell<Vec<(String, Option<String>)>>,
@@ -250,6 +252,7 @@ fn translate_into(program: &Program, model: &Model, marked: bool, noted: &RefCel
         marks: marked.then(|| RefCell::new(Vec::new())),
         choices: RefCell::new(Vec::new()),
         trusted: RefCell::new(BTreeSet::new()),
+        contracted: RefCell::new(BTreeSet::new()),
         unread: RefCell::new(Vec::new()),
         noted,
     };
@@ -481,6 +484,7 @@ impl<'p> T<'p> {
     /// gives the step of a feasible one, which the search counts once.
     pub(crate) fn by_contract(&self, f: &Function, at: &Expr, action: &str, args: Vec<String>) -> Result<String> {
         let name = format!("C{}", fn_name(f));
+        self.contracted.borrow_mut().insert(action.to_string());
         if !self.functions.borrow().contains(&name) {
             self.functions.borrow_mut().push(name.clone());
             let params: Vec<String> = f.params.iter().map(|p| format!("a_{}", p.name)).collect();

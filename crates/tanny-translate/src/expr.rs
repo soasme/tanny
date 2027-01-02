@@ -1486,6 +1486,15 @@ impl<'p> T<'p> {
                         message: format!("{n} belongs in a Fairness clause"),
                     });
                 }
+                // fairness forces a step that changes state, so it would force the value of a call
+                // that does, which the function need never return: a PASS of a liveness property
+                if let Expr::Call(c) = &args[0]
+                    && let Expr::Attribute(a) = &*c.func
+                    && self.contracted.borrow().contains(a.attr.id.as_str())
+                {
+                    let what = format!("{n} of {}, which calls a function by its contract: fairness would make the function return the value that changes state", a.attr.id);
+                    return Err(self.unsupported(cx, e, what));
+                }
                 let op = if n == "weak_fairness" { "WF" } else { "SF" };
                 Ok((format!("{op}_vars({})", self.action_call(cx, &args[0])?), Type::Bool))
             }
