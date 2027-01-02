@@ -13,9 +13,9 @@ use ruff_text_size::{Ranged, TextRange};
 use super::{MUTATORS, Reader, docstring_dropped, is_main, type_domain};
 use crate::ir::*;
 
+mod annotations;
 mod domain;
 mod library;
-mod annotations;
 mod properties;
 
 /// What a function does with names, not counting what it defines inside.
@@ -2866,8 +2866,10 @@ impl Reader {
             calls,
             imports_prime: matches!(self.sym(file, "prime"), crate::read::Sym::Lib(m) if m == "prime"),
         };
-        let notes: Vec<_> =
-            defs.iter().map(|d| (d.name.id.to_string(), self.notes(file, d, actions.contains(d.name.id.as_str()), &against, &mut refusals))).collect();
+        let notes: Vec<_> = defs
+            .iter()
+            .map(|d| (d.name.id.to_string(), self.notes(file, d, actions.contains(d.name.id.as_str()), &against, &mut refusals)))
+            .collect();
         for c in &classes {
             self.method_notes(file, c, &mut file_refusals);
         }

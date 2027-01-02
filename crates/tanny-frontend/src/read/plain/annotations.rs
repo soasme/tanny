@@ -26,12 +26,7 @@ impl Reader {
     }
 
     /// What a class's method says of itself in Requires, Ensures or Modifies, which only a function is read for.
-    pub(super) fn method_notes(
-        &self,
-        file: usize,
-        c: &ast::StmtClassDef,
-        refusals: &mut Vec<(TextRange, &'static str, String)>,
-    ) {
+    pub(super) fn method_notes(&self, file: usize, c: &ast::StmtClassDef, refusals: &mut Vec<(TextRange, &'static str, String)>) {
         for m in c.body.iter().filter_map(|s| s.as_function_def_stmt()) {
             for (member, _, at) in self.metadata(file, m) {
                 if ["Requires", "Ensures", "Modifies"].contains(&member.as_str()) {
