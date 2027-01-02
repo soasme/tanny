@@ -659,7 +659,7 @@ impl Reader {
             file: self.display(file),
             line: source.line_of(file, &format!("struct {short}")),
         };
-        let text = self.show(state).map_err(&fail)?;
+        let text = self.show(state).map_err(fail)?;
         let (Some(open), Some(close)) = (text.find('{'), text.rfind('}')) else {
             return Err(fail(format!("{state} is not a struct of named fields")));
         };
