@@ -17,7 +17,7 @@ says which checks reach a TypeScript file.
 | TLA⁺ models | `make tla`, `make tla-oracle` | models of Tanny's logic, with bugs planted that each must catch |
 | TLC | `make tlc-diff`, nightly in CI | TLC, on Tanny's own translation of the examples, the regressions and random specifications |
 | benchmark | `make bench`, `make bench-check` | the last release, timed in turn; its own last report's verdicts and states, which TLC counts |
-| Blood (experimental) | `cargo test -p tanny --test blood` | the Blood compiler, at the release of the goldens: its own `blood test` runs the traces Tanny reports, and the programs of `tests/blood` have their models as goldens. They skip without the compiler, and fail without it where `TANNY_REQUIRE_BLOOD` is set |
+| Blood (experimental) | `cargo test -p tanny --test blood`, and `make tlc-diff RUNS=0 FILES="tests/blood/pool tests/blood/seats_race"` | the Blood compiler, at the release of the goldens: its own `blood test` runs the traces Tanny reports, and the programs of `tests/blood` have their models as goldens; and TLC, on the translation of each package named. They skip without the compiler, and fail without it where `TANNY_REQUIRE_BLOOD` is set |
 | coverage | `make coverage` | which of Tanny's code the layers above run at all |
 | WebAssembly | `make test-javascript` | Tanny's own binary: `javascript/` gives the same verdicts, diagnostics and TLA⁺ for each example and regression |
 

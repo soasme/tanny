@@ -273,8 +273,11 @@ def sharing(args) -> int:
 
 
 def models(path: Path) -> list[str]:
-    """The names a file binds to a ``Model(...)``."""
+    """The names a file binds to a ``Model(...)``, or the name of a Blood package."""
     import ast
+
+    if path.is_dir():
+        return re.findall(r'name:\s*"([^"]+)"', (path / "package.blood").read_text())[:1]
 
     return [t.id for node in ast.parse(path.read_text()).body if isinstance(node, ast.Assign)
             and isinstance(node.value, ast.Call) and getattr(node.value.func, "id", None) == "Model"
@@ -534,6 +537,7 @@ def tlc_verdict(exe: str, tlc: str, path: Path, model: str, deadlock: bool) -> t
     with tempfile.TemporaryDirectory() as tmp:
         d = Path(tmp)
         (d / "Py.tla").write_text((ROOT / "crates/tanny-translate/src/Py.tla").read_text())
+        (d / "Ir.tla").write_text((ROOT / "crates/tanny-ir/src/Ir.tla").read_text())
         for name, body in MODULES.findall(text):
             (d / name).write_text(body)
         flags = ["-workers", "1", "-metadir", str(d / "tlc")] + ([] if deadlock else ["-deadlock"])
