@@ -19,7 +19,7 @@ from pathlib import Path
 from _docs_examples import examples
 
 ROOT = Path(__file__).resolve().parent.parent
-PAGES = ["README.md", "docs/manual.md", "docs/plain.md", "docs/plain-properties.md", "docs/testing.md"]
+PAGES = ["README.md", "docs/manual.md", "docs/plain.md", "docs/plain-properties.md", "docs/react.md", "docs/testing.md"]
 
 
 def run(command: str, cwd: Path, env: dict[str, str]) -> str:

@@ -26,7 +26,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-LANG_OF = {".py": "python", ".ts": "ts"}
+LANG_OF = {".py": "python", ".ts": "ts", ".tsx": "ts"}
 FENCE_RE = re.compile(r"^(```|~~~)\s*(\w*)\s*(.*?)\s*$")
 
 

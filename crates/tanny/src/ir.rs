@@ -71,7 +71,7 @@ pub(crate) fn text(path: &Path, plain: bool) -> Result<String, String> {
 
 /// temporal-typing's TypeScript front-end: TANNY_TYPESCRIPT, the package's
 /// own in a node_modules/.bin above the file, or the one on PATH.
-fn front_end(path: &Path) -> PathBuf {
+pub(crate) fn front_end(path: &Path) -> PathBuf {
     if let Some(p) = std::env::var_os("TANNY_TYPESCRIPT") {
         return PathBuf::from(p);
     }
@@ -110,21 +110,26 @@ fn typescript(path: &Path) -> Result<String, String> {
 /// writes of a TypeScript module: it reads the module with the TypeScript
 /// compiler of the front-end, and runs nothing of it.
 fn plain_typescript(path: &Path, inferred: bool) -> Result<String, String> {
+    node(PLAIN_TYPESCRIPT, path, if inferred { &["--inferred"] } else { &[] })
+}
+
+/// What node prints running `script`, one of tanny's own, on the TypeScript
+/// file at `path`, with the compiler of the front-end.
+pub(crate) fn node(script: &str, path: &Path, flags: &[&str]) -> Result<String, String> {
     use std::io::Write;
     use std::process::Stdio;
     let program = front_end(path);
-    let mut command = std::process::Command::new("node");
-    command.args(["--input-type=module", "-"]).arg(&program).arg(path);
-    if inferred {
-        command.arg("--inferred");
-    }
-    let mut child = command
+    let mut child = std::process::Command::new("node")
+        .args(["--input-type=module", "-"])
+        .arg(&program)
+        .arg(path)
+        .args(flags)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("no-front-end tanny reads plain TypeScript with node: {e}"))?;
-    child.stdin.take().expect("piped").write_all(PLAIN_TYPESCRIPT.as_bytes()).map_err(|e| format!("no-front-end node: {e}"))?;
+    child.stdin.take().expect("piped").write_all(script.as_bytes()).map_err(|e| format!("no-front-end node: {e}"))?;
     let out = child.wait_with_output().map_err(|e| format!("no-front-end node: {e}"))?;
     if out.stdout.is_empty() {
         let err = String::from_utf8_lossy(&out.stderr);
@@ -227,6 +232,9 @@ pub(crate) fn translate(args: &TranslateArgs) -> ExitCode {
 
 /// A verdict for each model of the document at `path`.
 pub(crate) fn check(path: &Path, models: &[String], search: &Search, report: &mut CheckReport, each: &mut impl FnMut(&Verdict)) {
+    if search.plain && crate::react::is_component(path) {
+        return crate::react::check(path, models, search, report, each);
+    }
     let doc = match read(path, search.plain) {
         Ok(doc) => doc,
         Err(e) => {
@@ -246,28 +254,7 @@ pub(crate) fn check(path: &Path, models: &[String], search: &Search, report: &mu
 }
 
 pub(crate) fn verdict(doc: &Document, model: &Model, search: &Search) -> Verdict {
-    let mut v = Verdict {
-        file: doc.files.get(model.at.0).cloned().unwrap_or_default(),
-        model: model.name.clone(),
-        verdict: "ERROR",
-        kind: None,
-        name: None,
-        detail: String::new(),
-        at: None,
-        warnings: Vec::new(),
-        trace: Vec::new(),
-        shown: Vec::new(),
-        temporal_trace: None,
-        steps: Vec::new(),
-        loop_to: None,
-        params: Vec::new(),
-        checked: None,
-        inferred: String::new(),
-        failing: None,
-        calls: Vec::new(),
-        variables: Vec::new(),
-        extracted: false,
-    };
+    let mut v = Verdict::new(doc.files.get(model.at.0).cloned().unwrap_or_default(), model.name.clone());
     let diagnostics: Vec<_> = model.diagnostics.iter().filter_map(|&i| doc.diagnostics.get(i)).collect();
     v.warnings = diagnostics.iter().filter(|d| d.severity == Severity::Warning).map(|d| d.code.clone()).collect();
     v.warnings.dedup();

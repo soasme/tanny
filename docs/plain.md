@@ -282,7 +282,9 @@ node and the TypeScript front-end that Temporal Typing ships (the command
 `TANNY_TYPESCRIPT` names, as for any TypeScript file, see the
 [manual](manual.md)), whose TypeScript compiler types the file; the front-end
 itself is not run. A file is a model named as the file, for its exported
-functions, and each exported class is a model named as the class.
+functions, and each exported class is a model named as the class. A `.tsx`
+file that imports from `"react"` is read as components:
+[Checking a React button](react.md).
 
 | | |
 |---|---|

@@ -37,6 +37,7 @@ file.ts → temporal-typing --ir → Temporal IR → tanny-ir + Ir.tla → Manya
 | TLA⁺ models | `make check` with Manyan; `make tla-oracle` with TLC, before a release | `tests/tla/`: models of the lowering, of a call by its contract, and Py.tla against CPython's values, each with planted bugs |
 | TLC | `make tlc-diff`, each night in CI | TLC on `tanny translate`'s TLA⁺ of the examples, the regressions and 300 random specifications |
 | benchmark | `make bench` | TLC counts the states of each PASS in `bench/` |
+| react | `make check` | real React 18.3.1 and 19.3.1 in jsdom: `tests/react_reference.mjs` clicks each TSX button of `tests/react` and random ones, and the count shown must be the count Tanny says the click commits |
 | Tanny's tests | `make check` | outputs that a person wrote, in `crates/tanny/tests` and `#[test]`s |
 | WebAssembly | CI on each push | Tanny's own binary: the same code, built for another machine |
 
@@ -75,6 +76,21 @@ guards, TLC and the TLA⁺ models read Python files only.
   of the front-end, as a decorator that replaces an action
   (`Account.prototype.withdraw = f`) was once, is not caught by Tanny. Tanny
   refuses a document that lacks what it needs, as an ERROR.
+
+## React: `crates/tanny/react`
+
+A PASS of a TSX button (`check --plain`, [react.md](react.md)) trusts
+`react_button.mjs`, which reads the component with TypeScript's parser, and
+React.tla's modules, which give a click the queue and commit rules of React.
+Manyan runs them, as for the rest.
+
+- **Checked by:** `tests/react_reference.mjs`, which runs React 18.3.1 and 19.3.1
+  itself, and React.tla's own suite, which compares its models with the same
+  two releases. A test holds `crates/tanny/react` equal to the pinned release.
+- **Not checked:** another release of React, which Tanny refuses by the
+  version in `node_modules/react`; a `react` that `node_modules` names and
+  another one runs; a component the reader takes for another than React does
+  (it reads the shapes `react.md` lists, and refuses the rest).
 
 ## Front-end: `crates/tanny-frontend`
 

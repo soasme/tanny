@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `tanny check --plain` reads a TSX button and its `useState` setter, maps the click and its captured values to [React.tla](https://github.com/soasme/React.tla), and says the count one click commits in React 18.3.1 and 19.3.1 (`setCount(count + 1)` twice commits 1, two updaters commit 2); it refuses any other React version and any code it does not read ([#82](https://github.com/soasme/tanny/issues/82)).
 - `tanny check --plain` reads a call into a third-party function as any value of its result's type, when a stub or its declared types give the result and the call changes nothing, and refuses one whose effect is unknown, in Python and TypeScript ([#82](https://github.com/soasme/tanny/issues/82)).
 - Refuse `fair` and `strong_fair` (`weak_fairness` and `strong_fairness` in Temporal Typing) of an action that calls a library function or a function by its contract: fairness would force a value the function need never return, and a liveness property passed wrongly.
 - `tanny check --plain` refuses a TypeScript collection bound to a second name, as `const held = base`, unless it is a copy (`[...xs]`, `new Map(m)`, `structuredClone(xs)`), and keeps the last value of a Map key written twice.

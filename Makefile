@@ -23,7 +23,7 @@ COV = $(OBJ)/cov
 # the share of tanny's code regions the layers run, below which coverage fails
 FLOOR = 89
 
-.PHONY: check test lint check-docs conformance oracle guards tla tla-oracle tlc-diff fuzz bench bench-check release coverage wasm test-javascript build-docs deploy-docs
+.PHONY: check test lint check-docs conformance oracle react guards tla tla-oracle tlc-diff fuzz bench bench-check release coverage wasm test-javascript build-docs deploy-docs
 
 check: lint test check-docs conformance oracle tla
 
@@ -51,6 +51,12 @@ frontend:
 check-docs: release frontend
 	python3 scripts/check_docs.py $(TANNY) $(FRONTEND) $(W)
 
+# real React 18 and 19, in React.tla's conformance suite, which the oracle runs a button in
+REACT = $(wildcard tests/react-tla/tests/conformance/react-*/)
+
+react:
+	for d in $(REACT); do (cd $$d && { [ -d node_modules ] || npm ci; }); done
+
 # the verdicts the suite and tanny's regressions state
 conformance: release
 	python3 scripts/conformance.py $(TANNY) $(SUITE)/tests/checker $(SUITE)/examples tests/regress
@@ -58,12 +64,13 @@ conformance: release
 # tanny against Python itself: the regressions, every operation on every
 # kind of value, random specifications; and against temporal-typing's
 # front-end, the suite's files as they are
-oracle: release frontend
+oracle: release frontend react
 	$(PY) tests/fuzz.py replay $(TANNY) tests/regress/*.py
 	$(PY) tests/fuzz.py matrix $(TANNY)
 	$(PY) tests/fuzz.py sharing $(TANNY)
 	$(PY) tests/plain_reference.py $(TANNY)
 	node tests/plain_reference.mjs $(TANNY) --runs 100
+	node tests/react_reference.mjs $(TANNY) --runs 100
 	python3 tests/plain_agree.py $(TANNY)
 	$(PY) tests/fuzz.py diff $(TANNY) --runs $(RUNS) --seed $(SEED)
 	$(PY) tests/fuzz.py frontend $(TANNY) --runs 0
