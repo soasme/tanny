@@ -92,6 +92,11 @@ pub(crate) fn document(path: &Path) -> std::result::Result<String, String> {
     let Some(root) = package_root(path) else {
         return Err(format!("syntax-error {} is in no Blood package: a package.blood is above it", path.display()));
     };
+    // the IR and the printed types of another release may mean something else: tanny reads one
+    let version = run(&root, &["--version"])?;
+    if !version.starts_with(&format!("blood {RELEASE} ")) {
+        return Err(format!("no-front-end tanny reads Blood release {RELEASE}, and `{} --version` says {}", compiler(), version.trim()));
+    }
     let reader = Reader::new(&root)?;
     match reader.read() {
         Ok(doc) => Ok(doc.to_string()),
@@ -327,6 +332,9 @@ pub(crate) fn internal(name: &str) -> bool {
             || rest.starts_with("_i") && rest[2..].starts_with(|c: char| c.is_ascii_digit())
             || rest.starts_with("_phi_"))
 }
+
+/// The release of the Blood compiler that tanny reads.
+const RELEASE: &str = "0.0.26";
 
 /// How many tasks share a state with atomics.
 const TASKS: usize = 2;

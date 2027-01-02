@@ -283,3 +283,25 @@ test \"the trace\" {
     let post = replay("vault_broken", "\ntest \"the trace\" {\n    let v = Vault {}\n    let r = take(mut v)\n}\n");
     assert!(post.contains("blood trap: ensures_violation in vault_broken:vault_broken.take"), "{post}");
 }
+
+#[cfg(unix)]
+#[test]
+fn another_release_of_the_compiler_is_not_read() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let fake = dir.path().join("blood");
+    std::fs::write(&fake, "#!/bin/sh\necho 'blood 0.0.99 (#abc)'\n").unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_tanny"))
+        .args(["check", "tests/blood/pool"])
+        .env("TANNY_BLOOD", &fake)
+        .current_dir(root())
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stderr).to_string() + &String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{text}");
+    assert!(
+        text.contains(&format!("tanny reads Blood release {COMPILER}, and `{} --version` says blood 0.0.99 (#abc)", fake.display())),
+        "{text}"
+    );
+}
