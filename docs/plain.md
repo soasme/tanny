@@ -398,7 +398,7 @@ door.py::door infers
   action lock() at line 14
     update line 16: locked = True
   call keys.has gives one of {False, True}, from the stub at line 22, trusted not to raise
-PASS door.py::door  2 states; has.return ∈ {False, True}; trusted: keys.has
+PASS door.py::door (extracted)  2 states; has.return ∈ {False, True}; trusted: keys.has
 ```
 
 ```ts file=door.ts
@@ -460,7 +460,7 @@ tanny check --plain door.py
 ```
 
 ```text
-ERROR door.py::door  unsupported: door.py:8: keys.has is not read, and nothing says what it returns or changes: give it a stub, Annotated[R, Opaque(keys.has)]
+ERROR door.py::door (extracted)  unsupported: door.py:8: keys.has is not read, and nothing says what it returns or changes: give it a stub, Annotated[R, Opaque(keys.has)]
 ```
 
 ```ts file=door.ts

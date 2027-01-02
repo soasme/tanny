@@ -317,7 +317,7 @@ fn a_call_into_a_library_is_any_value_of_its_result_and_is_named_as_trusted() {
     assert_eq!(code, 0, "{out}");
     assert_eq!(
         out,
-        "PASS tests/plain/library_exists.py::library_exists  2 states; exists.return ∈ {False, True}; trusted: os.path.exists\n"
+        "PASS tests/plain/library_exists.py::library_exists (extracted)  2 states; exists.return ∈ {False, True}; trusted: os.path.exists\n"
     );
     let (code, out) = typescript(&["check", "--plain", "tests/plain/library_roll.ts"]);
     assert_eq!(code, 0, "{out}");
@@ -338,7 +338,7 @@ fn a_call_with_an_unknown_effect_is_refused_with_its_line() {
 fn a_stub_gives_the_result_of_a_call_and_a_failing_value_is_found() {
     let (code, out) = tanny(&["check", "--plain", "tests/plain/library_stub_fails.py"]);
     assert_eq!(code, 1, "{out}");
-    assert!(out.starts_with("FAIL tests/plain/library_stub_fails.py::library_stub_fails  assertion throw"), "{out}");
+    assert!(out.starts_with("FAIL tests/plain/library_stub_fails.py::library_stub_fails (extracted)  assertion throw"), "{out}");
     let (_, out) = tanny(&["check", "--plain", "--inferred", "tests/plain/library_stub.py"]);
     assert!(out.contains("  call random.randint gives one of {0, 1, 2}, from the stub at line 24, trusted not to raise\n"), "{out}");
 }
