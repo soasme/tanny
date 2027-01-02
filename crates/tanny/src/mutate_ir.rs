@@ -56,7 +56,7 @@ impl Mutant {
 
 pub fn report(path: &Path, only: Option<&str>, max: Option<usize>, jobs: usize) -> MutateReport {
     let mut report = MutateReport { schema_version: SCHEMA_VERSION, models: Vec::new(), unread: Vec::new() };
-    let read = crate::ir::text(path)
+    let read = crate::ir::text(path, false)
         .and_then(|text| Ok((tanny_ir::parse(&text).map_err(|e| format!("syntax-error {e}"))?, text)))
         .and_then(|(doc, text)| Ok((doc, serde_json::from_str::<Value>(&text).map_err(|e| format!("syntax-error {e}"))?)));
     let (doc, value) = match read {

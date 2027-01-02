@@ -27,7 +27,7 @@ FLOOR = 89
 
 check: lint test check-docs conformance oracle tla
 
-test:
+test: frontend
 	cargo test --workspace
 
 lint:
@@ -43,8 +43,12 @@ release:
 W =
 FRONTEND = $(SUITE)/typescript/dist/src/cli.js
 
-check-docs: release
+# temporal-typing's TypeScript front-end: the compiler that reads TypeScript
+.PHONY: frontend
+frontend:
 	cd $(SUITE)/typescript && { [ -d node_modules ] || npm ci; } && npm run -s build && chmod +x dist/src/cli.js
+
+check-docs: release frontend
 	python3 scripts/check_docs.py $(TANNY) $(FRONTEND) $(W)
 
 # the verdicts the suite and tanny's regressions state
@@ -54,11 +58,13 @@ conformance: release
 # tanny against Python itself: the regressions, every operation on every
 # kind of value, random specifications; and against temporal-typing's
 # front-end, the suite's files as they are
-oracle: release
+oracle: release frontend
 	$(PY) tests/fuzz.py replay $(TANNY) tests/regress/*.py
 	$(PY) tests/fuzz.py matrix $(TANNY)
 	$(PY) tests/fuzz.py sharing $(TANNY)
 	$(PY) tests/plain_reference.py $(TANNY)
+	node tests/plain_reference.mjs $(TANNY) --runs 100
+	python3 tests/plain_agree.py $(TANNY)
 	$(PY) tests/fuzz.py diff $(TANNY) --runs $(RUNS) --seed $(SEED)
 	$(PY) tests/fuzz.py frontend $(TANNY) --runs 0
 

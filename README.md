@@ -196,7 +196,7 @@ Check the hour clock of the [Quick Start](#quick-start) as `specs/hour_clock.ts`
 | --- | --- | --- |
 | `check`: verdicts, `--json`, `--quiet`, `--model`, `--workers`, `--simulate`, `--itf`, `--strict`, `--trace`, `--timeout`, `--memory` | yes | yes |
 | `check --inductive` | yes | no: `ERROR unsupported`, as its models give domains by parameter, not by type |
-| `check` of code without Temporal Typing | yes | no: the file is checked as a TypeScript specification |
+| `check` of code without Temporal Typing | yes: a Python file is read as it is | yes, with `--plain`: [what it reads](docs/plain.md#typescript) |
 | `translate`, `translate --json` | yes | yes |
 | `mutate` of a file | yes | yes |
 | `mutate` of a directory, and the MCP `mutate` tool | yes | no |

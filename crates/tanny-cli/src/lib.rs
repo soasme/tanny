@@ -123,8 +123,9 @@ pub struct CheckArgs {
     /// semantics Manyan ships decides it: integers go on past 2**31 - 1, to 480 bits.
     #[arg(long)]
     pub strict: bool,
-    /// Kept for old command lines: each file is read as it is, with this or without.
-    #[arg(long, hide = true)]
+    /// [experimental] Read a TypeScript module as code, with no Temporal Typing.
+    /// A Python file is read as it is, with this or without.
+    #[arg(long)]
     pub plain: bool,
     /// [experimental] Of each file read as code, with no Temporal Typing, show
     /// what was inferred before each verdict: the state and its initial

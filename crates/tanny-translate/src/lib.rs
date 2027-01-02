@@ -70,6 +70,10 @@ pub struct Translation {
     /// Each `Cover`: the TLA⁺ state predicate of a reached state that
     /// satisfies it, and its name.
     pub covers: Vec<(String, String)>,
+    /// Each `leads_to(p, q)` of a property the model checks, outside a
+    /// quantifier: the TLA⁺ state predicate of a state that satisfies `p`,
+    /// and the property's name.
+    pub triggers: Vec<(String, String)>,
     /// The opaque functions an action calls, by qualified name, sorted:
     /// their contracts are trusted.
     pub trusted: Vec<String>,
@@ -108,6 +112,10 @@ pub(crate) struct T<'p> {
     /// Cached call-site specializations of helpers with omitted hints:
     /// `(key, widened_arg_types, tla_name, return_type)`.
     specialized: RefCell<Vec<Specialized>>,
+    /// The `p` of each `leads_to(p, q)` translated since the clause began.
+    pub leads: RefCell<Vec<String>>,
+    /// The `p` of each `leads_to` of the model's own clauses, with the clause's name.
+    triggers: RefCell<Vec<(String, String)>>,
     /// Helpers currently being specialized, for recursion cycle detection.
     specializing: RefCell<Vec<String>>,
     pub model_values: RefCell<BTreeSet<(String, String)>>,
@@ -235,6 +243,8 @@ fn translate_into(program: &Program, model: &Model, marked: bool, noted: &RefCel
         functions: RefCell::new(Vec::new()),
         function_errors: RefCell::new(Vec::new()),
         specialized: RefCell::new(Vec::new()),
+        leads: RefCell::new(Vec::new()),
+        triggers: RefCell::new(Vec::new()),
         specializing: RefCell::new(Vec::new()),
         model_values: RefCell::new(BTreeSet::new()),
         marks: marked.then(|| RefCell::new(Vec::new())),
@@ -725,6 +735,10 @@ impl<'p> T<'p> {
                 ClauseKind::Init => continue,
             };
             let body = self.pred(Some(spec), &c.pred, &[], kind, true)?;
+            let leads = self.leads.take();
+            if own {
+                self.triggers.borrow_mut().extend(leads.into_iter().map(|p| (p, c.name.clone())));
+            }
             match c.kind {
                 ClauseKind::Assume => defs.push(format!("ASSUME Asm_{} == {body}", c.name)),
                 // [A]_vars asks nothing of a step that changes nothing: A is
@@ -1015,6 +1029,13 @@ impl<'p> T<'p> {
             .filter(|c| c.kind == ClauseKind::Cover)
             .map(|c| (format!("{kept}Cover_{}", c.name), c.name.clone()))
             .collect();
+        let triggers = self
+            .triggers
+            .take()
+            .into_iter()
+            .filter(|(_, name)| model.properties.contains(name))
+            .map(|(p, name)| (format!("{kept}Strict(vars, {p})"), name))
+            .collect();
         all.extend(modules.into_iter().map(|(name, text)| (name, self.module_text(text))));
         let mut domains = Vec::new();
         for a in spec.actions.iter().filter(|a| model.actions.contains(&a.name)) {
@@ -1044,6 +1065,7 @@ impl<'p> T<'p> {
             domains,
             marks: Vec::new(),
             covers,
+            triggers,
             trusted: Vec::new(),
             unread: Vec::new(),
             typed,
@@ -1215,6 +1237,7 @@ impl<'p> T<'p> {
             domains: model.domains.clone(),
             marks: Vec::new(),
             covers: Vec::new(),
+            triggers: Vec::new(),
             trusted: Vec::new(),
             unread: Vec::new(),
             typed: Err(Error::User {

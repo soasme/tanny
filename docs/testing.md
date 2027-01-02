@@ -11,7 +11,7 @@ says which checks reach a TypeScript file.
 | docs | `make check-docs` | the examples of the README and `docs/`, in Python and in TypeScript: each command prints what the page shows |
 | conformance | `make conformance` | the verdicts Temporal Typing's suite states, and Tanny's own regressions |
 | oracle | `make oracle` | Python itself: `tests/reference.py` runs each model's code in CPython |
-| plain | `make oracle`, and `make fuzz` | `check` of code against CPython, which explores each module of `tests/plain` and random ones by itself. On a difference, keep a shrunk module in `tests/plain` with its `Expected:` verdict; a wrong `PASS` is refused first, as AGENTS.md says |
+| plain | `make oracle`, and `make fuzz` (Python's) | `check` of code against CPython, which explores each module of `tests/plain` and random ones by itself; and, of TypeScript, against Node, which does the same, then runs random calls to check that each is a behavior of Tanny's model, and against CPython again, for the pool in both languages. On a difference, keep a shrunk module in `tests/plain` with its `Expected:` verdict; a wrong `PASS` is refused first, as AGENTS.md says |
 | fuzz | `make fuzz RUNS=5000 SEED=n` | the oracle on random specifications, and mutants that must not crash |
 | guards | `make guards` | conformance, the oracle and its tests again, with each refusal switched off: each must be found |
 | TLA⁺ models | `make tla`, `make tla-oracle` | models of Tanny's logic, with bugs planted that each must catch |
@@ -41,7 +41,8 @@ check this path than the Python one:
 | --- | --- |
 | Tanny's tests (`make test`) | yes: `crates/tanny/tests/ir.rs` checks the documents of `tests/ir/` (the IR of a TypeScript file, with a verdict each), and runs a fake front-end to check how Tanny finds and calls it. It runs no real TypeScript front-end: `make check-docs` does, so `make check` needs node |
 | conformance | no: `scripts/conformance.py` reads the `Expected:` of `.py` files |
-| oracle, fuzz, guards, plain | no: each runs CPython |
+| oracle, fuzz, guards | no: each runs CPython |
+| plain | yes: `tests/plain_reference.mjs` runs Node, and `tests/plain_agree.py` compares it with CPython (`make oracle`) |
 | TLA⁺ models | no: `Ir.tla` has no model like `MCPy.tla` |
 | TLC | no: `make tlc-diff` reads only Python files |
 | benchmark | no |
