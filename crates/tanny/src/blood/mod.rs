@@ -399,7 +399,7 @@ impl Reader {
         if tasks {
             let first = file(&actions[0].file);
             let built = self
-                .lower(&sigs, &actions, &mut fields, |l| self.tasks(l, &actions, &params, [first, 1, 0]))
+                .lower(&sigs, &state_name, &actions, &mut fields, |l| self.tasks(l, &actions, &params, [first, 1, 0]))
                 .map_err(|r| self.explained(r, &sigs, &source))?;
             variables.extend(built.variables);
             init.extend(built.init);
@@ -407,7 +407,7 @@ impl Reader {
             domains = built.domains;
         } else {
             let lowered = self
-                .lower(&sigs, &actions, &mut fields, |l| actions.iter().map(|a| l.action(a)).collect::<Result<Vec<_>>>())
+                .lower(&sigs, &state_name, &actions, &mut fields, |l| actions.iter().map(|a| l.action(a)).collect::<Result<Vec<_>>>())
                 .map_err(|r| self.explained(r, &sigs, &source))?;
             for ((a, list), body) in actions.iter().zip(&params).zip(lowered) {
                 for d in list {
@@ -806,6 +806,7 @@ impl Reader {
     fn lower<T>(
         &self,
         sigs: &[Sig],
+        state: &str,
         actions: &[Sig],
         fields: &mut [Field],
         then: impl FnOnce(&mut Lowering<'_>) -> Result<T>,
@@ -819,17 +820,15 @@ impl Reader {
             line: 1,
         })?;
         // the compiler keeps only what its entry reaches: an entry that calls each action keeps them all
-        std::fs::write(copy.join("tanny_driver.blood"), self.driver(actions, fields)?).map_err(|e| Refusal {
+        std::fs::write(copy.join("tanny_driver.blood"), self.driver(state, actions, fields)?).map_err(|e| Refusal {
             code: "internal",
             message: e.to_string(),
             file: String::new(),
             line: 1,
         })?;
         let manifest = std::fs::read_to_string(copy.join("package.blood")).unwrap_or_default();
-        let entry = format!(
-            "entry: \"{}.tanny_run\"",
-            actions[0].params[0].ty.rsplit('.').next().map(|_| namespace_of(actions)).unwrap_or_default()
-        );
+        let namespace = state.rsplit_once('.').map_or("", |(ns, _)| ns);
+        let entry = format!("entry: \"{namespace}.tanny_run\"");
         let manifest = if manifest.lines().any(|l| l.trim().starts_with("entry:")) {
             manifest
                 .lines()
@@ -857,9 +856,8 @@ impl Reader {
             parse_functions(&text, &prefix, &mut funcs)?;
         }
         // where the compiler puts each field: the store of the function that sets only it
-        let ns = namespace_of(actions);
         for (i, f) in fields.iter_mut().enumerate() {
-            let probe = funcs.values().find(|p| p.name == format!("{ns}.tanny_probe_{i}"));
+            let probe = funcs.values().find(|p| p.name == format!("{namespace}.tanny_probe_{i}"));
             f.offset = probe.and_then(probe_offset).ok_or_else(|| Refusal {
                 code: "internal",
                 message: format!("the compiler's IR does not show where it keeps the field {}", f.name),
@@ -886,11 +884,12 @@ impl Reader {
         then(&mut lowering)
     }
 
-    /// A Blood program that calls each action once, so that the compiler keeps them, and one function
-    /// for each field that sets it alone, whose IR shows where the compiler keeps the field.
-    fn driver(&self, actions: &[Sig], fields: &[Field]) -> Result<String> {
-        let state = actions[0].params[0].ty.clone();
-        let mut text = format!("namespace {}\n", namespace_of(actions));
+    /// A Blood program, in the namespace of the state, that calls each action once, so that the compiler
+    /// keeps them, and one function for each field that sets it alone, whose IR shows where the compiler
+    /// keeps the field.
+    fn driver(&self, state: &str, actions: &[Sig], fields: &[Field]) -> Result<String> {
+        let (namespace, state) = state.rsplit_once('.').unwrap_or(("", state));
+        let mut text = format!("namespace {namespace}\n");
         for (i, f) in fields.iter().enumerate() {
             let value = match &f.variants {
                 Some(vs) => format!("{}.{}", f.ty, vs[0]),
@@ -944,11 +943,6 @@ impl Reader {
         text += "}\n";
         Ok(text)
     }
-}
-
-/// The namespace of the state struct: the first action's, where the struct is written as it is named.
-fn namespace_of(actions: &[Sig]) -> String {
-    actions[0].namespace().to_string()
 }
 
 fn action_name(a: &Sig) -> &str {
