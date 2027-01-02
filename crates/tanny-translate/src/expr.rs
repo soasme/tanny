@@ -1486,6 +1486,18 @@ impl<'p> T<'p> {
                         message: format!("{n} belongs in a Fairness clause"),
                     });
                 }
+                // fairness forces a step that changes state, so it would force the value of a call
+                // that does, which the function need never return: a PASS of a liveness property
+                if let Expr::Call(c) = &args[0]
+                    && let Expr::Attribute(a) = &*c.func
+                    && self.contracted.borrow().contains(a.attr.id.as_str())
+                {
+                    let what = format!(
+                        "{n} of {}, which calls a function by its contract: fairness would make the function return the value that changes state",
+                        a.attr.id
+                    );
+                    return Err(self.unsupported(cx, e, what));
+                }
                 let op = if n == "weak_fairness" { "WF" } else { "SF" };
                 Ok((format!("{op}_vars({})", self.action_call(cx, &args[0])?), Type::Bool))
             }
@@ -1754,7 +1766,11 @@ impl<'p> T<'p> {
     /// A call to `q`, a function of a module tanny does not read, by the
     /// name `n`: by the contract `Opaque(q)` gives it, in an action's body.
     fn stood_for(&self, cx: &Cx, e: &Expr, n: &str, q: &str, args: &[Expr]) -> Result<(String, Type)> {
-        let Some(f) = self.program.stub(&cx.path, q) else { return Err(self.unsupported(cx, e, format!("{n}() is not supported"))) };
+        let Some(f) = self.program.stub(&cx.path, q) else {
+            let message =
+                format!("{q} is not read, and nothing says what it returns or changes: give it a stub, Annotated[R, Opaque({q})]");
+            return Err(self.unsupported(cx, e, message));
+        };
         if f.params.len() != args.len() {
             return Err(crate::Error::User {
                 code: "bad-arity",
@@ -1776,6 +1792,25 @@ impl<'p> T<'p> {
             }
             None => Err(self.unsupported(cx, e, format!("{n} is taken by {}'s contract, which only an action's body calls it by", f.name))),
         }
+    }
+
+    /// The qualified name of the function of a module tanny does not read that
+    /// `func` names, as `os.path.exists` of `os.path.exists`.
+    pub(crate) fn library_of(&self, cx: &Cx, func: &Expr) -> Option<String> {
+        let mut names = Vec::new();
+        let mut at = func;
+        while let Expr::Attribute(a) = at {
+            names.push(a.attr.id.as_str());
+            at = &a.value;
+        }
+        let Expr::Name(root) = at else { return None };
+        let root = root.id.as_str();
+        if cx.bound.iter().any(|b| b.0 == root) || cx.assigned.iter().any(|l| l == root) {
+            return None;
+        }
+        names.push(self.program.external(&cx.path, root)?);
+        names.reverse();
+        Some(names.join("."))
     }
 
     /// A call through a module's name, as `helpers.bump(n)` or

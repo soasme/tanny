@@ -102,6 +102,8 @@ struct T<'d> {
     /// each call's expression, by address, and its choice's name and set.
     choices: RefCell<Vec<(usize, String, String)>>,
     trusted: RefCell<BTreeSet<String>>,
+    /// The actions whose bodies call a function by its contract.
+    contracted: RefCell<BTreeSet<String>>,
     /// The `p` of each `leads_to(p, q)` translated since the clause began.
     leads: RefCell<Vec<String>>,
     /// The `p` of each `leads_to` of the specification's clauses, with the clause's name.
@@ -165,6 +167,7 @@ pub fn translate(doc: &Document, model: &Model) -> Result<Translation> {
         model_values: RefCell::new(BTreeSet::new()),
         choices: RefCell::new(Vec::new()),
         trusted: RefCell::new(BTreeSet::new()),
+        contracted: RefCell::new(BTreeSet::new()),
         leads: RefCell::new(Vec::new()),
         triggers: RefCell::new(Vec::new()),
     };
@@ -333,6 +336,13 @@ impl<'d> T<'d> {
                 _ => return Err("leads_to takes two arguments".into()),
             },
             Expr::Fair { strong, action, args, on } => {
+                // fairness forces a step that changes state, so it would force the value of a call
+                // that does, which the function need never return: a PASS of a liveness property
+                if self.contracted.borrow().contains(action) {
+                    return Err(format!(
+                        "{UNSUPPORTED}fairness of {action}, which calls a function by its contract: fairness would make the function return the value that changes state"
+                    ));
+                }
                 let sub = match on {
                     Some(e) => format!("<<{}>>", self.expr(cx, e)?),
                     None => "vars".into(),
@@ -1078,6 +1088,10 @@ impl<'d> T<'d> {
                 }
             }
         }
+        // a choice is searched only where the step's variables depend on it: with none, the dummy's
+        if spec.variables.is_empty() {
+            step.push("v_' = v_".into());
+        }
         let mut with_result = pcx.clone();
         with_result.result = Some("r.ret".into());
         if let Some(p) = &a.pred {
@@ -1102,6 +1116,7 @@ impl<'d> T<'d> {
     /// of its return type's domain that its postconditions hold of.
     fn by_contract(&self, f: &'d Function, c: &crate::ir::ContractCall, action: &str, at: &Expr, args: Vec<String>) -> Result<String> {
         let name = format!("CF_{}", ident(&f.qualname));
+        self.contracted.borrow_mut().insert(action.to_string());
         let values = c
             .domains
             .iter()

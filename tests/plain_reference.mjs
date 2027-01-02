@@ -113,15 +113,46 @@ const __enc = (v) => {
 };
 `;
 
+/** A library function is called, and the picks of the call have no value for it yet. */
+class Need {
+  constructor(values) {
+    this.values = values;
+  }
+}
+const LIB = { pick: undefined };
+const picker = (picks) => {
+  let i = 0;
+  return (values) => {
+    if (i < picks.length) return picks[i++];
+    throw new Need(values);
+  };
+};
+
+/** What the header's `Library:` says its imports return: `fancy.roll -> 0, 1, 2`, as the modules `require` finds them. */
+function libraries(source) {
+  const found = source.match(/Library:\s*\n((?:\s*\*\s+\S.*\n)+)/);
+  const fakes = {};
+  for (const line of found ? found[1].split("\n").filter((l) => l.includes("->")) : []) {
+    const [q, values] = line.replace(/^\s*\*\s*/, "").split("->");
+    const [from, name] = [q.trim().slice(0, q.trim().lastIndexOf(".")), q.trim().slice(q.trim().lastIndexOf(".") + 1)];
+    const list = JSON.parse(`[${values}]`).map((v) => (v === null ? undefined : v));
+    (fakes[from] ??= { __esModule: true })[name] = () => LIB.pick(list);
+  }
+  return fakes;
+}
+
 /** The module as a script that Node runs afresh for each call sequence. */
 function compile(source, model) {
   const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   const state = model.cls ? `exports.__make = () => new ${model.cls}(); exports.__state = (o) => JSON.stringify(__enc(o));` : `exports.__state = () => JSON.stringify(__enc({ ${model.names.join(", ")} }));`;
-  return new vm.Script(`${js}\n${ENCODE}\n${state}`);
+  const script = new vm.Script(`${js}\n${ENCODE}\n${state}`);
+  script.library = libraries(source);
+  return script;
 }
 
 function start(script, model) {
-  const context = vm.createContext({ exports: {}, require: createRequire(import.meta.url), console: { log() {} }, structuredClone });
+  const real = createRequire(import.meta.url);
+  const context = vm.createContext({ exports: {}, require: (name) => script.library[name] ?? (() => { try { return real(name); } catch { return {}; } })(), console: { log() {} }, structuredClone });
   script.runInContext(context);
   const ex = context.exports;
   const target = model.cls ? ex.__make() : ex;
@@ -131,14 +162,32 @@ function start(script, model) {
 /** What a call sequence does: the state after it, or "threw". */
 function run(script, model, calls) {
   const m = start(script, model);
-  for (const [name, args] of calls) {
+  for (const [name, args, picks = []] of calls) {
+    LIB.pick = picker(picks);
     try {
       m.target[name](...args);
-    } catch {
+    } catch (e) {
+      if (e instanceof Need) throw e;
       return "threw";
     }
   }
   return m.state();
+}
+
+/** What a call does after `path`, once for each way the library functions it calls may return: [picks, after]. */
+function outcomes(script, model, path, call) {
+  const out = [];
+  const scripts = [[]];
+  while (scripts.length) {
+    const picks = scripts.pop();
+    try {
+      out.push([picks, run(script, model, [...path, [...call, picks]])]);
+    } catch (e) {
+      if (!(e instanceof Need)) throw e;
+      for (const v of e.values) scripts.push([...picks, v]);
+    }
+  }
+  return out;
 }
 
 /** Every state the calls reach, breadth first: [verdict, shortest failing depth or states, graph]. */
@@ -153,16 +202,17 @@ function explore(script, model) {
     const next = [];
     for (const before of level) {
       for (const call of model.calls) {
-        const path = [...states.get(before), call];
-        const after = run(script, model, path);
-        if (after === "threw") return ["FAIL", depth, undefined];
-        if (after === before) continue;
-        edges.get(before).push([call, after]);
-        if (!states.has(after)) {
-          if (states.size === MAX_STATES) return ["ERROR", "endless", undefined];
-          states.set(after, path);
-          edges.set(after, []);
-          next.push(after);
+        for (const [picks, after] of outcomes(script, model, states.get(before), call)) {
+          const path = [...states.get(before), [...call, picks]];
+          if (after === "threw") return ["FAIL", depth, undefined];
+          if (after === before) continue;
+          edges.get(before).push([call, after]);
+          if (!states.has(after)) {
+            if (states.size === MAX_STATES) return ["ERROR", "endless", undefined];
+            states.set(after, path);
+            edges.set(after, []);
+            next.push(after);
+          }
         }
       }
     }
@@ -212,6 +262,7 @@ function walks(script, model, graph, rng, dir) {
     const calls = [];
     const logged = [];
     const m = start(script, model);
+    LIB.pick = (values) => values[Math.floor(rng() * values.length)];
     let last = m.state();
     logged.push(last);
     for (let i = 0; i < 10; i++) {

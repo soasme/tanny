@@ -1070,6 +1070,10 @@ impl<'p> T<'p> {
                 let Expr::Call(c) = &*e.value else {
                     return Err(self.unsupported(cx, s, "a value computed and thrown away is not supported"));
                 };
+                if let Some(q) = self.library_of(cx, &c.func) {
+                    let message = format!("{q} is called for its effect, which tanny does not read: a call to it gives a value");
+                    return Err(self.unsupported(cx, s, message));
+                }
                 let Expr::Attribute(a) = &*c.func else {
                     return Err(self.unsupported(cx, s, "a value computed and thrown away is not supported"));
                 };

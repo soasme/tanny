@@ -19,6 +19,7 @@ import concurrent.futures
 import copy
 import dataclasses
 import enum
+import importlib
 import inspect
 import itertools
 import json
@@ -143,7 +144,7 @@ def stated(source: str) -> Stated:
             continue
         for line in node.body:
             match line:
-                case ast.Import() | ast.ImportFrom() | ast.Pass():
+                case ast.Import() | ast.ImportFrom() | ast.Pass() | ast.FunctionDef():
                     pass
                 case ast.Expr(ast.Call(ast.Name("fair" | "strong_fair" as op), [of], [])):
                     match of:
@@ -298,6 +299,74 @@ def broken(module: dict, properties: Stated, state: dict, after: dict | None = N
     return None
 
 
+class Many:
+    """Every state a call may reach, where a library function it calls returns any value of its set."""
+
+    def __init__(self, results: list):
+        self.results = results
+
+
+class Need(BaseException):
+    """A library function is called, and the script of choices has no value for it yet."""
+
+    def __init__(self, values: list):
+        self.values = values
+
+
+PICK = [None]
+
+
+def libraries(source: str) -> dict[str, list]:
+    """What the module's `Library:` says its imports return: `os.path.exists -> False, True`."""
+    found = re.search(r"^\s*Library:\s*\n((?:[ \t]+\S.*\n?)+)", source, re.M)
+    lines = [l.strip() for l in found.group(1).splitlines()] if found else []
+    return {q.strip(): ast.literal_eval(f"[{vs}]") for q, vs in (l.split("->") for l in lines)}
+
+
+def chosen(library: dict[str, list]):
+    """Each library function of the module, replaced by one that asks for its result."""
+    undo = []
+    for q, values in library.items():
+        parts = q.split(".")
+        owner = importlib.import_module(parts[0])
+        for part in parts[1:-1]:
+            try:
+                owner = importlib.import_module(f"{owner.__name__}.{part}")
+            except (ImportError, AttributeError):
+                owner = getattr(owner, part)
+        name = parts[-1]
+        undo.append((owner, name, vars(owner).get(name)))
+        setattr(owner, name, lambda *a, values=values, **k: PICK[0](values))
+    return undo
+
+
+def many(apply, library: dict):
+    """`apply`, run once for each way its library calls may return."""
+    if not library:
+        return apply
+
+    def applied(state, f, args):
+        results, scripts = [], [[]]
+        while scripts:
+            script = scripts.pop()
+            taken = iter(script)
+
+            def pick(values):
+                try:
+                    return next(taken)
+                except StopIteration:
+                    raise Need(values)
+
+            PICK[0] = pick
+            try:
+                results.append(apply(state, f, args))
+            except Need as need:
+                scripts.extend(script + [v] for v in need.values)
+        return Many(results)
+
+    return applied
+
+
 def explore_state(initial: dict, apply, calls: list, check=lambda state, after=None: None, over_time=None) -> tuple[str, str | None, int]:
     """BFS over (snapshot -> after) with `apply(state, f, args)`; `check` says
     what a state or a step breaks."""
@@ -316,26 +385,27 @@ def explore_state(initial: dict, apply, calls: list, check=lambda state, after=N
             before = key(state)
             for f, args in calls:
                 try:
-                    after = apply(state, f, args)
+                    afters = apply(state, f, args)
                 except AssertionError:
                     return "FAIL", "assertion", depth
                 except Exception:
                     return "FAIL", "runtime", depth
-                k = key(after)
-                if k != before:
-                    edges[before].append(((f.__name__, args), k))
-                if k != before and (why := check(state, after)):
-                    return "FAIL", why, depth
-                if k != before and k not in seen:
-                    if len(seen) == MAX_STATES:
-                        return "ERROR", "endless", len(values)
-                    if why := check(after):
+                for after in afters.results if isinstance(afters, Many) else [afters]:
+                    k = key(after)
+                    if k != before:
+                        edges[before].append(((f.__name__, args), k))
+                    if k != before and (why := check(state, after)):
                         return "FAIL", why, depth
-                    seen.add(k)
-                    states[k] = copy.deepcopy(after)
-                    edges[k] = []
-                    values.add(key(after, False))
-                    after_level.append(copy.deepcopy(after))
+                    if k != before and k not in seen:
+                        if len(seen) == MAX_STATES:
+                            return "ERROR", "endless", len(values)
+                        if why := check(after):
+                            return "FAIL", why, depth
+                        seen.add(k)
+                        states[k] = copy.deepcopy(after)
+                        edges[k] = []
+                        values.add(key(after, False))
+                        after_level.append(copy.deepcopy(after))
         level = after_level
     if over_time and not over_time(states, edges, key(initial)):
         return "FAIL", "property", 0
@@ -373,6 +443,19 @@ def explore_all(source: str, model_name: str = "model") -> dict[str, tuple[str, 
 
 
 def _explore_all_in(source: str, model_name: str, module: dict) -> dict[str, tuple[str, str | None, int]]:
+    library = libraries(source)
+    undo = chosen(library)
+    try:
+        return _explore_patched(source, model_name, module, library)
+    finally:
+        for owner, name, old in undo:
+            if old is None:
+                delattr(owner, name)
+            else:
+                setattr(owner, name, old)
+
+
+def _explore_patched(source: str, model_name: str, module: dict, library: dict) -> dict[str, tuple[str, str | None, int]]:
     exec(compile(source, "model.py", "exec"), module)
     properties = stated(source)
     data = [
@@ -417,7 +500,7 @@ def _explore_all_in(source: str, model_name: str, module: dict) -> dict[str, tup
             f(*args)
             return {n: module[n] for n in data}
 
-        out[model_name] = explore_state(initial, apply_mod, fn_calls, lambda s, after=None: broken(module, properties, s, after),
+        out[model_name] = explore_state(initial, many(apply_mod, library), fn_calls, lambda s, after=None: broken(module, properties, s, after),
                                         lambda *graph: holds_over_time(module, properties, *graph))
 
     for cls in classes:
@@ -437,7 +520,7 @@ def _explore_all_in(source: str, model_name: str, module: dict) -> dict[str, tup
             f(inst, *args)
             return {"__mod__": {n: module[n] for n in data}, "__self__": dict(inst.__dict__)}
 
-        out[cls.__name__] = explore_state(initial, apply_cls, calls)
+        out[cls.__name__] = explore_state(initial, many(apply_cls, library), calls)
     return out
 
 
@@ -506,7 +589,8 @@ def differs(exe: str, path: Path) -> tuple[str | None, str]:
             return f"{got['model']}: {python} steps, Tanny {len(got['trace'])}: {got['trace']}", tanny
         # the trace ends in the call that fails, which CPython runs to the same failure:
         # an assertion, or a runtime error of an action, not of a property
-        if ref == "FAIL" and (kind == "assertion" or got.get("failing")) and not (replayed := replay(exe, path, got["model"])).startswith("reproduced"):
+        # a failure found with a value a library call may give is not the real program's: replay runs that one
+        if ref == "FAIL" and not libraries(path.read_text()) and (kind == "assertion" or got.get("failing")) and not (replayed := replay(exe, path, got["model"])).startswith("reproduced"):
             return f"{got['model']}: {python}, Tanny's call {got.get('failing')} in {got['trace']}: {replayed}", tanny
         if got["model"] == path.stem or not summary or (verdict == "FAIL" and not summary.startswith("FAIL")):
             summary = tanny

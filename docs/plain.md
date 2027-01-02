@@ -300,8 +300,8 @@ A guard is each `if` that opens a function and only returns or throws.
 
 Tanny reads only code that it can follow, and a `PASS` is only of code it
 read. It refuses, as `ERROR unsupported` with the line, what the module runs
-at import (a call, a loop or any statement but a declaration), an import but
-`node:assert`, a function or a class that is not exported (a helper), a
+at import (a call, a loop or any statement but a declaration), an import that
+runs a module for its effect (`import "m"`), a function or a class that is not exported (a helper), a
 `private` or static member, a base class, an accessor, `async` and
 generators, a loop, `try`, `switch`, a condition that is not a boolean (`if
 (n)` reads `n` by its truth), `==`, `/`, `**`, string concatenation, a
@@ -344,6 +344,141 @@ tanny check --plain pool.ts
 
 ```text
 PASS pool.ts::Pool  7 states; take.who ∈ {"a", "b", "c"}, give.who ∈ {"a", "b", "c"}
+```
+
+## Calls into other code
+
+An action may call a function that a module it imports defines, as
+`keys.has("key")`. Tanny reads no such module, and a call may do anything, so
+it takes one that it can bound and refuses the rest.
+
+| | |
+|---|---|
+| Read as | Any value of the result's type: a choice of its own at each call, which the search branches on. `bool`, a `Literal` and `None` have values to choose from. |
+| Result type | From a stub, in the file (below). Python also knows `os.path.exists`, `isfile`, `isdir`, `islink`, `isabs` and `ismount`, `keyword.iskeyword` and `math.isnan`, `isinf` and `isfinite`, which return `bool`. TypeScript takes the type of the call that the declarations give, as `has` of `keys` below, or those of an installed package. |
+| Trusted | That the call returns a value of its type, raises nothing and changes nothing but its result. The verdict names each call as `trusted:`, and `--inferred` shows the values chosen from and where they come from. |
+| Refused | `ERROR unsupported`, with the line of the call: a call with no stub, a call made for its effect (`keys.touch("a")` as a statement), one given a list, set, dict, array or `Map` that it may change, a keyword argument, and a call in a loop, a comprehension or a helper, or in a method that one action copies twice, and `fair` or `strong_fair` of an action that makes one (fairness would force the value that changes state, which the library need never give). `ERROR missing-domain` for a result with no values to choose from, as `int` or `str`. |
+
+A stub says what a call returns, so that the file is checked as it is written:
+
+```python file=door.py
+from typing import TYPE_CHECKING, Annotated
+
+import keys
+
+locked = True
+
+
+def unlock():
+    global locked
+    if keys.has("key"):
+        locked = False
+
+
+def lock():
+    global locked
+    locked = True
+
+
+if TYPE_CHECKING:
+    from tanny import Opaque
+
+    def has(name: str) -> Annotated[bool, Opaque(keys.has)]: ...
+```
+
+```sh
+tanny check --plain --inferred door.py
+```
+
+```text
+door.py::door infers
+  state locked = True
+  action unlock() at line 8
+    update line 11: locked = False
+  action lock() at line 14
+    update line 16: locked = True
+  call keys.has gives one of {False, True}, from the stub at line 22, trusted not to raise
+PASS door.py::door (extracted)  2 states; has.return ∈ {False, True}; trusted: keys.has
+```
+
+```ts file=door.ts
+import { has } from "keys";
+
+declare module "keys" {
+  export function has(name: string): boolean;
+}
+
+let locked = true;
+
+export function unlock() {
+  if (has("key")) locked = false;
+}
+
+export function lock() {
+  locked = true;
+}
+```
+
+```sh
+tanny check --plain --inferred door.ts
+```
+
+```text
+door.ts::door infers
+  state locked = true
+  action unlock() at line 9
+    update line 10: locked = false
+  action lock() at line 13
+    update line 14: locked = true
+  call keys.has gives one of {false, true}, from its declaration in door.ts line 4, trusted not to raise
+PASS door.ts::door  2 states; has.return ∈ {false, true}; trusted: keys.has
+```
+
+A stub is never run. In Python it is a `def` in the block `if TYPE_CHECKING:`
+that the file imports `Opaque` from `tanny` in, which returns
+`Annotated[R, Opaque(m.f)]`, naming the function it stands for. In TypeScript
+it is the `declare module` that TypeScript reads for its types. Its parameters
+are values: a stub takes no list, set or dict. A result of several values is
+a `Literal`, or a union with `None` or `undefined`: a call that returns
+`Literal["on", "off"] | None` is any of the three. Without the stub, the
+call is refused where it is made:
+
+```python file=door.py
+import keys
+
+locked = True
+
+
+def unlock():
+    global locked
+    if keys.has("key"):
+        locked = False
+```
+
+```sh
+tanny check --plain door.py
+```
+
+```text
+ERROR door.py::door (extracted)  unsupported: door.py:8: keys.has is not read, and nothing says what it returns or changes: give it a stub, Annotated[R, Opaque(keys.has)]
+```
+
+```ts file=door.ts
+import { has } from "keys";
+
+let locked = true;
+
+export function unlock() {
+  if (has("key")) locked = false;
+}
+```
+
+```sh
+tanny check --plain door.ts
+```
+
+```text
+ERROR door.ts::door  unsupported: door.ts:6: keys.has is not read, and nothing says what it returns or changes: declare it above its import, as declare module "keys" { export function f(x: number): boolean; }
 ```
 
 ## Properties
@@ -560,7 +695,7 @@ The reading fails closed. What the module runs at import that it does not
 cover, a call, a loop, a second binding of a name, a decorator, a base class,
 or a mutable class attribute, is `ERROR unsupported`, as is a function that reaches
 names by `globals()`, `exec` or `setattr`, or imports a module of the
-user's own: a `PASS` is only of code Tanny read. A name a function
+user's own (a TypeScript one too): a `PASS` is only of code Tanny read. A name a function
 assigns without `global` is that function's own, as Python has it, and
 reading it first is an error, as in Python: `FAIL runtime` where an
 earlier line may assign it, and `ERROR unknown-name` where none does.
