@@ -35,10 +35,35 @@ tanny check --plain pool.py
 PASS pool.py::pool  7 states; take.who ∈ {'a', 'b', 'c'}, give.who ∈ {'a', 'b', 'c'}
 ```
 
-TypeScript does not support `--plain` yet: a `.ts` file is checked as a TypeScript specification.
+```ts file=pool.ts
+let free = 2;
+const held = new Set<string>();
+
+export function take(who: "a" | "b" | "c") {
+  if (free === 0 || held.has(who)) return;
+  held.add(who);
+  free -= 1;
+}
+
+export function give(who: "a" | "b" | "c") {
+  if (!held.has(who)) return;
+  held.delete(who);
+  free += 1;
+  if (free > 2) throw new Error("free is over its capacity");
+}
+```
+
+```sh
+tanny check --plain pool.ts
+```
+
+```text
+PASS pool.ts::pool  7 states; take.who ∈ {"a", "b", "c"}, give.who ∈ {"a", "b", "c"}
+```
 
 Tanny reads the file, never running it, and checks every state the calls
-can reach from the module's initial values.
+can reach from the module's initial values. What it reads of TypeScript is
+[below](#typescript); the sections before it say Python's.
 
 ## The contract
 
@@ -70,7 +95,7 @@ never written by a function; one a function writes is state, so it gives no doma
 statement before the guard gives no domain. The hint, if any, is `int` or
 `str`. A class's methods still need their hints.
 
-```python
+```python file=pool.py
 USERS = ("a", "b", "c")
 free = 2
 held: set[str] = set()
@@ -84,11 +109,11 @@ def take(who):
     free -= 1
 ```
 
-`--inferred` shows what was read, before each verdict, and where each
-domain comes from: a hint is the user's bound, a guard is inferred.
+```sh
+tanny check --plain --inferred pool.py
+```
 
 ```text
-$ tanny check --plain --inferred pool.py
 pool.py::pool infers
   constant USERS = ('a', 'b', 'c')
   state free = 2
@@ -101,9 +126,41 @@ pool.py::pool infers
 PASS pool.py::pool  7 states; take.who ∈ {'a', 'b', 'c'}
 ```
 
+```ts file=pool.ts
+const USERS = ["a", "b", "c"];
+let free = 2;
+const held = new Set<string>();
+
+export function take(who: string) {
+  if (!USERS.includes(who) || free === 0 || held.has(who)) return;
+  held.add(who);
+  free -= 1;
+}
+```
+
+```sh
+tanny check --plain --inferred pool.ts
+```
+
+```text
+pool.ts::pool infers
+  constant USERS = ["a", "b", "c"]
+  state free = 2
+  state held = new Set<string>()
+  action take(who: string) at line 5
+    who in {"a", "b", "c"}, from the guard at line 6
+    guard line 6: return if !USERS.includes(who) || free === 0 || held.has(who)
+    update line 7: held.add(who)
+    update line 8: free -= 1
+PASS pool.ts::pool  7 states; take.who ∈ {"a", "b", "c"}
+```
+
+`--inferred` shows what was read, before each verdict, and where each
+domain comes from: a hint is the user's bound, a guard is inferred.
+
 A parameter with no such domain is refused, so that no value is guessed:
 
-```python
+```python file=add.py
 total = 0
 
 
@@ -112,8 +169,28 @@ def add(n: int):
     total += n
 ```
 
+```sh
+tanny check --plain add.py
+```
+
 ```text
 ERROR add.py::add  missing-domain: add.py:4: add.n has no domain: int has no values to call with. Hint it as n: Literal[1, 2], or begin add with `if n not in (1, 2): return`
+```
+
+```ts file=add.ts
+let total = 0;
+
+export function add(n: number) {
+  total += n;
+}
+```
+
+```sh
+tanny check --plain add.ts
+```
+
+```text
+ERROR add.ts::add  missing-domain: add.ts:3: add.n has no domain: number has no values to call with. Type it as n: 1 | 2, or begin add with `if (![1, 2].includes(n)) return`
 ```
 
 A `raise` is a failure here, unlike in Temporal Typing, where it disables
@@ -189,6 +266,78 @@ non-ASCII field names, and field or index assignment are `ERROR unsupported`.
 
 `--plain` is asked for, not guessed: a module with no `Model(...)` is
 checked today as having nothing to check, and helper modules are many.
+
+## TypeScript
+
+`tanny check --plain FILE.ts` reads a `.ts` module as Python's contract
+reads a `.py` one, with TypeScript's own types in place of hints. It needs
+node and the TypeScript front-end that Temporal Typing ships (the command
+`TANNY_TYPESCRIPT` names, as for any TypeScript file, see the
+[manual](manual.md)), whose TypeScript compiler types the file; the front-end
+itself is not run. A file is a model named as the file, for its exported
+functions, and each exported class is a model named as the class.
+
+| | |
+|---|---|
+| State | A top-level `let` or `const` bound once to a value written out (a number, a string, a boolean, `undefined`, or an array, `Set` or `Map` of them) that a function assigns (`=`, `+=`, `++`) or changes in place (`add`, `delete`, `push`, `pop`, `set`, `clear`). A class's field is state the same way. |
+| Constant | A top-level binding, or a class field, that nothing writes. |
+| Initial state | The values written out, one state. A class field has its value where it is declared, so a constructor is not read. |
+| Action | Every exported function, and every public method of an exported class. |
+| Parameters | Every value of the type: `boolean`, literal types, and unions of them with `undefined`. With no such type, the values of the guard that opens the function: `if (!USERS.includes(who)) return` or `USERS.has(who)` of a `Set`, alone or first of an `\|\|`, where `USERS` is an array or a `Set` of numbers or of strings written out and written by no function. With neither, `ERROR missing-domain`, which names the parameter. A parameter has a type. |
+| Types | TypeScript's: `number` is an integer, and `+`, `-` and `*` fail out of JavaScript's safe integers; `%` is read with a divisor that is a number written out, and not 0. `Array`, `Set` and `Map` of what `===` compares by value. An empty collection with no type argument is `ERROR missing-type`. |
+| Step | What a call does. A call that changes no state is not a step: the early return of a guard. |
+| Failure | A reachable call that reaches a `throw`, or `assert(...)` of `node:assert` that fails: `FAIL assertion`, with the calls that lead to it. A `throw` is a failure, not a guard, so a guard that throws gives no domain. |
+
+`--inferred` shows the same, each line of source as TypeScript writes it.
+A guard is each `if` that opens a function and only returns or throws.
+
+Tanny reads only code that it can follow, and a `PASS` is only of code it
+read. It refuses, as `ERROR unsupported` with the line, what the module runs
+at import (a call, a loop or any statement but a declaration), an import but
+`node:assert`, a function or a class that is not exported (a helper), a
+`private` or static member, a base class, an accessor, `async` and
+generators, a loop, `try`, `switch`, a condition that is not a boolean (`if
+(n)` reads `n` by its truth), `==`, `/`, `**`, string concatenation, a
+function that returns a value, a collection used as a value, as in `const
+alias = held` or `xs = ys` or `xs[0] = k`, that would share what the state
+holds, and a method that touches module state. A collection under two names,
+as `const held = base` or a field `items = DEFAULT`, is shared in JavaScript: a
+change through one name is seen through the other. Tanny refuses it, unless the
+second name holds a copy: `[...xs]` of numbers, strings or booleans, `new
+Set(xs)`, `new Map(m)` of those, or `structuredClone(xs)`, made at import. A
+name that nothing binds is `ERROR unknown-name`.
+
+TypeScript has no properties, `always` and the rest, yet, and a directory
+holds the Python files of `--plain` only: name each `.ts` file.
+
+A class is read as the same pool:
+
+```ts file=pool.ts
+export class Pool {
+  free = 2;
+  held = new Set<string>();
+
+  take(who: "a" | "b" | "c") {
+    if (this.free === 0 || this.held.has(who)) return;
+    this.held.add(who);
+    this.free -= 1;
+  }
+
+  give(who: "a" | "b" | "c") {
+    if (!this.held.has(who)) return;
+    this.held.delete(who);
+    this.free += 1;
+  }
+}
+```
+
+```sh
+tanny check --plain pool.ts
+```
+
+```text
+PASS pool.ts::Pool  7 states; take.who ∈ {"a", "b", "c"}, give.who ∈ {"a", "b", "c"}
+```
 
 ## Properties
 
@@ -269,7 +418,8 @@ call of `take`, `fair(take("a"))` of that one, which assumes less. A call that
 changes nothing makes nothing fair.
 
 A type checker does not find `tanny` yet. State and action constraints are
-[designed](plain-properties.md), not built.
+[designed](plain-properties.md), not built. Properties are Python's: TypeScript
+has none yet.
 
 ## Replay
 
@@ -387,6 +537,14 @@ and keeping their place in the source.
 Under `if TYPE_CHECKING:`, which is not run, only imports may stand, or
 properties.
 
+A TypeScript module is read by `crates/tanny/src/plain_typescript.mjs`, which
+node runs with the TypeScript compiler of the front-end and which writes the
+module as a Temporal IR document: its state are the specification's
+variables, each exported function an action whose body is the function's,
+and the values of each parameter its model's domains. `tanny-ir` translates
+the document as it does a TypeScript specification's, so the checking,
+traces and places are the ones there are.
+
 The reading fails closed. What the module runs at import that it does not
 cover, a call, a loop, a second binding of a name, a decorator, a base class,
 or a mutable class attribute, is `ERROR unsupported`, as is a function that reaches
@@ -406,3 +564,19 @@ model in `tests/plain/` and for random ones, Tanny's verdict, state count
 and shortest trace length must be CPython's, or Tanny's must be an `ERROR`
 that refuses the code. Of each `FAIL assertion` and `FAIL runtime`, the
 `--replay` must reproduce it. `make oracle` runs it.
+
+`tests/plain_reference.mjs` does the same of TypeScript with Node: it
+transpiles the module, runs it afresh for each sequence of calls, with every
+argument that the types give, and finds each state by replaying the calls
+that reach it. It reads the types only for the values to call with. Tanny's
+verdict, state count and shortest trace must be Node's, or an `ERROR` that
+refuses the code. Then random sequences of calls, as Node runs them, are
+checked by `tanny check --trace` to be behaviors of Tanny's model. It reads
+every `.ts` file of `tests/plain/`, with its `Expected:`, and random modules,
+of functions and of classes.
+
+`tests/plain_agree.py` runs the pool of this page, and four more modules
+that `tests/plain/` holds in both languages, in CPython and in Node: they
+must find the same initial state, the same calls that change each state and
+the same states, and Tanny the same verdict, states and domains of both,
+and refuse the unbounded integer of both.

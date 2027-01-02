@@ -422,6 +422,22 @@ fn lines(path: &Path) -> Vec<String> {
 }
 
 #[test]
+fn a_leads_to_of_a_document_no_state_triggers_is_a_warning_of_its_pass() {
+    let (code, text) = check(&fixture("never_triggered.json"), &["--json"]);
+    assert_eq!(code, Some(0), "{text}");
+    let report: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let v = &report["verdicts"];
+    // with fairness, and without it
+    for (i, line) in [(0, 5), (2, 19)] {
+        assert_eq!(v[i]["verdict"], "PASS", "{v}");
+        assert_eq!(v[i]["detail"], format!("3 states; never triggered: never at never_triggered.ts:{line}"), "{v}");
+        assert_eq!(v[i]["warnings"], serde_json::json!(["never-triggered"]), "{v}");
+    }
+    assert_eq!(v[1]["detail"], "3 states", "{v}");
+    assert_eq!(v[1]["warnings"], serde_json::json!([]), "{v}");
+}
+
+#[test]
 fn a_cover_of_a_document_is_checked() {
     let text = lines(&fixture("cover.json")).join("\n");
     assert!(text.contains("PASS cover.ts::reached  4 states"), "{text}");

@@ -525,6 +525,8 @@ pub(crate) struct Job {
     pub marked: Option<Marked>,
     /// Each `Cover`: its TLA⁺ state predicate and its source name.
     pub covers: Vec<(String, String)>,
+    /// Each `leads_to`: the TLA⁺ state predicate of its `p`, and its property's name.
+    pub triggers: Vec<(String, String)>,
     /// The functions whose calls are taken by their contract, which was
     /// checked; and those whose contract is trusted. Qualified names.
     pub by_contract: Vec<String>,
@@ -668,6 +670,7 @@ impl Job {
             bounded: model.state_constraint.is_some(),
             symmetry: model.symmetry.clone(),
             covers: t.covers.clone(),
+            triggers: t.triggers.clone(),
             by_contract: Vec::new(),
             trusted: t.trusted.clone(),
             clauses: crate::clauses::python(program, model, &t.trusted),
@@ -717,7 +720,12 @@ pub(crate) fn judged(v: &mut Verdict, t: &Job, search: &Search) {
                     Status::Ok | Status::Safety | Status::Liveness | Status::Deadlock | Status::Timeout | Status::Memory
                 ) =>
         {
-            let seen = (printed(&o.output, "tanny-taken"), printed(&o.output, "tanny-run"), printed(&o.output, "tanny-cover"));
+            let seen = (
+                printed(&o.output, "tanny-taken"),
+                printed(&o.output, "tanny-run"),
+                printed(&o.output, "tanny-cover"),
+                printed(&o.output, "tanny-trigger"),
+            );
             (Ok(o), Some(seen))
         }
         Some(Err(e)) if !t.covers.is_empty() => (Err(e), None),
@@ -727,7 +735,7 @@ pub(crate) fn judged(v: &mut Verdict, t: &Job, search: &Search) {
         Ok(outcome) => {
             judge(v, t, &outcome);
             if v.verdict == "PASS"
-                && let Some((taken, ran, covered)) = seen
+                && let Some((taken, ran, covered, triggered)) = seen
             {
                 if let Some((_, name)) = t.covers.iter().find(|(_, c)| !covered.contains(c)) {
                     v.verdict = "FAIL";
@@ -750,6 +758,18 @@ pub(crate) fn judged(v: &mut Verdict, t: &Job, search: &Search) {
                     if let Some(c) = &mut v.checked {
                         c.unreached = unreached.iter().map(|(f, l)| format!("{f}:{l}")).collect();
                     }
+                }
+                let mut untriggered: Vec<String> = Vec::new();
+                for (i, (_, name)) in t.triggers.iter().enumerate().filter(|(_, (p, _))| state_level(p)) {
+                    let at = t.places.get(&format!("property {name}"));
+                    let said = format!("{name} at {}", at.as_deref().unwrap_or("?"));
+                    if !triggered.contains(&i.to_string()) && !untriggered.contains(&said) {
+                        untriggered.push(said);
+                    }
+                }
+                if !untriggered.is_empty() {
+                    v.detail.push_str(&format!("; never triggered: {}", untriggered.join(", ")));
+                    v.warnings.push("never-triggered".into());
                 }
             }
             named(v, t, &outcome);
@@ -1116,8 +1136,13 @@ fn taken_job(t: &Job) -> Option<Job> {
             let k = marks + i + 1;
             format!("    /\\ (TLCGet({k}) = 1 \\/ ~ENABLED Step_{a} \\/ (PrintT(\"tanny-taken|{a}\") /\\ TLCSet({k}, 1)))")
         })
+        .chain(t.triggers.iter().enumerate().filter(|(_, (p, _))| state_level(p)).map(|(i, (p, _))| {
+            let k = marks + t.actions.len() + t.covers.len() + i + 1;
+            format!("    /\\ (TLCGet({k}) = 1 \\/ ~({p}) \\/ (PrintT(\"tanny-trigger|{i}\") /\\ TLCSet({k}, 1)))")
+        }))
         .collect();
-    let set: String = (1..=marks + t.actions.len() + t.covers.len()).map(|k| format!("ASSUME TLCSet({k}, 0)\n")).collect();
+    let set: String =
+        (1..=marks + t.actions.len() + t.covers.len() + t.triggers.len()).map(|k| format!("ASSUME TLCSet({k}, 0)\n")).collect();
     let mut text = format!("{body}{set}TannySeen ==\n    /\\ TRUE\n{}\n", seen.join("\n"));
     job.cfg = format!("{}\nINVARIANT TannySeen\n", t.cfg);
     if !t.covers.is_empty() {
@@ -1137,6 +1162,12 @@ fn taken_job(t: &Job) -> Option<Job> {
     }
     *main = text + "====\n";
     Some(job)
+}
+
+/// Whether a TLA⁺ formula is of one state, as an invariant may be: a `p` with
+/// a temporal operator or a prime is not, and is not watched.
+fn state_level(tla: &str) -> bool {
+    !["[]", "<>", "~>", "WF_", "SF_", "'"].iter().any(|op| tla.contains(op))
 }
 
 /// What the job's `PrintT("tag|what")` printed: each `what`.

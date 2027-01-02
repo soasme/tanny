@@ -29,6 +29,10 @@ pub struct Translation {
     /// Each `cover`: the TLA⁺ state predicate of a reached state that
     /// satisfies it, and its name.
     pub covers: Vec<(String, String)>,
+    /// Each `leads_to(p, q)` of a property the model checks, outside a
+    /// binding: the TLA⁺ state predicate of a state that satisfies `p`,
+    /// and the property's name.
+    pub triggers: Vec<(String, String)>,
     /// The opaque functions an action calls, by qualified name, sorted.
     pub trusted: Vec<String>,
 }
@@ -98,6 +102,10 @@ struct T<'d> {
     /// each call's expression, by address, and its choice's name and set.
     choices: RefCell<Vec<(usize, String, String)>>,
     trusted: RefCell<BTreeSet<String>>,
+    /// The `p` of each `leads_to(p, q)` translated since the clause began.
+    leads: RefCell<Vec<String>>,
+    /// The `p` of each `leads_to` of the specification's clauses, with the clause's name.
+    triggers: RefCell<Vec<(String, String)>>,
 }
 
 /// A TLA⁺ identifier for any name.
@@ -157,6 +165,8 @@ pub fn translate(doc: &Document, model: &Model) -> Result<Translation> {
         model_values: RefCell::new(BTreeSet::new()),
         choices: RefCell::new(Vec::new()),
         trusted: RefCell::new(BTreeSet::new()),
+        leads: RefCell::new(Vec::new()),
+        triggers: RefCell::new(Vec::new()),
     };
     if let Some(q) = &model.spec {
         let mut translation = t.spec_model(doc.spec(q).ok_or_else(|| format!("the model {} names no specification {q}", model.name))?)?;
@@ -312,7 +322,14 @@ impl<'d> T<'d> {
             Expr::Always { arg } => format!("[]({})", self.expr(cx, arg)?),
             Expr::Eventually { arg } => format!("<>({})", self.expr(cx, arg)?),
             Expr::LeadsTo { args } => match args.as_slice() {
-                [p, q] => format!("(({}) ~> ({}))", self.expr(cx, p)?, self.expr(cx, q)?),
+                [p, q] => {
+                    let p = self.expr(cx, p)?;
+                    // under a binding, `p` has a free name
+                    if cx.bound.is_empty() {
+                        self.leads.borrow_mut().push(p.clone());
+                    }
+                    format!("(({p}) ~> ({}))", self.expr(cx, q)?)
+                }
                 _ => return Err("leads_to takes two arguments".into()),
             },
             Expr::Fair { strong, action, args, on } => {
@@ -962,6 +979,8 @@ impl<'d> T<'d> {
         for c in &spec.clauses {
             let body = self.pred(&cx, &c.pred)?;
             let name = ident(&c.name);
+            let leads = self.leads.take();
+            self.triggers.borrow_mut().extend(leads.into_iter().map(|p| (p, c.name.clone())));
             match c.kind {
                 ClauseKind::Assume => defs.push(format!("ASSUME Asm_{name} == {body}")),
                 // [A]_vars asks nothing of a step that changes nothing
@@ -1351,6 +1370,13 @@ impl<'d> T<'d> {
             .filter(|c| c.kind == ClauseKind::Cover)
             .map(|c| (format!("{kept}Cover_{}", ident(&c.name)), c.name.clone()))
             .collect();
+        let triggers = self
+            .triggers
+            .take()
+            .into_iter()
+            .filter(|(_, name)| model.properties.contains(name))
+            .map(|(p, name)| (format!("{kept}Strict(vars, {p})"), name))
+            .collect();
         Ok(Translation {
             modules,
             cfg: cfg.join("\n") + "\n",
@@ -1366,6 +1392,7 @@ impl<'d> T<'d> {
                 .collect(),
             domains,
             covers,
+            triggers,
             trusted: Vec::new(),
         })
     }
@@ -1467,6 +1494,7 @@ impl<'d> T<'d> {
             actions: Vec::new(),
             domains,
             covers: Vec::new(),
+            triggers: Vec::new(),
             trusted: Vec::new(),
         })
     }

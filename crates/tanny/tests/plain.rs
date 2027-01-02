@@ -149,3 +149,84 @@ fn replay_reaches_the_line_of_a_runtime_error() {
     let (_, out) = tanny(&["check", "--plain", "--replay", "tests/plain/raises_without_assert.py"]);
     assert!(out.ends_with("reproduced: runtime at tests/plain/raises_without_assert.py:18\n"), "{out}");
 }
+
+/// The TypeScript front-end that `make frontend` builds: it says where the compiler is.
+fn typescript(args: &[&str]) -> (i32, String) {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let front_end = root.join("tests/temporal-typing/typescript/dist/src/cli.js");
+    assert!(front_end.exists(), "build the TypeScript front-end first: make frontend");
+    let out = Command::new(env!("CARGO_BIN_EXE_tanny")).args(args).env("TANNY_TYPESCRIPT", front_end).current_dir(root).output().unwrap();
+    (out.status.code().unwrap(), String::from_utf8(out.stdout).unwrap())
+}
+
+#[test]
+fn a_typescript_pool_has_the_states_of_the_python_pool() {
+    let (_, python) = tanny(&["check", "--plain", "tests/plain/pool.py"]);
+    let (code, typescript) = typescript(&["check", "--plain", "tests/plain/pool.ts"]);
+    assert_eq!(code, 0, "{typescript}");
+    assert!(python.contains("7 states") && typescript.contains("7 states"), "{python}{typescript}");
+    assert!(typescript.contains(r#"take.who ∈ {"a", "b", "c"}"#), "{typescript}");
+}
+
+#[test]
+fn a_typescript_parameter_with_no_type_of_values_and_no_guard_is_an_error_that_names_it() {
+    let (code, out) = typescript(&["check", "--plain", "tests/plain/unbounded_int.ts"]);
+    assert_eq!(code, 2, "{out}");
+    assert!(
+        out.contains("missing-domain: tests/plain/unbounded_int.ts:") && out.contains("add.n has no domain: number has no values"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_typescript_guard_gives_the_domain_and_a_collection_a_function_writes_does_not() {
+    let (code, out) = typescript(&["check", "--plain", "tests/plain/pool_guarded.ts"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("7 states") && out.contains(r#"take.who ∈ {"a", "b", "c"}"#), "{out}");
+    let (code, out) = typescript(&["check", "--plain", "tests/plain/guard_collection_written.ts"]);
+    assert_eq!(code, 2, "{out}");
+    assert!(out.contains("USERS in its guard is state, written at tests/plain/guard_collection_written.ts:12."), "{out}");
+}
+
+#[test]
+fn a_throw_is_a_failure_with_the_calls_that_reach_it() {
+    let (code, out) = typescript(&["check", "--plain", "tests/plain/pool_duplicate.ts"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.contains("FAIL tests/plain/pool_duplicate.ts::pool_duplicate  assertion take at tests/plain/pool_duplicate.ts:15"),
+        "{out}"
+    );
+    assert!(
+        out.contains("1. init: free=2, held=Set {}")
+            && out.contains(r#"2. take(who="a") at tests/plain/pool_duplicate.ts:11: free=1, held=Set {"a"}"#),
+        "{out}"
+    );
+}
+
+#[test]
+fn inferred_shows_what_was_read_of_a_typescript_module() {
+    let (code, out) = typescript(&["check", "--plain", "--inferred", "tests/plain/pool_guarded.ts"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.starts_with("tests/plain/pool_guarded.ts::pool_guarded infers\n  constant USERS = [\"a\", \"b\", \"c\"]\n  state free = 2\n"),
+        "{out}"
+    );
+    assert!(out.contains("    who in {\"a\", \"b\", \"c\"}, from the guard at line 13\n    guard line 13: return if !USERS.includes(who) || free === 0 || held.has(who)\n    update line 14: held.add(who)\n"), "{out}");
+}
+
+#[test]
+fn without_a_front_end_a_typescript_module_is_an_error_that_says_so() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let out = Command::new(env!("CARGO_BIN_EXE_tanny"))
+        .args(["check", "--plain", "tests/plain/pool.ts"])
+        .env("TANNY_TYPESCRIPT", "/nonexistent/temporal-typing")
+        .current_dir(root)
+        .output()
+        .unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(2), "{text}");
+    assert!(
+        text.contains("tests/plain/pool.ts: no-front-end tanny reads TypeScript with temporal-typing's front-end, and finds none"),
+        "{text}"
+    );
+}

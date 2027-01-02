@@ -123,8 +123,8 @@ pub struct CheckArgs {
     /// semantics Manyan ships decides it: integers go on past 2**31 - 1, to 480 bits.
     #[arg(long)]
     pub strict: bool,
-    /// [experimental] Check Python without Temporal Typing: module variables
-    /// are the state, the functions that use them the actions.
+    /// [experimental] Check Python or TypeScript without Temporal Typing:
+    /// module variables are the state, the functions that use them the actions.
     #[arg(long, conflicts_with_all = ["trace", "inductive"])]
     pub plain: bool,
     /// [experimental] With --plain, show what was inferred before each verdict:

@@ -138,7 +138,7 @@ each violation.
 
 | file | what a PASS trusts it for | checked by |
 | --- | --- | --- |
-| `check.rs` | the job given to Manyan; the PASS, FAIL or ERROR read from its outcome, by the tags of `Assert` and the obligations; each contract by its own check first; `Cover`, never-taken actions and never-run lines, from a second run with marks | conformance (verdict, kind, name, warnings); the oracle (kind, name, trace length, and with `--trace`, that a FAIL's trace is a behavior of the model); TLC each night; Tanny's tests |
+| `check.rs` | the job given to Manyan; the PASS, FAIL or ERROR read from its outcome, by the tags of `Assert` and the obligations; each contract by its own check first; `Cover`, never-taken actions, never-run lines and never-triggered `leads_to`, from a second run with marks | conformance (verdict, kind, name, warnings); the oracle (kind, name, trace length, and with `--trace`, that a FAIL's trace is a behavior of the model); TLC each night; Tanny's tests |
 | `ir.rs`, and `crates/tanny-ir` (`lower.rs`, `Ir.tla`, `ir.rs`) | a TypeScript file or an IR document, checked as a Python model is | Tanny's tests (`tests/ir.rs`); nothing else: see [TypeScript](#typescript) |
 | `main.rs`, `crates/tanny-cli` | the command line and the exit code | Tanny's tests |
 

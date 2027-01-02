@@ -14,6 +14,9 @@ use tanny_cli::TranslateArgs;
 
 use crate::check::{CheckReport, Job, SCHEMA_VERSION, Search, Show, TranslateError, TranslateReport, TranslatedModel, Verdict, judged};
 
+/// The reader of plain TypeScript, which node runs.
+const PLAIN_TYPESCRIPT: &str = include_str!("plain_typescript.mjs");
+
 /// Whether a path is a Temporal IR document, or a TypeScript file read as one: not Python.
 pub(crate) fn is_document(path: &Path) -> bool {
     path.extension().is_some_and(|e| e == "json") || is_typescript(path)
@@ -50,13 +53,16 @@ fn is_typescript(path: &Path) -> bool {
 }
 
 /// The document at `path`, or what keeps it from being read: a code and a detail.
-fn read(path: &Path) -> Result<Document, String> {
-    tanny_ir::parse(&text(path)?).map_err(|e| format!("syntax-error {e}"))
+fn read(path: &Path, plain: bool) -> Result<Document, String> {
+    tanny_ir::parse(&text(path, plain)?).map_err(|e| format!("syntax-error {e}"))
 }
 
-/// The document's text: of a TypeScript file, what its front-end writes.
-pub(crate) fn text(path: &Path) -> Result<String, String> {
-    if is_typescript(path) {
+/// The document's text: of a TypeScript file, what its front-end writes, or,
+/// where `plain`, what `check --plain` reads of it.
+pub(crate) fn text(path: &Path, plain: bool) -> Result<String, String> {
+    if is_typescript(path) && plain {
+        plain_typescript(path, false)
+    } else if is_typescript(path) {
         typescript(path)
     } else {
         std::fs::read_to_string(path).map_err(|e| format!("syntax-error {}: {e}", path.display()))
@@ -100,6 +106,43 @@ fn typescript(path: &Path) -> Result<String, String> {
     String::from_utf8(out.stdout).map_err(|e| format!("no-front-end {} wrote no UTF-8: {e}", program.display()))
 }
 
+/// The document, or with `inferred` what was read of each model, that `plain_typescript.mjs`
+/// writes of a TypeScript module: it reads the module with the TypeScript
+/// compiler of the front-end, and runs nothing of it.
+fn plain_typescript(path: &Path, inferred: bool) -> Result<String, String> {
+    use std::io::Write;
+    use std::process::Stdio;
+    let program = front_end(path);
+    let mut command = std::process::Command::new("node");
+    command.args(["--input-type=module", "-"]).arg(&program).arg(path);
+    if inferred {
+        command.arg("--inferred");
+    }
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("no-front-end tanny reads plain TypeScript with node: {e}"))?;
+    child.stdin.take().expect("piped").write_all(PLAIN_TYPESCRIPT.as_bytes()).map_err(|e| format!("no-front-end node: {e}"))?;
+    let out = child.wait_with_output().map_err(|e| format!("no-front-end node: {e}"))?;
+    if out.stdout.is_empty() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        // the script says itself that it found no front-end
+        return Err(if err.starts_with("no-front-end") {
+            err.trim().to_string()
+        } else {
+            format!("internal node wrote no document of {}: {}", path.display(), err.trim())
+        });
+    }
+    String::from_utf8(out.stdout).map_err(|e| format!("no-front-end node wrote no UTF-8: {e}"))
+}
+
+/// What `check --plain --inferred` shows of each model of a TypeScript module, by model name.
+fn inferred(path: &Path) -> std::collections::HashMap<String, String> {
+    plain_typescript(path, true).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
 /// The errors no model of the document lists: outside every model.
 fn unread(doc: &Document) -> Vec<String> {
     let listed: Vec<usize> = doc.models.iter().flat_map(|m| m.diagnostics.iter().copied()).collect();
@@ -128,7 +171,7 @@ fn translated(doc: &Document, model: &Model) -> Result<tanny_ir::Translation, (S
 
 /// `tanny translate --json` of a document.
 pub(crate) fn translate_report(path: &Path, only: Option<&str>) -> TranslateReport {
-    let doc = match read(path) {
+    let doc = match read(path, false) {
         Ok(doc) => doc,
         Err(e) => {
             return TranslateReport {
@@ -184,7 +227,7 @@ pub(crate) fn translate(args: &TranslateArgs) -> ExitCode {
 
 /// A verdict for each model of the document at `path`.
 pub(crate) fn check(path: &Path, models: &[String], search: &Search, report: &mut CheckReport, each: &mut impl FnMut(&Verdict)) {
-    let doc = match read(path) {
+    let doc = match read(path, search.plain) {
         Ok(doc) => doc,
         Err(e) => {
             report.unread.push(format!("{}: {e}", path.display()));
@@ -193,8 +236,10 @@ pub(crate) fn check(path: &Path, models: &[String], search: &Search, report: &mu
     };
     report.diagnostics.extend(doc.diagnostics.iter().map(|d| diagnostic(&doc, d)));
     report.unread.extend(unread(&doc));
+    let shown = if search.plain && search.inferred { inferred(path) } else { Default::default() };
     for model in doc.models.iter().filter(|m| models.is_empty() || models.contains(&m.name)) {
-        let v = verdict(&doc, model, search);
+        let mut v = verdict(&doc, model, search);
+        v.inferred = shown.get(&model.name).cloned().unwrap_or_default();
         each(&v);
         report.verdicts.push(v);
     }
@@ -290,6 +335,7 @@ fn job(doc: &Document, model: &Model, t: tanny_ir::Translation, options: &manyan
         show: Rc::new(show),
         marked: None,
         covers: t.covers,
+        triggers: t.triggers,
         by_contract: Vec::new(),
         trusted: t.trusted,
         clauses,
