@@ -6,7 +6,9 @@ Expected:
 
 from typing import Annotated
 
-from temporal_typing import Ensures, prime
+from temporal_typing import Ensures
+
+LIMIT = 2
 
 
 class Counter:
@@ -14,4 +16,4 @@ class Counter:
         self.n = 0
 
     def inc(self) -> Annotated[None, Ensures(lambda: True)]:
-        self.n = min(self.n + 1, 2)
+        self.n = min(self.n + 1, LIMIT)
