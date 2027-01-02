@@ -2,6 +2,7 @@
 //! calls of its trace in order, and show the line the failure is on.
 
 use std::io::Write;
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 use serde_json::json;
@@ -23,27 +24,43 @@ fn raised(detail: &str) -> Vec<&'static str> {
     }
 }
 
-/// Whether the program fails as the verdict says: run by `python3`, which
-/// prints each call with the values it changes. A FAIL of another kind is
-/// not run: a property is evaluated by Tanny, not by the program. Only code
-/// that was read as code is run: a specification's actions are not its functions.
-pub(crate) fn run(v: &Verdict) -> bool {
-    if !v.extracted {
-        println!("replay: only a Python file read as code, with no Temporal Typing, is replayed");
+/// Whether the program fails as the verdict says: run by `python3` or, of a
+/// TypeScript module, `node`, which prints each call with the values it
+/// changes. Of an assertion or a runtime failure it ends in the call that
+/// fails; of a property that a loop breaks, it runs the prefix and the loop
+/// once, and says which state repeats. A FAIL of another kind is not run: an
+/// invariant is evaluated by Tanny, not by the program. Only code that was
+/// read as code is run: a specification's actions are not its functions.
+pub(crate) fn run(v: &Verdict, plain: bool) -> bool {
+    let typescript = crate::ir::is_typescript(Path::new(&v.file));
+    if !(v.extracted || typescript && plain) {
+        println!("replay: only code read as code is replayed: a Python file with no Temporal Typing, or a TypeScript module with --plain");
         return false;
     }
-    let (Some(kind @ ("assertion" | "runtime")), Some(_)) = (v.kind.as_deref(), &v.failing) else {
-        println!("replay: only an assertion or a runtime failure with a failing call is replayed");
-        return true;
+    let kind = match (v.kind.as_deref(), &v.failing, v.loop_to) {
+        (Some(kind @ ("assertion" | "runtime")), Some(_), _) => kind,
+        (Some("property"), _, Some(_)) => "property",
+        _ => {
+            println!("replay: only an assertion or a runtime failure with a failing call, or a property a loop breaks, is replayed");
+            return true;
+        }
     };
     let line = v.at.as_deref().filter(|_| kind == "assertion").and_then(|a| a.rsplit_once(':')).map_or("", |(_, l)| l);
-    let child =
-        Command::new("python3").args(["-c", include_str!("replay.py"), &v.file, &v.model, kind, line]).stdin(Stdio::piped()).spawn();
-    let Ok(mut child) = child else {
-        println!("replay: cannot run python3");
+    let mut command = if typescript {
+        let mut node = Command::new("node");
+        node.args(["--input-type=module", "-e", include_str!("replay.mjs")]).arg(crate::ir::front_end(Path::new(&v.file)));
+        node
+    } else {
+        let mut python = Command::new("python3");
+        python.args(["-c", include_str!("replay.py")]);
+        python
+    };
+    let Ok(mut child) = command.args([&v.file, &v.model, kind, line]).stdin(Stdio::piped()).spawn() else {
+        println!("replay: cannot run {}", if typescript { "node" } else { "python3" });
         return false;
     };
-    let job = json!({ "calls": v.calls, "variables": v.variables, "raised": raised(&v.detail) });
+    let raised = if typescript { Vec::new() } else { raised(&v.detail) };
+    let job = json!({ "calls": v.calls, "variables": v.variables, "raised": raised, "loop_to": v.loop_to });
     let _ = child.stdin.take().expect("piped").write_all(job.to_string().as_bytes());
     child.wait().is_ok_and(|s| s.success())
 }
