@@ -6,7 +6,11 @@
 // Each component of tests/react/, then N random ones, is rendered by React
 // 18.3.1 and by React 19.3.1 in jsdom, and clicked. It reads none of Tanny's
 // rules of what is state: the count the button shows once React is done is
-// the count Tanny says the click commits, in each version.
+// the count Tanny says the click commits, in each version. A component of
+// tests/react/refused/ is one Tanny must refuse, as `unsupported`: a name of
+// the handler that hides the state or its setter is what it does not read.
+// A random component whose handler has such a parameter may be refused, and
+// if not, it is compared.
 
 import { execFile } from "node:child_process";
 import { createRequire } from "node:module";
@@ -55,13 +59,18 @@ async function clicked(source, component, { window, React, createRoot }) {
   await settle();
   const button = container.querySelector("button");
   const before = Number(button.textContent);
-  button.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+  // a click that throws, or renders what React refuses, is reported by React as uncaught: its answer
+  try {
+    button.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+  } catch {}
   await settle();
-  const after = Number(container.querySelector("button").textContent);
+  const after = Number(container.querySelector("button")?.textContent);
   root.unmount();
   container.remove();
   return [before, after];
 }
+
+process.on("uncaughtException", () => {});
 
 const sh = (file, argv, options) => new Promise((done) => execFile(file, argv, { maxBuffer: 1 << 24, ...options }, (error, stdout, stderr) => done({ error, stdout, stderr })));
 
@@ -98,7 +107,7 @@ function sum(rand, name) {
 
 function call(rand) {
   if (rand(2) === 0) return `setCount(${sum(rand, "count")});`;
-  const param = "abc"[rand(3)];
+  const param = ["a", "b", "c", "count", "setCount"][rand(5)];
   const body = sum(rand, param);
   return `setCount(${[`(${param}) => ${body}`, `${param} => ${body}`, `(${param}) => { return ${body}; }`, `function (${param}) { return ${body}; }`][rand(4)]});`;
 }
@@ -109,22 +118,26 @@ function generated(seed) {
   const initial = rand(9) - 3;
   const state = `const [count, setCount] = useState${rand(3) === 0 ? "<number>" : ""}(${initial < 0 ? `-${-initial}` : initial});`;
   const body = calls.join("\n    ");
+  const parameter = ["", "", "e", "count", "setCount"][rand(5)];
   const handlers = [
-    [``, `() => {\n    ${body}\n  }`],
-    [`function click() {\n    ${body}\n  }\n  `, `click`],
-    [`const click = () => {\n    ${body}\n  };\n  `, `click`],
-    ...(calls.length === 1 ? [[``, `() => ${calls[0].slice(0, -1)}`]] : []),
+    [``, `(${parameter}) => {\n    ${body}\n  }`],
+    [`function click(${parameter}) {\n    ${body}\n  }\n  `, `click`],
+    [`const click = (${parameter}) => {\n    ${body}\n  };\n  `, `click`],
+    ...(calls.length === 1 ? [[``, `(${parameter}) => ${calls[0].slice(0, -1)}`]] : []),
   ][rand(3 + (calls.length === 1 ? 1 : 0))];
   const text = `import { useState } from "react";\n\nexport function Case() {\n  ${state}\n  ${handlers[0]}return <button onClick={${handlers[1]}}>{count}</button>;\n}\n`;
-  return text;
+  return [text, parameter === "count" || parameter === "setCount"];
 }
 
 // ---------------------------------------------------------------------------
 
-const fixed = fs.readdirSync(path.join(ROOT, "tests/react")).filter((f) => f.endsWith(".tsx")).sort();
+/** [name, source, refusal]: whether Tanny must refuse (true), may (null), or must not (false) */
+const fixtures = (dir, refusal) =>
+  fs.readdirSync(path.join(ROOT, dir)).filter((f) => f.endsWith(".tsx")).sort().map((f) => [f, fs.readFileSync(path.join(ROOT, dir, f), "utf8"), refusal]);
 const cases = [
-  ...fixed.map((f) => [f, fs.readFileSync(path.join(ROOT, "tests/react", f), "utf8")]),
-  ...Array.from({ length: runs }, (_, i) => [`random ${seed + i}`, generated(seed + i)]),
+  ...fixtures("tests/react", false),
+  ...fixtures("tests/react/refused", true),
+  ...Array.from({ length: runs }, (_, i) => [`random ${seed + i}`, ...generated(seed + i).map((x, j) => (j ? (x ? null : false) : x))]),
 ];
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "react-reference-"));
 const worlds = Object.fromEntries(VERSIONS.map((v) => [v, react(v)]));
@@ -133,7 +146,7 @@ let turn = Promise.resolve();
 let next = 0;
 async function worker() {
   while (next < cases.length) {
-    const [name, source] = cases[next++];
+    const [name, source, refusal] = cases[next++];
     for (const version of VERSIONS) {
       const components = [...source.matchAll(/export function (\w+)/g)].map((m) => m[1]);
       const report = await said(source, version, home);
@@ -141,7 +154,11 @@ async function worker() {
         const verdict = report.verdicts.find((v) => v.model === component);
         const [before, after] = await (turn = turn.then(() => clicked(source, component, worlds[version])));
         const model = verdict?.steps?.map((s) => Object.values(s.state)[0]);
-        if (verdict?.verdict !== "PASS" || model[0] !== before || model[1] !== after) {
+        const refused = verdict?.kind === "unsupported";
+        if (refusal === true ? !refused : refusal === false ? verdict?.verdict !== "PASS" : !refused && verdict?.verdict !== "PASS") {
+          differ++;
+          console.log(`DIFFER ${name} ${component} on React ${version}: Tanny ${verdict?.verdict} ${verdict?.kind} ${verdict?.detail}\n${source}`);
+        } else if (verdict?.verdict === "PASS" && (model[0] !== before || model[1] !== after)) {
           differ++;
           console.log(`DIFFER ${name} ${component} on React ${version}: React shows ${before} then ${after}; Tanny ${verdict?.verdict} ${verdict?.detail} ${model}\n${source}`);
         }

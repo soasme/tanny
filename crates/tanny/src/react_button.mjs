@@ -51,6 +51,21 @@ const uppercase = (name) => /^[A-Z]/.test(name);
 /** Whole numbers a JavaScript number holds exactly however they add up. */
 const LIMIT = 2 ** 31;
 
+/**
+ * The names in scope (each the kind of value it is) inside `fn`: those around it, then what `fn`
+ * binds, which hides them as in JavaScript: its own name, then its parameters, of kind `parameter`.
+ */
+function inside(outer, fn, parameter) {
+  const names = new Map(outer);
+  if (fn.name) names.set(fn.name.text, "local");
+  for (const p of fn.parameters) {
+    if (!ts.isIdentifier(p.name)) refuse(p, "a destructured parameter is not read");
+    if (p.initializer) refuse(p, `the default value of ${p.name.text} is not read`);
+    names.set(p.name.text, parameter);
+  }
+  return names;
+}
+
 /** The expression as a tree of whole numbers, `names` (each a kind of value), `+` and `-`. */
 function expression(e, names) {
   e = skip(e);
@@ -61,6 +76,7 @@ function expression(e, names) {
   if (ts.isIdentifier(e) && names.has(e.text)) {
     const kind = names.get(e.text);
     if (kind === "captured-in-updater") refuse(e, `${e.text} is captured by an updater: write the updater's argument`);
+    if (kind === "local") refuse(e, `${e.text} is bound by the function, not the state: its value is not read`);
     return { var: kind };
   }
   if (ts.isBinaryExpression(e) && [ts.SyntaxKind.PlusToken, ts.SyntaxKind.MinusToken].includes(e.operatorToken.kind)) {
@@ -76,28 +92,38 @@ function statements(fn) {
   return ts.isBlock(fn.body) ? [...fn.body.statements] : [fn.body];
 }
 
+/** Refuses a statement that declares the name of the state or of its setter: its use there is not the state's. */
+function declaring(s, state) {
+  const bound = (n) => (ts.isVariableDeclaration(n) || ts.isBindingElement(n) || ts.isParameter(n) || ts.isFunctionLike(n) || ts.isClassDeclaration(n) ? n.name : undefined);
+  const find = (n) => {
+    const name = bound(n);
+    if (name && ts.isIdentifier(name) && [state.name, state.setter].includes(name.text)) refuse(n, `${name.text} is declared in the handler, not the state's or its setter's: it is not read`);
+    ts.forEachChild(n, find);
+  };
+  find(s);
+}
+
 /** What a click does: each call of the setter, in order. */
 function handler(fn, state) {
-  const names = new Map([[state.name, "state"]]);
-  for (const p of fn.parameters) {
-    if (!ts.isIdentifier(p.name)) refuse(p, "a destructured parameter is not read");
-    names.set(p.name.text, "event");
-  }
+  const names = inside(new Map([[state.name, "state"], [state.setter, "setter"]]), fn, "local");
   const updates = [];
   for (const s of statements(fn)) {
     const call = skip(ts.isExpressionStatement(s) ? s.expression : s);
-    if (!ts.isCallExpression(call) || !ts.isIdentifier(call.expression) || call.expression.text !== state.setter || call.arguments.length !== 1) {
+    const callee = ts.isCallExpression(call) && ts.isIdentifier(call.expression) ? call.expression.text : undefined;
+    if (names.get(callee) === "local") refuse(s, `${callee} is bound by the function, not the setter: a call of it is not read`);
+    if (callee !== state.setter || call.arguments.length !== 1) {
+      declaring(s, state);
       refuse(s, `${words(s)} is not read: a handler calls ${state.setter}(...) and nothing else`);
     }
     const arg = skip(call.arguments[0]);
     const at = { line: lineOf(call), text: words(call) };
     if (isFunction(arg)) {
-      if (arg.parameters.length !== 1 || !ts.isIdentifier(arg.parameters[0].name)) refuse(arg, "an updater takes one argument");
+      if (arg.parameters.length !== 1) refuse(arg, "an updater takes one argument");
       const [only, ...more] = statements(arg);
       const value = ts.isReturnStatement(only) ? only.expression : ts.isStatement(only) ? undefined : only;
       if (more.length > 0 || !value) refuse(arg, "an updater is one expression");
-      const inside = new Map([[state.name, "captured-in-updater"], [arg.parameters[0].name.text, "argument"]]);
-      updates.push({ ...at, update: expression(value, inside) });
+      const captured = new Map([...names].map(([name, kind]) => [name, kind === "state" ? "captured-in-updater" : kind]));
+      updates.push({ ...at, update: expression(value, inside(captured, arg, "argument")) });
     } else {
       updates.push({ ...at, set: expression(arg, names) });
     }
@@ -110,6 +136,10 @@ function component(name, fn, react) {
   if (fn.parameters.length > 0) refuse(fn.parameters[0], "props are not read: a component takes no argument");
   let state;
   const handlers = new Map();
+  const declare = (id, fn) => {
+    if (handlers.has(id.text)) refuse(id, `${id.text} is declared twice in the component`);
+    handlers.set(id.text, fn);
+  };
   let button;
   const body = statements(fn);
   for (const [i, s] of body.entries()) {
@@ -118,9 +148,9 @@ function component(name, fn, react) {
     if (ts.isReturnStatement(s) && i === body.length - 1 && s.expression) {
       button = s.expression;
     } else if (ts.isFunctionDeclaration(s) && s.name) {
-      handlers.set(s.name.text, s);
+      declare(s.name, s);
     } else if (init && ts.isIdentifier(declared.name) && isFunction(init)) {
-      handlers.set(declared.name.text, init);
+      declare(declared.name, init);
     } else if (ts.isExpressionStatement(s) && ts.isCallExpression(skip(s.expression)) && /^use[A-Z]/.test(skip(s.expression).expression.getText(sf))) {
       refuse(s, `the hook ${skip(s.expression).expression.getText(sf)} is not read: only useState is`);
     } else if (init && ts.isCallExpression(init) && ts.isIdentifier(init.expression) && /^use[A-Z]/.test(init.expression.text)) {
@@ -139,6 +169,10 @@ function component(name, fn, react) {
     }
   }
   if (!state) refuse(fn, `${name} has no useState: there is no state to set`);
+  for (const [bound, handler] of handlers) {
+    if ([state.name, state.setter, react.useState].includes(bound)) refuse(handler, `${bound} is declared again in the component: it is not the one useState gives`);
+  }
+  if (state.name === state.setter) refuse(fn, `${state.name} names both the state and its setter`);
   if (!button) refuse(fn, `${name} does not end by returning a button`);
   button = skip(button);
   const opening = ts.isJsxElement(button) ? button.openingElement : button;
@@ -162,7 +196,7 @@ const react = { useState: undefined, line: undefined };
 for (const s of sf.statements) {
   if (ts.isImportDeclaration(s) && s.moduleSpecifier.text === "react" && s.importClause?.namedBindings && ts.isNamedImports(s.importClause.namedBindings)) {
     for (const e of s.importClause.namedBindings.elements) {
-      if ((e.propertyName ?? e.name).text === "useState") [react.useState, react.line] = [e.name.text, lineOf(s)];
+      if ((e.propertyName ?? e.name).text === "useState" && !e.isTypeOnly && !s.importClause.isTypeOnly) [react.useState, react.line] = [e.name.text, lineOf(s)];
     }
   }
 }

@@ -108,7 +108,10 @@ Everything else is refused, with its line, as `ERROR unsupported` that names
 what is not read: another hook (`useEffect`, a second `useState`), props, an
 attribute or child of the button other than those above, a handler statement
 that is not a call of the setter, `*`, a non-integer, an updater that
-captures `x`, an `async` handler. A verdict is never a guess: a component
+captures `x`, an `async` handler. Names are scoped as in JavaScript: a parameter of the
+handler, a name it declares, or the name of a function expression that hides `x` or
+`setX` is not the state or its setter, so a use of it is refused, naming it; as is a
+`useState` or a handler the component declares again. A verdict is never a guess: a component
 Tanny does not read has no `PASS`.
 
 There is no property to state yet. The verdict says what the click commits,

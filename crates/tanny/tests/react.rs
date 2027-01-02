@@ -125,6 +125,70 @@ fn what_a_click_does_beyond_calling_the_setter_is_refused_with_its_line() {
     }
 }
 
+/// A component, with `extra` before its return and `handler` as its onClick.
+fn with(extra: &str, handler: &str) -> String {
+    BUTTON.replace("  return", &format!("  {extra}\n  return")).replace("() => { CLICK }", handler)
+}
+
+#[test]
+fn a_parameter_of_the_handler_is_not_the_state_or_its_setter() {
+    let cases = [
+        // the review's: the parameter is the click event
+        ("(setCount) => setCount(1)", "setCount is bound by the function, not the setter: a call of it is not read"),
+        ("(count) => setCount(count + 1)", "count is bound by the function, not the state: its value is not read"),
+        ("(e) => setCount(e)", "e is bound by the function, not the state: its value is not read"),
+        // the parameter of the updater, and the handler's hidden by it
+        ("(count) => setCount((c) => c + count)", "count is bound by the function, not the state: its value is not read"),
+        ("function setCount() { setCount(1); }", "setCount is bound by the function, not the setter: a call of it is not read"),
+        // declared in the handler, in a block
+        ("() => { const setCount = () => {}; setCount(1); }", "setCount is declared in the handler"),
+        ("() => { { let count = 5; setCount(count); } }", "count is declared in the handler"),
+        ("() => { try { setCount(1); } catch (count) {} }", "count is declared in the handler"),
+        // destructured, or with a default value
+        ("({ setCount }) => setCount(1)", "a destructured parameter is not read"),
+        ("(e, by = 2) => setCount(by)", "the default value of by is not read"),
+    ];
+    for (handler, message) in cases {
+        for version in ["18.3.1", "19.3.1"] {
+            let (code, out) = check(version, &with("", handler));
+            assert_eq!(code, 2, "{handler}: {out}");
+            assert!(out.starts_with("ERROR Button.tsx::Button  unsupported: Button.tsx:") && out.contains(message), "{handler}: {out}");
+        }
+    }
+}
+
+#[test]
+fn a_parameter_that_hides_the_state_or_its_setter_and_is_not_used_does_not_change_the_click() {
+    for handler in [
+        "(count) => setCount(3)",
+        "(setCount) => {}",
+        "() => setCount((count) => count + 2)",
+        "() => setCount(function (setCount) { return setCount - 1; })",
+    ] {
+        let (code, out) = check("19.3.1", &with("", handler));
+        assert_eq!(code, 0, "{handler}: {out}");
+        assert!(out.starts_with("PASS Button.tsx::Button  react 19.3.1; "), "{handler}: {out}");
+    }
+}
+
+#[test]
+fn a_name_the_component_declares_again_is_not_the_one_use_state_gives() {
+    let cases = [
+        ("function useState(x: number) { return [x + 10, () => {}]; }", "useState is declared again in the component"),
+        ("function setCount() {}", "setCount is declared again in the component"),
+        ("const count = () => {};", "count is declared again in the component"),
+        ("const click = () => setCount(1); function click() {}", "click is declared twice in the component"),
+    ];
+    for (extra, message) in cases {
+        let out = refused(&with(extra, "() => setCount(1)"));
+        assert!(out.contains(message), "{extra}: {out}");
+    }
+    let out = refused(&BUTTON.replace("const [count, setCount]", "const [count, count]").replace("CLICK", ""));
+    assert!(out.contains("count names both the state and its setter"), "{out}");
+    let out = refused(&BUTTON.replace("import { useState }", "import type { useState }").replace("CLICK", ""));
+    assert!(out.contains(r#"useState is not imported from "react""#), "{out}");
+}
+
 #[test]
 fn a_button_with_more_than_an_onclick_and_its_count_is_refused() {
     let out = refused(&BUTTON.replace("CLICK", "setCount(1);").replace("<button onClick", "<button disabled={count > 3} onClick"));
