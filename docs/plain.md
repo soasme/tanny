@@ -566,11 +566,46 @@ FAIL pool.py::pool (extracted)  conformance take at pool.py:9: frame held
     1. init: free=2, held=frozenset()
 ```
 
+An annotation is read as Python writes it: `Annotated` from `typing` or
+`typing_extensions`, the whole annotation in quotes, with `from __future__ import
+annotations`, on a line of its own before the value (`free: Annotated[int,
+Where(p)]`, then `free = 2`), and on an attribute of a class, or one set in
+`__init__` as `self.n: Annotated[int, Where(p)] = 1`. A clause is read only
+from the whole annotation, `Annotated[T, ...]`, so `Where` on `Optional[T]` is
+written `Annotated[Optional[T], Where(p)]`. The same clause in `Optional`,
+`Union`, `| None`, a string inside another type or the elements of a list is
+refused, naming its line, as it would be read by nothing.
+
+```python file=nested.py
+from typing import Annotated, Optional
+
+from temporal_typing import Modifies
+
+free = 2
+
+
+def take() -> Optional[Annotated[None, Modifies()]]:
+    global free
+    if free > 0:
+        free -= 1
+```
+
+```sh
+tanny check nested.py
+```
+
+```text
+ERROR nested.py::nested (extracted)  unsupported: nested.py:8: Modifies is read as the whole return type of a module's function, `Annotated[T, Modifies(...)]`, not in another type
+```
+
 An annotation that this reading does not check is an error, never skipped:
-`Requires`, `Ensures` and `Modifies` on a helper or a method, a name in
-`Modifies` that is not a variable the module changes, a parameter that binds
-nothing of the function, and `Action`, which would replace the body. TypeScript
-has no annotations of this kind yet.
+`Requires`, `Ensures` and `Modifies` on a helper, a method, a variable or a
+parameter, a `Where` on a local variable or on a field of a dataclass, a name
+annotated twice or annotated without a value, an alias
+`Count = Annotated[int, Where(p)]`, a name in `Modifies` that is not a variable
+the module changes, a parameter that binds nothing of the function, and
+`Action`, which would replace the body. TypeScript has no annotations of this
+kind yet.
 
 ## Properties
 

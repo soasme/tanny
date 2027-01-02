@@ -446,10 +446,13 @@ class Noted:
 def noted(source: str, module: dict) -> dict[str, Noted]:
     found: dict[str, Noted] = {}
     for node in ast.parse(source).body:
-        if not (isinstance(node, ast.FunctionDef) and isinstance(node.returns, ast.Subscript) and isinstance(node.returns.slice, ast.Tuple)):
+        returns = node.returns if isinstance(node, ast.FunctionDef) else None
+        if isinstance(returns, ast.Constant) and isinstance(returns.value, str):
+            returns = ast.parse(returns.value, mode="eval").body
+        if not (isinstance(returns, ast.Subscript) and isinstance(returns.slice, ast.Tuple)):
             continue
         note = Noted()
-        for clause in node.returns.slice.elts[1:]:
+        for clause in returns.slice.elts[1:]:
             match clause:
                 case ast.Call(ast.Name("Requires" | "Ensures" as kind), [ast.Lambda() as predicate], []):
                     primed = Primed()
@@ -464,6 +467,23 @@ def noted(source: str, module: dict) -> dict[str, Noted]:
 def wheres(hint) -> list:
     """The predicates of the ``Where`` in an ``Annotated`` hint."""
     return [m.predicate for m in getattr(hint, "__metadata__", ()) if type(m).__name__ == "Where"]
+
+
+def attribute_wheres(source: str, module: dict, cls) -> dict[str, list]:
+    """The ``Where`` of a class's attributes, annotated in its body or as ``self.x: T`` in ``__init__``."""
+    # the library keeps a predicate's code, not the module it reads names from
+    def inside(predicate):
+        return types.FunctionType(predicate.__code__, module, predicate.__name__, predicate.__defaults__, predicate.__closure__)
+
+    hints = {n: [inside(w) for w in wheres(h)] for n, h in typing.get_type_hints(cls, include_extras=True).items()}
+    for node in ast.parse(source).body:
+        if isinstance(node, ast.ClassDef) and node.name == cls.__name__:
+            for init in (n for n in node.body if isinstance(n, ast.FunctionDef) and n.name == "__init__"):
+                for n in ast.walk(init):
+                    if isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Attribute):
+                        hint = eval(compile(ast.Expression(n.annotation), "model.py", "eval"), module)
+                        hints[n.target.attr] = [inside(w) for w in wheres(hint)]
+    return hints
 
 
 def step_failure(note: Noted, module: dict, names: list, args: tuple, before: dict, after: dict, result, returns: list) -> None:
@@ -600,7 +620,14 @@ def _explore_patched(source: str, model_name: str, module: dict, library: dict) 
             f(inst, *args)
             return {"__mod__": {n: module[n] for n in data}, "__self__": dict(inst.__dict__)}
 
-        out[cls.__name__] = explore_state(initial, many(apply_cls, library), calls)
+        attributes = attribute_wheres(source, module, cls)
+
+        def check_cls(state, after=None, attributes=attributes):
+            held = state["__self__"]
+            broken = any(not w(held[n]) for n, ws in attributes.items() if n in held for w in ws)
+            return "invariant" if after is None and broken else None
+
+        out[cls.__name__] = explore_state(initial, many(apply_cls, library), calls, check_cls)
     return out
 
 
@@ -611,8 +638,9 @@ def replay(exe: str, path: Path, model: str) -> str:
 
 
 def where_variables(source: str) -> list[str]:
-    """The variables whose type a module gives a ``Where``."""
-    return [n.target.id for n in ast.parse(source).body if isinstance(n, ast.AnnAssign) and "Where" in ast.unparse(n.annotation)]
+    """The variables and attributes whose type a module gives a ``Where``."""
+    found = [n for n in ast.walk(ast.parse(source)) if isinstance(n, ast.AnnAssign) and "Where" in ast.unparse(n.annotation)]
+    return [n.target.id if isinstance(n.target, ast.Name) else n.target.attr for n in found]
 
 
 def differs(exe: str, path: Path) -> tuple[str | None, str]:
