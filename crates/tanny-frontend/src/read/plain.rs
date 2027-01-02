@@ -2289,7 +2289,7 @@ impl Reader {
         refusals.extend(cls.structural_refusals.iter().cloned());
         refusals.extend(cls.standalone_refusals.iter().cloned());
         let mut domains = cls.domains.clone();
-        self.library(file, &cls.actions, &mut domains, &mut refusals);
+        self.library(file, &[], &cls.actions, &mut domains, &mut refusals);
         if cls.actions.is_empty() && refusals.is_empty() {
             refusals.push((cls.range, "no-actions", format!("{} has no public method to check", cls.name)));
         }
@@ -2865,7 +2865,7 @@ impl Reader {
             calls,
         };
         spec.clauses = self.properties(file, &blocks, &against, &mut refusals);
-        self.library(file, &spec.actions, &mut domains, &mut refusals);
+        self.library(file, &spec.clauses, &spec.actions, &mut domains, &mut refusals);
         let has_module = classes.is_empty()
             || !objects.is_empty()
             || !blocks.is_empty()

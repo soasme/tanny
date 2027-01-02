@@ -135,6 +135,7 @@ impl Reader {
     pub(super) fn library(
         &mut self,
         file: usize,
+        clauses: &[Clause],
         actions: &[Action],
         domains: &mut Vec<(String, Vec<Value>)>,
         refusals: &mut Vec<(TextRange, &'static str, String)>,
@@ -149,6 +150,25 @@ impl Reader {
                 if calls.found[..i].iter().any(|(_, other)| other == at) {
                     refusals.push((*at, "unsupported", format!("{q} is called twice by {}, through one method: each call is a choice of its own, which a method copied twice cannot give", a.name)));
                 }
+            }
+            // fairness forces a step that changes state, so it would force the value of the call
+            // that does, which the library need never give: a wider step relation loses behaviours
+            let fair = |c: &&Clause| {
+                c.kind == ClauseKind::Fairness
+                    && c.name
+                        .strip_prefix(a.name.as_str())
+                        .and_then(|n| n.strip_prefix('_'))
+                        .is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
+            };
+            if let (Some(_), Some((q, at))) = (clauses.iter().find(fair), calls.found.first()) {
+                refusals.push((
+                    *at,
+                    "unsupported",
+                    format!(
+                        "fair or strong_fair of {}, which calls {q}: fairness would make the library return the value that changes state",
+                        a.name
+                    ),
+                ));
             }
             found.extend(calls.found);
         }
