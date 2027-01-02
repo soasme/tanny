@@ -85,7 +85,7 @@ Python is read from source with Ruff's parser. TypeScript is read by Temporal Ty
 | --- | --- | --- |
 | `check`: verdicts, `--json`, `--quiet`, `--model`, `--workers`, `--simulate`, `--itf`, `--strict`, `--trace`, `--timeout`, `--memory` | yes | yes |
 | `check --inductive` | yes | no: `ERROR unsupported`, as a model of a document gives domains by parameter, not by type |
-| `check --plain` | yes | yes: [what it reads](plain.md#typescript) |
+| `check` of code without Temporal Typing | yes: each file is read as it is | yes, with `--plain`: [what it reads](plain.md#typescript) |
 | `check --root`, `root` of `[tool.tanny]` | yes | no: TypeScript's compiler finds imports |
 | `translate`, `translate --json` | yes | yes |
 | `mutate` of a file | yes | yes |
@@ -300,11 +300,11 @@ tanny check -m impl_model specs/die_hard.py
 ```text
 FAIL specs/die_hard.py::impl_model  invariant not_solved at specs/die_hard.py:41
     1. init: small=0, big=0
-    2. fill_big() at specs/die_hard.py:51: small=0, big=5
+    2. fill_big() at specs/die_hard.py:51: big=5
     3. pour_big_to_small() at specs/die_hard.py:65: small=3, big=2
-    4. empty_small() at specs/die_hard.py:54: small=0, big=2
+    4. empty_small() at specs/die_hard.py:54: small=0
     5. pour_big_to_small() at specs/die_hard.py:65: small=2, big=0
-    6. fill_big() at specs/die_hard.py:51: small=2, big=5
+    6. fill_big() at specs/die_hard.py:51: big=5
     7. pour_big_to_small() at specs/die_hard.py:65: small=3, big=4
 ```
 
@@ -399,11 +399,11 @@ tanny check -m implModel specs/die_hard.ts
 ```text
 FAIL specs/die_hard.ts::implModel  invariant notSolved at specs/die_hard.ts:39
     1. init: small=0, big=0
-    2. fillBig() at specs/die_hard.ts:51: small=0, big=5
+    2. fillBig() at specs/die_hard.ts:51: big=5
     3. pourBigToSmall() at specs/die_hard.ts:73: small=3, big=2
-    4. emptySmall() at specs/die_hard.ts:56: small=0, big=2
+    4. emptySmall() at specs/die_hard.ts:56: small=0
     5. pourBigToSmall() at specs/die_hard.ts:73: small=2, big=0
-    6. fillBig() at specs/die_hard.ts:51: small=2, big=5
+    6. fillBig() at specs/die_hard.ts:51: big=5
     7. pourBigToSmall() at specs/die_hard.ts:73: small=3, big=4
 ```
 
@@ -718,11 +718,14 @@ refinements or `Cover`s, which are of behaviors, and the `PASS` says so
 to compare. The contract of a function calls are taken by is checked whole
 first, as without `--inductive`.
 
-#### Plain code
+#### Checking your own code
 
-`tanny check --plain FILE` checks a Python module that imports nothing from
-Temporal Typing, `[experimental]`. It reads a `.ts` module the same way, as
-[TypeScript](plain.md#typescript) says, and refuses one that imports
+`tanny check FILE` reads each Python file as it is: one that imports
+`temporal_typing` is a specification, and any other a module of code,
+`[experimental]`, whose verdict lines say `(extracted)`. `--plain`, which chose
+this before, is accepted and changes nothing for Python. A `.ts` file is
+checked as a TypeScript specification, and with `--plain` read as code, as
+[TypeScript](plain.md#typescript) says, refusing one that imports
 `temporal-typing`; a directory gives its Python files only:
 
 ```python file=specs/take.py
@@ -738,11 +741,11 @@ def take():
 ```
 
 ```sh
-tanny check --plain specs/take.py
+tanny check specs/take.py
 ```
 
 ```text
-PASS specs/take.py::take  3 states
+PASS specs/take.py::take (extracted)  3 states
 ```
 
 ```ts file=specs/take.ts
@@ -828,6 +831,14 @@ own is the fairness they assume. The block never runs.
   as are imports of your own modules, inheritance, other decorators, and a
   function that reaches names by `globals()`, `exec` or `setattr`.
 - A list, set or dict that two names share is refused, as everywhere.
+
+`--replay` runs the original program after each `FAIL assertion` or `FAIL
+runtime`, only when asked: it calls the trace's functions in order, shows
+the values each changes and the failing line, and ends with `reproduced`, only
+where the exception is the trace's and, of an assertion, on its line, or, with
+exit status 2, `not reproduced` and what differed. It replays a Python file read
+as code only: a specification or a `.ts` file is refused. It runs `python3` and
+the module's code at import.
 
 [docs/plain.md](plain.md) gives the whole contract.
 
@@ -1525,7 +1536,7 @@ Diagnostics are reported either as an `ERROR` verdict's `kind` or in a verdict's
 | `never-taken` | A `PASS` whose model has an action no reachable state enables; the detail names it. |
 | `never-run` | A `PASS` whose model has a line of an action's body that no reachable state runs; the detail and `checked.unreached` name it. |
 | `never-triggered` | A `PASS` whose model has a `leads_to(p, q)` whose `p` no reachable state satisfies; the detail names the property and its line. |
-| `not-checked` | With `check --plain`, a public function that was not called: it uses no state, and its hints give no values. |
+| `not-checked` | Of a file read as code, a public function that was not called: it uses no state, and its hints give no values. |
 | `unread-body` | An action calls a function of another module by its contract, trusted, as Tanny cannot translate its body; `checked.trusted` names it. |
 
 ## JSON Output
@@ -1632,6 +1643,7 @@ These are:
 - `tanny check --inductive`
 - `tanny check --plain`
 - `tanny check --inferred`
+- `tanny check --replay`
 - `tanny check --timeout`
 - `tanny check --memory`
 - `tanny mutate`
