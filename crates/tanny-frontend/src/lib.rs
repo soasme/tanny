@@ -199,15 +199,35 @@ pub fn python_files(paths: &[PathBuf]) -> Vec<PathBuf> {
     files
 }
 
-/// Whether a Python file imports `temporal_typing`: it is read as a
-/// specification, else as the code it is (docs/plain.md).
-pub fn imports_temporal_typing(path: &Path) -> bool {
+/// Whether a Python file is a specification: it imports `temporal_typing` and
+/// declares a model, with `@spec` or `Model(...)`. Any other file is read as
+/// the code it is, with the annotations of Temporal Typing it carries
+/// (docs/plain.md).
+pub fn is_specification(path: &Path) -> bool {
     let Ok(source) = std::fs::read_to_string(path) else { return false };
     let parsed = ruff_python_parser::parse_unchecked_source(&source, ruff_python_ast::PySourceType::Python);
     if !parsed.errors().is_empty() {
         return source.contains("temporal_typing");
     }
-    imports(&parsed.into_syntax().body)
+    let body = parsed.into_syntax().body;
+    imports(&body) && body.iter().any(declares)
+}
+
+/// Whether a statement is a class decorated with `spec`, or a call of `Model`.
+fn declares(s: &ruff_python_ast::Stmt) -> bool {
+    use ruff_python_ast::{Expr, Stmt};
+    let named = |e: &Expr, want: &str| match e {
+        Expr::Name(n) => n.id.as_str() == want,
+        Expr::Attribute(a) => a.attr.id.as_str() == want,
+        _ => false,
+    };
+    let called = |e: &Expr, want: &str| matches!(e, Expr::Call(c) if named(&c.func, want));
+    match s {
+        Stmt::ClassDef(c) => c.decorator_list.iter().any(|d| named(&d.expression, "spec") || called(&d.expression, "spec")),
+        Stmt::Assign(a) => called(&a.value, "Model"),
+        Stmt::Expr(e) => called(&e.value, "Model"),
+        _ => false,
+    }
 }
 
 /// Whether statements import `temporal_typing`, as a type checker reads them:

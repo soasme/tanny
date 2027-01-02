@@ -299,6 +299,10 @@ def broken(module: dict, properties: Stated, state: dict, after: dict | None = N
     return None
 
 
+class Conformance(Exception):
+    """A call breaks what its return type says of it: a postcondition, a write set, a result's Where."""
+
+
 class Many:
     """Every state a call may reach, where a library function it calls returns any value of its set."""
 
@@ -388,6 +392,8 @@ def explore_state(initial: dict, apply, calls: list, check=lambda state, after=N
                     afters = apply(state, f, args)
                 except AssertionError:
                     return "FAIL", "assertion", depth
+                except Conformance:
+                    return "FAIL", "conformance", depth
                 except Exception:
                     return "FAIL", "runtime", depth
                 for after in afters.results if isinstance(afters, Many) else [afters]:
@@ -425,6 +431,63 @@ def method_calls(cls) -> list:
             continue
         calls += [(f, args) for args in itertools.product(*values)]
     return calls
+
+
+@dataclasses.dataclass
+class Noted:
+    """What a module function's return type, ``Annotated[T, ...]``, says of it:
+    each predicate compiled, and the names it may change."""
+
+    requires: list = dataclasses.field(default_factory=list)
+    ensures: list = dataclasses.field(default_factory=list)
+    modifies: list | None = None
+
+
+def noted(source: str, module: dict) -> dict[str, Noted]:
+    found: dict[str, Noted] = {}
+    for node in ast.parse(source).body:
+        if not (isinstance(node, ast.FunctionDef) and isinstance(node.returns, ast.Subscript) and isinstance(node.returns.slice, ast.Tuple)):
+            continue
+        note = Noted()
+        for clause in node.returns.slice.elts[1:]:
+            match clause:
+                case ast.Call(ast.Name("Requires" | "Ensures" as kind), [ast.Lambda() as predicate], []):
+                    primed = Primed()
+                    tree = ast.fix_missing_locations(ast.Expression(primed.visit(predicate)))
+                    (note.requires if kind == "Requires" else note.ensures).append(eval(compile(tree, "model.py", "eval"), module))
+                case ast.Call(ast.Name("Modifies"), names, []):
+                    note.modifies = [n.value for n in names]
+        found[node.name] = note
+    return found
+
+
+def wheres(hint) -> list:
+    """The predicates of the ``Where`` in an ``Annotated`` hint."""
+    return [m.predicate for m in getattr(hint, "__metadata__", ()) if type(m).__name__ == "Where"]
+
+
+def step_failure(note: Noted, module: dict, names: list, args: tuple, before: dict, after: dict, result, returns: list) -> None:
+    """Raise Conformance where the call from ``before`` to ``after`` breaks what its return type says."""
+    if note.modifies is not None:
+        changed = [n for n in before if key({n: before[n]}) != key({n: after[n]})]
+        if set(changed) - set(note.modifies):
+            raise Conformance("frame")
+    module.update(copy.deepcopy(before))
+    module["__after__"] = after
+    given = dict(zip(names, args), result=result)
+    for predicate in note.ensures:
+        if not predicate(**{p: given[p] for p in inspect.signature(predicate).parameters}):
+            raise Conformance("ensures")
+    if not all(w(result) for w in returns):
+        raise Conformance("result")
+
+
+def where_failure(source: str, module: dict, state: dict) -> bool:
+    """Whether a state breaks the ``Where`` of a variable's type."""
+    view = types.ModuleType("view")
+    view.__dict__.update(module)
+    hints = typing.get_type_hints(view, include_extras=True)
+    return any(not w(state[n]) for n, hint in hints.items() if n in state for w in wheres(hint))
 
 
 def explore_all(source: str, model_name: str = "model") -> dict[str, tuple[str, str | None, int]]:
@@ -474,15 +537,18 @@ def _explore_patched(source: str, model_name: str, module: dict, library: dict) 
             and not any(not mn.startswith("_") for mn, _ in inspect.getmembers(v, predicate=inspect.isfunction))
         )
     ]
+    notes = noted(source, module)
     fn_calls = []
     for name, f in list(module.items()):
         if not inspect.isfunction(f) or f.__module__ != "model" or name.startswith("_"):
             continue
         hints = typing.get_type_hints(f)
+        extras = typing.get_type_hints(f, include_extras=True)
         try:
             values = [probed(hints.get(p, MISSING), module) for p in inspect.signature(f).parameters]
         except LookupError:
             continue
+        values = [[v for v in vs if all(w(v) for w in wheres(extras.get(p)))] for p, vs in zip(inspect.signature(f).parameters, values)]
         fn_calls += [(f, args) for args in itertools.product(*values)]
 
     # as imported: exploring the module's functions changes it
@@ -497,10 +563,24 @@ def _explore_patched(source: str, model_name: str, module: dict, library: dict) 
 
         def apply_mod(state, f, args):
             module.update(copy.deepcopy(state))
-            f(*args)
-            return {n: module[n] for n in data}
+            note = notes.get(f.__name__)
+            names = list(inspect.signature(f).parameters)
+            given = dict(zip(names, args))
+            module["__after__"] = None
+            if note and not all(r(**{p: given[p] for p in inspect.signature(r).parameters}) for r in note.requires):
+                return state
+            before = copy.deepcopy(state)
+            result = f(*args)
+            after = {n: module[n] for n in data}
+            if note:
+                returns = wheres(typing.get_type_hints(f, include_extras=True).get("return"))
+                step_failure(note, module, names, args, before, copy.deepcopy(after), result, returns)
+            return after
 
-        out[model_name] = explore_state(initial, many(apply_mod, library), fn_calls, lambda s, after=None: broken(module, properties, s, after),
+        def check_mod(s, after=None):
+            return broken(module, properties, s, after) or ("invariant" if after is None and where_failure(source, module, s) else None)
+
+        out[model_name] = explore_state(initial, many(apply_mod, library), fn_calls, check_mod,
                                         lambda *graph: holds_over_time(module, properties, *graph))
 
     for cls in classes:
@@ -530,6 +610,11 @@ def replay(exe: str, path: Path, model: str) -> str:
     return run.stdout.splitlines()[-1] if run.stdout.strip() else run.stderr[-300:]
 
 
+def where_variables(source: str) -> list[str]:
+    """The variables whose type a module gives a ``Where``."""
+    return [n.target.id for n in ast.parse(source).body if isinstance(n, ast.AnnAssign) and "Where" in ast.unparse(n.annotation)]
+
+
 def differs(exe: str, path: Path) -> tuple[str | None, str]:
     """What Tanny gets wrong of the module at ``path``, and its verdict."""
     try:
@@ -554,7 +639,7 @@ def differs(exe: str, path: Path) -> tuple[str | None, str]:
         if kind in (*BROKEN, "property"):
             # which broke: a property the module states
             tanny += f" {got['name']}"
-            if got["name"] not in stated(path.read_text()).names():
+            if got["name"] not in stated(path.read_text()).names() | set(where_variables(path.read_text())):
                 return f"{tanny} is not stated: {got['detail'][:600]}", tanny
         if verdict == "ERROR":
             if endless and kind == "timeout":

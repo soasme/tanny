@@ -15,6 +15,7 @@ use crate::ir::*;
 
 mod domain;
 mod library;
+mod annotations;
 mod properties;
 
 /// What a function does with names, not counting what it defines inside.
@@ -2863,8 +2864,23 @@ impl Reader {
             enums: &all_enums,
             records: &all_records,
             calls,
+            imports_prime: matches!(self.sym(file, "prime"), crate::read::Sym::Lib(m) if m == "prime"),
         };
+        let notes: Vec<_> =
+            defs.iter().map(|d| (d.name.id.to_string(), self.notes(file, d, actions.contains(d.name.id.as_str()), &against, &mut refusals))).collect();
+        for c in &classes {
+            self.method_notes(file, c, &mut file_refusals);
+        }
         spec.clauses = self.properties(file, &blocks, &against, &mut refusals);
+        for (name, notes) in notes {
+            let Some(a) = spec.actions.iter_mut().find(|a| a.name == name) else { continue };
+            a.requires = notes.requires;
+            a.ensures = notes.ensures;
+            if let Some(m) = notes.modifies {
+                a.frame = m.clone();
+                a.modifies = Some(m);
+            }
+        }
         self.library(file, &spec.clauses, &spec.actions, &mut domains, &mut refusals);
         let has_module = classes.is_empty()
             || !objects.is_empty()
