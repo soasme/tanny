@@ -1492,7 +1492,10 @@ impl<'p> T<'p> {
                     && let Expr::Attribute(a) = &*c.func
                     && self.contracted.borrow().contains(a.attr.id.as_str())
                 {
-                    let what = format!("{n} of {}, which calls a function by its contract: fairness would make the function return the value that changes state", a.attr.id);
+                    let what = format!(
+                        "{n} of {}, which calls a function by its contract: fairness would make the function return the value that changes state",
+                        a.attr.id
+                    );
                     return Err(self.unsupported(cx, e, what));
                 }
                 let op = if n == "weak_fairness" { "WF" } else { "SF" };
