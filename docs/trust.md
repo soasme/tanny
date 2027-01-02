@@ -76,6 +76,25 @@ guards, TLC and the TLA⁺ models read Python files only.
   (`Account.prototype.withdraw = f`) was once, is not caught by Tanny. Tanny
   refuses a document that lacks what it needs, as an ERROR.
 
+## Blood (experimental)
+
+A PASS of a Blood package trusts the Blood compiler to say what the program
+means, in the signatures and types it prints and in the IR it lowers each function
+to (`crates/tanny/src/blood`), and `tanny-ir` to give the IR its meaning in TLA⁺.
+It also trusts the compiler's `nuw` and `nsw`, its proof that an addition or a
+subtraction does not wrap. [Checking Blood code](blood.md) says what it reads.
+
+- **Checked by:** `crates/tanny/tests/blood.rs`, which needs the compiler. Its
+  `blood test` runs each trace Tanny reports, and the models of the programs of
+  `tests/blood` are goldens. `make tlc-diff` with the packages of `tests/blood`
+  gives TLC the translation of each: the verdict, the state count and the length of
+  the trace agree for each of the 12 programs. Conformance, the oracle, fuzz and the
+  TLA⁺ models read Python files only.
+- **Not checked:** the compiler's IR against what the program does when it runs,
+  beyond those traces. The layout of the state is found by a probe of the compiler's
+  IR for each field; a layout that a probe cannot find is an ERROR. Nothing runs a
+  PASS in Blood.
+
 ## Front-end: `crates/tanny-frontend`
 
 | file | what a PASS trusts it for | checked by |
