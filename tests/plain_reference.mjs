@@ -328,6 +328,11 @@ async function differs(exe, file, rng) {
     if (want === "PASS" && Number(got.detail.split(" states")[0]) !== n) return [`${got.model}: ${node} states, Tanny ${got.detail}`, said];
     // a trace lists the states reached: a call that throws reaches none
     if (want === "FAIL" && got.trace.length !== n) return [`${got.model}: ${node} steps, Tanny ${got.trace.length}: ${got.trace}`, said];
+    // the trace ends in the call that fails, which Node runs to the same failure: but a failure found with a value a library call may give is not the real program's
+    if (want === "FAIL" && got.failing && Object.keys(libraries(source)).length === 0) {
+      const last = (await tanny(exe, ["check", "--plain", "--replay", "-m", got.model, "--timeout", "15", file], 60)).stdout.trim().split("\n").pop();
+      if (!last.startsWith("reproduced")) return [`${got.model}: ${node}, Tanny's call ${got.failing} in ${got.trace}: ${last}`, said];
+    }
     if (want === "PASS" && graph.states.length > 1) {
       const bad = await validated(exe, file, found.find((m) => m.name === got.model), graph, rng);
       if (bad) return [`${got.model}: ${bad}`, "trace"];

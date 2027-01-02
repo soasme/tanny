@@ -3,11 +3,32 @@
 ## Unreleased
 
 - `tanny check --plain` reads a TSX button and its `useState` setter, maps the click and its captured values to [React.tla](https://github.com/soasme/React.tla), and says the count one click commits in React 18.3.1 and 19.3.1 (`setCount(count + 1)` twice commits 1, two updaters commit 2); it refuses any other React version and any code it does not read ([#82](https://github.com/soasme/tanny/issues/82)).
+
+## 0.17.0
+
+- `tanny check --plain --replay` runs a TypeScript module with node and shows the same report as for Python: each call, the values it changes, and `reproduced` only where the same exception type is thrown on the same line ([#33](https://github.com/soasme/tanny/issues/33)).
+- `tanny check --replay` runs a failed property of a loop: the calls up to the loop, then the loop once, and says which state repeats ([#33](https://github.com/soasme/tanny/issues/33)).
 - `tanny check --plain` reads a call into a third-party function as any value of its result's type, when a stub or its declared types give the result and the call changes nothing, and refuses one whose effect is unknown, in Python and TypeScript ([#82](https://github.com/soasme/tanny/issues/82)).
 - Refuse `fair` and `strong_fair` (`weak_fairness` and `strong_fairness` in Temporal Typing) of an action that calls a library function or a function by its contract: fairness would force a value the function need never return, and a liveness property passed wrongly.
 - `tanny check --plain` refuses a TypeScript collection bound to a second name, as `const held = base`, unless it is a copy (`[...xs]`, `new Map(m)`, `structuredClone(xs)`), and keeps the last value of a Map key written twice.
 - `tanny check --plain` ends the trace of a failing assertion or runtime error in the call that fails, shows only the values each step changes, and `--replay` runs the original program, with no `--plain`, and says `reproduced` only where it fails with the exception and on the line the trace has ([#33](https://github.com/soasme/tanny/issues/33)).
 - `tanny check` reads each Python file as it is: one that imports Temporal Typing is checked as written, any other is extracted and checked, with `(extracted)` in its verdict lines; a directory skips files with nothing to check and says how many. `--plain` changes nothing for Python, and still asks for a TypeScript module to be read as code.
+- Manyan stays pinned to 0.35.2, as in 0.16.0.
+
+Release checks (local run, Linux):
+
+- `make check`: 509/509 verdicts as expected; 272 regression cases, 5751
+  matrix cases, 1581 shared-value cases, 300 random specifications, 66
+  front-end files, and 216 plain models with 1500 random modules agree with
+  Python, 0 differ; 57 TypeScript plain models with 100 random modules, 0
+  differ; 23/23 planted bugs found in the TLA+ models.
+- `make fuzz RUNS=10000 SEED=31347`: 10000 random specifications, 0 differ
+  (0 skipped); 10000 mutants, no crash or internal error (143 had no verdict
+  in time and ended with `--simulate`); 216 plain models and 10000 random
+  modules, 0 differ.
+- `make coverage`: 89.61% of regions (floor 89%).
+- `make tla-oracle`: Manyan and TLC agree on MCByContract (128 states),
+  MCLowering (70545) and MCPy (7289); 23/23 planted bugs found.
 
 ## 0.16.0
 
