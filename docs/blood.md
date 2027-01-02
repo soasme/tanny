@@ -7,7 +7,8 @@ maintainer says so. The program is not run, and Tanny does not parse Blood:
 Blood's own compiler reads it, and Tanny reads what the compiler says.
 
 It needs a Blood compiler, release 0.0.26 (`blood` on `PATH`, or the command in
-`TANNY_BLOOD`). Tanny asks it three things, each in a copy of the package in a
+`TANNY_BLOOD`), and refuses any other release, whose IR and printed types may mean
+something else. Blood is pre-alpha and changes without notice. Tanny asks it three things, each in a copy of the package in a
 temporary directory:
 
 - `blood map` and `blood show`: the signatures of the functions, and the text the
