@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tanny.julin.ai/schemas/mutate.v1.json",
+  "title": "Tanny Mutate Report (v1)",
+  "description": "Structured JSON output of `tanny mutate --json` and the `mutate` MCP tool.",
+  "type": "object",
+  "required": ["schema_version", "models", "unread"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "description": "Schema version. Additive fields may be introduced within v1; breaking changes increment this integer."
+    },
+    "models": {
+      "type": "array",
+      "description": "One entry per Temporal Typing Model in the path, in the order `tanny check` checks them.",
+      "items": { "$ref": "#/$defs/model" }
+    },
+    "unread": {
+      "type": "array",
+      "description": "Errors outside every model (for example, a file that failed to parse), formatted as `<path>:<line>:<col>: <code> <message>`.",
+      "items": { "type": "string" }
+    }
+  },
+  "$defs": {
+    "model": {
+      "type": "object",
+      "required": ["file", "model", "verdict", "check", "killed", "survived", "invalid", "timeout", "never_run", "unsampled", "mutants"],
+      "additionalProperties": false,
+      "properties": {
+        "file": { "type": "string", "description": "Path to the file declaring the model: Python, or the source file a Temporal IR document names." },
+        "model": { "type": "string", "description": "Variable name of the Model declaration." },
+        "verdict": {
+          "type": "string",
+          "enum": ["PASS", "FAIL", "ERROR"],
+          "description": "The model's own verdict, as `tanny check` gives it. Only a PASS is mutated: otherwise every count is 0 and `mutants` is empty."
+        },
+        "check": { "type": "string", "description": "The model's own check, as `tanny check` prints it." },
+        "killed": { "type": "integer", "minimum": 0, "description": "Mutants the check fails." },
+        "survived": { "type": "integer", "minimum": 0, "description": "Mutants the check still passes." },
+        "invalid": { "type": "integer", "minimum": 0, "description": "Mutants the check gives an ERROR: not counted." },
+        "timeout": { "type": "integer", "minimum": 0, "description": "Mutants stopped past their time limit: ten times the model's own check, and two seconds." },
+        "never_run": { "type": "integer", "minimum": 0, "description": "Mutants on a line no reachable state runs, or in an action none takes: not checked, as they pass as the model does." },
+        "unsampled": { "type": "integer", "minimum": 0, "description": "Mutants `--max` left unchecked." },
+        "mutants": {
+          "type": "array",
+          "description": "Each mutant checked or on a never-run line, in the order of the source.",
+          "items": { "$ref": "#/$defs/mutant" }
+        }
+      }
+    },
+    "mutant": {
+      "type": "object",
+      "required": ["file", "line", "action", "operator", "before", "after", "outcome", "kind", "name", "detail"],
+      "additionalProperties": false,
+      "properties": {
+        "file": { "type": "string", "description": "Path to the file the mutated body is in, as `file` is." },
+        "line": { "type": "integer", "minimum": 1, "description": "The line of what the mutant changes; of a Temporal IR document, the nearest line it gives, most often the action's." },
+        "action": { "type": "string", "description": "The action, or the function, whose body is mutated: the contract's, one an action calls, or one taken by contract." },
+        "operator": {
+          "type": "string",
+          "enum": ["integer", "arithmetic", "comparison", "boolean", "condition", "delete", "return"],
+          "description": "The mutation: an integer literal one more or one less; `+` and `-` (also `+=` and `-=`) swapped; `<` and `<=`, `>` and `>=`, `==` and `!=` swapped; `and` and `or` swapped; an `if` or `elif` condition negated; a statement replaced by `pass`; a returned value replaced by another of its type."
+        },
+        "before": { "type": "string", "description": "The source changed, on one line (its first, with ` …`, if it spans more)." },
+        "after": { "type": "string", "description": "The same source, mutated." },
+        "outcome": {
+          "type": "string",
+          "enum": ["killed", "survived", "invalid", "timeout", "never-run"],
+          "description": "`killed`: the check FAILs. `survived`: it PASSes. `invalid`: it gives an ERROR. `timeout`: it ran past its limit. `never-run`: not checked, as no reachable state runs it."
+        },
+        "kind": {
+          "type": ["string", "null"],
+          "description": "The FAIL's kind of a killed mutant (`invariant`, `conformance`, `ensures`, ...), the ERROR's code of an invalid one, or null."
+        },
+        "name": { "type": ["string", "null"], "description": "The clause, action or function that killed the mutant, or null." },
+        "detail": { "type": "string", "description": "The mutant's check: its verdict's detail, or why it was stopped." },
+        "warns": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "A survivor's warnings the model's PASS does not have, as `never taken: pop`: the mutant passes by not doing something. Absent when there are none."
+        }
+      }
+    }
+  }
+}

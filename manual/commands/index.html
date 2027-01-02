@@ -1,0 +1,1222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Commands — Tanny</title>
+<meta name="description" content="tanny check, translate, mutate and the other commands: their arguments, options and examples, for Python and TypeScript.">
+<link rel="canonical" href="https://tanny.julin.ai/manual/commands/">
+<link rel="icon" type="image/svg+xml" href="../../assets/logo.svg">
+<link rel="apple-touch-icon" sizes="180x180" href="../../assets/apple-touch-icon.png">
+<link rel="manifest" href="../../manifest.webmanifest">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141413" media="(prefers-color-scheme: dark)">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Tanny">
+<meta property="og:title" content="Commands — Tanny">
+<meta property="og:description" content="tanny check, translate, mutate and the other commands: their arguments, options and examples, for Python and TypeScript.">
+<meta property="og:url" content="https://tanny.julin.ai/manual/commands/">
+<meta property="og:image" content="https://tanny.julin.ai/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Tanny: A static model checker for Python and TypeScript specifications written with Temporal Typing.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Commands — Tanny">
+<meta name="twitter:description" content="tanny check, translate, mutate and the other commands: their arguments, options and examples, for Python and TypeScript.">
+<meta name="twitter:image" content="https://tanny.julin.ai/assets/og.png">
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "TechArticle", "headline": "Commands", "description": "tanny check, translate, mutate and the other commands: their arguments, options and examples, for Python and TypeScript.", "url": "https://tanny.julin.ai/manual/commands/", "image": "https://tanny.julin.ai/assets/og.png", "author": {"@type": "Person", "name": "Ju Lin"}, "publisher": {"@type": "Organization", "name": "Tanny", "url": "https://tanny.julin.ai/"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://tanny.julin.ai/"}, {"@type": "ListItem", "position": 2, "name": "Manual"}, {"@type": "ListItem", "position": 3, "name": "Commands", "item": "https://tanny.julin.ai/manual/commands/"}]}]}</script>
+<script>(function(){try{var t=localStorage.getItem("docs-theme");if(t)document.documentElement.setAttribute("data-theme",t);}catch(_){}})();</script>
+<link rel="stylesheet" href="../../assets/docs.css">
+</head>
+<body data-root="../../">
+<header class="site-header">
+  <div class="header-inner">
+    <div class="header-left">
+      <button class="menu-toggle" id="menu-toggle" type="button" aria-label="Menu">&#9776;</button>
+      <a class="brand" href="../../index.html"><svg class="brand-mark" viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true">
+  <rect x="3" y="3" width="18" height="18" rx="2" stroke="currentColor" stroke-width="2"/>
+  <path d="M8.5 6.5v11M8.5 10h7M8.5 14h7" stroke="var(--accent)" stroke-width="1.9"/>
+</svg><span>Tanny</span><span class="version-tag">0.17.0</span></a>
+      <nav class="top-nav" aria-label="Primary navigation">
+        <a href="../../index.html">Get Started</a><a href="../../manual/commands/index.html" class="active">Manual</a><a href="../../internals/architecture/index.html">Internals</a><a href="https://temporal-typing.julin.ai/tour/welcome/1.html">Tour</a><span class="nav-sep" aria-hidden="true"></span><a class="eco-link" href="https://temporal-typing.julin.ai/">Temporal Typing &nearr;</a><a class="eco-link" href="https://manyan.julin.ai/">Manyan &nearr;</a>
+      </nav>
+    </div>
+    <div class="header-right">
+      <button class="search-trigger" id="search-trigger" type="button"><span>Search</span><kbd>&#8984;K</kbd></button>
+      <button class="icon-btn" id="theme-toggle" type="button" title="Toggle theme" aria-label="Toggle theme">&#9790;</button>
+      <a class="icon-btn" href="https://github.com/soasme/tanny" target="_blank" rel="noopener" title="GitHub" aria-label="GitHub"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+  <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55v-1.94c-3.2.7-3.87-1.54-3.87-1.54-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.23-1.28-5.23-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.62 1.58.23 2.75.11 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.38-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.66.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/>
+</svg></a>
+    </div>
+  </div>
+</header>
+
+<div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+<div class="layout">
+  <nav class="sidebar" id="sidebar" aria-label="Documentation sidebar">
+    <div class="nav-group"><div class="nav-group-title">Get Started</div><ul class="nav-list"><li><a href="../../index.html">Tanny</a></li><li><a href="../../get-started/why/index.html">Why Tanny?</a></li><li><a href="../../get-started/install/index.html">Installation</a></li><li><a href="../../get-started/quickstart/index.html">Quick Start</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Manual</div><ul class="nav-list"><li><a href="../../manual/commands/index.html" class="active">Commands</a></li><li><a href="../../manual/discovery/index.html">Files &amp; Imports</a></li><li><a href="../../manual/verdicts/index.html">Verdicts</a></li><li><a href="../../manual/diagnostics/index.html">Diagnostics</a></li><li><a href="../../manual/json/index.html">JSON Output</a></li><li><a href="../../manual/exit-codes/index.html">Exit Codes</a></li><li><a href="../../manual/ci/index.html">CI Integration</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Internals</div><ul class="nav-list"><li><a href="../../internals/architecture/index.html">Architecture</a></li><li><a href="../../internals/testing/index.html">Testing</a></li><li><a href="../../internals/trust/index.html">What a PASS Trusts</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Reference</div><ul class="nav-list"><li><a href="../../benchmarks/index.html">Benchmarks</a></li><li><a href="../../roadmap/index.html">Roadmap</a></li><li><a href="../../changelog/index.html">Changelog</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Interactive</div><ul class="nav-list"><li><a href="https://temporal-typing.julin.ai/tour/welcome/1.html">A Tour of Temporal Typing &nearr;</a></li></ul></div>
+<div class="nav-group"><div class="nav-group-title">Ecosystem</div><ul class="nav-list"><li><a href="https://temporal-typing.julin.ai/">Temporal Typing &nearr;</a></li><li><a href="../../index.html" class="active">Tanny</a></li><li><a href="https://manyan.julin.ai/">Manyan &nearr;</a></li></ul></div>
+  </nav>
+
+  <main class="content-col">
+    <article class="content-inner">
+      <div class="breadcrumbs">Manual</div>
+      <h1>Commands</h1>
+      <div class="code-wrap" data-lang="text"><div class="code-head"><span class="code-label" data-plain>text</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>tanny &lt;COMMAND&gt;
+
+Commands:
+  check      Check every model in the files and directories given
+  translate  Print the TLA+ a model is checked as
+  mcp        Run a Model Context Protocol (MCP) server over stdio
+  diff       Name what a check --json report checks less than an earlier one
+  skill      Print the agent skill for this version: SKILL.md, or a file it links to
+  mutate     [experimental] Plant small bugs in action bodies and name each the specification still passes
+  lsp        [experimental] Run a Language Server Protocol (LSP) server over stdio: each Python file&#x27;s diagnostics as it is edited
+  help       Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help     Print help
+  -V, --version  Print version
+
+Exit status: 0 when nothing is found, 1 when something is (a FAIL, a mutant that
+survives, a check weakened), 2 when Tanny cannot do what it was asked (an
+ERROR, a file it cannot read, arguments that are wrong). Each command&#x27;s
+--help names its own.
+</code></pre></div>
+<p>Commands and flags marked <code>[experimental]</code> may change in any release: see
+<a href="../../manual.md#stability">Stability</a>. Each command's exit codes are in <a href="../../manual/exit-codes/">Exit Codes</a>.</p>
+<h2 id="python-and-typescript">Python and TypeScript<a class="anchor" href="#python-and-typescript" aria-label="Link to Python and TypeScript">#</a></h2>
+<p>Python is read from source with Ruff's parser. TypeScript is read by Temporal Typing's TypeScript front-end, which writes a Temporal IR document that Tanny checks: see <a href="#tanny-check"><code>tanny check</code></a>. The commands and flags that differ:</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>Python</th>
+<th>TypeScript</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>check</code>: verdicts, <code>--json</code>, <code>--quiet</code>, <code>--model</code>, <code>--workers</code>, <code>--simulate</code>, <code>--itf</code>, <code>--strict</code>, <code>--trace</code>, <code>--timeout</code>, <code>--memory</code></td>
+<td>yes</td>
+<td>yes</td>
+</tr>
+<tr>
+<td><code>check --inductive</code></td>
+<td>yes</td>
+<td>no: <code>ERROR unsupported</code>, as a model of a document gives domains by parameter, not by type</td>
+</tr>
+<tr>
+<td><code>check</code> of code without Temporal Typing</td>
+<td>yes: each file is read as it is</td>
+<td>yes, with <code>--plain</code>: <a href="../../plain.md#typescript">what it reads</a></td>
+</tr>
+<tr>
+<td><code>check --root</code>, <code>root</code> of <code>[tool.tanny]</code></td>
+<td>yes</td>
+<td>no: TypeScript's compiler finds imports</td>
+</tr>
+<tr>
+<td><code>translate</code>, <code>translate --json</code></td>
+<td>yes</td>
+<td>yes</td>
+</tr>
+<tr>
+<td><code>mutate</code> of a file</td>
+<td>yes</td>
+<td>yes</td>
+</tr>
+<tr>
+<td><code>mutate</code> of a directory, the MCP <code>mutate</code> tool</td>
+<td>yes</td>
+<td>no: a directory of TypeScript files mutates nothing</td>
+</tr>
+<tr>
+<td><code>diff</code> of two <code>check --json</code> reports</td>
+<td>yes</td>
+<td>yes</td>
+</tr>
+<tr>
+<td><code>never-run</code> lines and <code>checked.unreached</code></td>
+<td>yes</td>
+<td>no: a statement of a document has no line of its own</td>
+</tr>
+<tr>
+<td>diagnostics from <code>tanny lsp</code></td>
+<td>yes</td>
+<td>no</td>
+</tr>
+<tr>
+<td><code>javascript/</code>, Tanny in WebAssembly</td>
+<td>yes</td>
+<td>no</td>
+</tr>
+</tbody>
+</table>
+<p>Every other field and exit code is the same.</p>
+<h2 id="tanny-check"><code>tanny check</code><a class="anchor" href="#tanny-check" aria-label="Link to tanny check">#</a></h2>
+<p>Check every <code>Model(...)</code> found in the supplied Python files and directories, TypeScript files and directories, and Temporal IR documents (<code>.json</code>). Tanny reads a <code>.ts</code> file with Temporal Typing's TypeScript front-end, which type-checks it with TypeScript's compiler and writes it as a Temporal IR document. Tanny runs the command <code>TANNY_TYPESCRIPT</code> names; without it, the <code>node_modules/.bin/temporal-typing</code> in the nearest directory above the file that has one, else the <code>temporal-typing</code> command on <code>PATH</code>. That command is the project's own code, as its <code>npm</code> dependencies are: check a TypeScript file only in a checkout you would run <code>npm install</code> in. A directory gives its Python files, and its TypeScript files that import from <code>temporal-typing</code>; hidden directories and <code>node_modules</code> are not searched.</p>
+<p>Save Temporal Typing's hour clock in a project that has run <code>npm install temporal-typing</code> (for TypeScript), and check it:</p>
+<div class="code-tabs"><div class="code-wrap" data-lang="python"><div class="code-head"><span class="code-label">specs/hour_clock.py</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code><span class="tok-kw">from</span> dataclasses <span class="tok-kw">import</span> <span class="tok-bi">dataclass</span>
+<span class="tok-kw">from</span> typing <span class="tok-kw">import</span> <span class="tok-bi">Annotated</span>
+
+<span class="tok-kw">from</span> temporal_typing <span class="tok-kw">import</span> <span class="tok-tt">Action</span>, <span class="tok-tt">Init</span>, <span class="tok-tt">Invariant</span>, <span class="tok-tt">Model</span>, <span class="tok-tt">State</span>, <span class="tok-tt">prime</span>, <span class="tok-tt">spec</span>
+
+
+<span class="tok-dec">@spec</span>(
+    init=<span class="tok-tt">Init</span>(<span class="tok-kw">lambda</span> s: s.hr <span class="tok-kw">in</span> <span class="tok-bi">range</span>(<span class="tok-num">1</span>, <span class="tok-num">13</span>)),
+    type_ok=<span class="tok-tt">Invariant</span>(<span class="tok-kw">lambda</span> s: s.hr <span class="tok-kw">in</span> <span class="tok-bi">range</span>(<span class="tok-num">1</span>, <span class="tok-num">13</span>)),
+)
+<span class="tok-dec">@dataclass</span>
+<span class="tok-kw">class</span> HourClock:
+    hr: <span class="tok-tt">State</span>[<span class="tok-bi">int</span>]
+
+    <span class="tok-kw">def</span> tick(self) -&gt; <span class="tok-bi">Annotated</span>[<span class="tok-kw">None</span>, <span class="tok-tt">Action</span>(<span class="tok-kw">lambda</span> s: <span class="tok-tt">prime</span>(s.hr) == (s.hr + <span class="tok-num">1</span> <span class="tok-kw">if</span> s.hr != <span class="tok-num">12</span> <span class="tok-kw">else</span> <span class="tok-num">1</span>))]:
+        self.hr = self.hr + <span class="tok-num">1</span> <span class="tok-kw">if</span> self.hr != <span class="tok-num">12</span> <span class="tok-kw">else</span> <span class="tok-num">1</span>
+
+
+hour_clock_model = <span class="tok-tt">Model</span>(HourClock)</code></pre><pre class="code-pre code-run"><code><span class="code-cmd">$ tanny check specs/hour_clock.py</span>
+PASS specs/hour_clock.py::hour_clock_model  12 states</code></pre></div><div class="code-wrap" data-lang="ts"><div class="code-head"><span class="code-label">specs/hour_clock.ts</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code><span class="tok-kw">import</span> { <span class="tok-tt">action</span>, <span class="tok-tt">init</span>, <span class="tok-tt">invariant</span>, <span class="tok-tt">Model</span>, <span class="tok-tt">prime</span>, <span class="tok-tt">range</span>, <span class="tok-tt">spec</span>, <span class="tok-kw">type</span> <span class="tok-tt">State</span> } <span class="tok-kw">from</span> <span class="tok-str">&quot;temporal-typing&quot;</span>;
+
+<span class="tok-dec">@spec</span>({
+  <span class="tok-tt">init</span>: <span class="tok-tt">init</span>((s: HourClock) =&gt; <span class="tok-tt">range</span>(<span class="tok-num">1</span>, <span class="tok-num">13</span>).includes(s.hr)),
+  typeOk: <span class="tok-tt">invariant</span>((s: HourClock) =&gt; <span class="tok-num">1</span> &lt;= s.hr &amp;&amp; s.hr &lt;= <span class="tok-num">12</span>),
+})
+<span class="tok-kw">export</span> <span class="tok-kw">class</span> HourClock {
+  hr!: <span class="tok-tt">State</span>&lt;<span class="tok-bi">number</span>&gt;;
+
+  <span class="tok-dec">@action</span>((s: HourClock) =&gt; <span class="tok-tt">prime</span>(s.hr) === (s.hr !== <span class="tok-num">12</span> ? s.hr + <span class="tok-num">1</span> : <span class="tok-num">1</span>))
+  tick(): <span class="tok-kw">void</span> {
+    <span class="tok-kw">this</span>.hr = <span class="tok-kw">this</span>.hr !== <span class="tok-num">12</span> ? <span class="tok-kw">this</span>.hr + <span class="tok-num">1</span> : <span class="tok-num">1</span>;
+  }
+}
+
+<span class="tok-kw">export</span> <span class="tok-kw">const</span> hourClockModel = <span class="tok-kw">new</span> <span class="tok-tt">Model</span>(HourClock);</code></pre><pre class="code-pre code-run"><code><span class="code-cmd">$ tanny check specs/hour_clock.ts</span>
+PASS specs/hour_clock.ts::hourClockModel  12 states</code></pre></div></div>
+<p>The command line:</p>
+<div class="code-wrap" data-lang="bash"><div class="code-head"><span class="code-label" data-plain>bash</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>tanny check [OPTIONS] &lt;PATHS&gt;...
+</code></pre></div>
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>Default</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>&lt;PATHS&gt;...</code></td>
+<td><code>paths</code> of <a href="../../manual.md#configuration"><code>[tool.tanny]</code></a>, else required</td>
+<td>One or more Python or TypeScript files or directories to scan, or Temporal IR documents.</td>
+</tr>
+<tr>
+<td><code>--root &lt;DIR&gt;</code></td>
+<td><code>root</code> of <a href="../../manual.md#configuration"><code>[tool.tanny]</code></a>, else none</td>
+<td>Python only. Directory searched for absolute imports before each file's own package root. Repeat to pass multiple roots; searched in the order given.</td>
+</tr>
+<tr>
+<td><code>-m, --model &lt;NAME&gt;</code></td>
+<td><em>(all models)</em></td>
+<td>Check only models whose variable name equals <code>&lt;NAME&gt;</code>. Repeat to select multiple models.</td>
+</tr>
+<tr>
+<td><code>--json</code></td>
+<td><code>false</code></td>
+<td>Print verdicts and top-level diagnostics as JSON to stdout instead of human-readable text.</td>
+</tr>
+<tr>
+<td><code>-q, --quiet</code></td>
+<td><code>false</code></td>
+<td>Suppress <code>PASS</code> lines in human-readable text output (no effect with <code>--json</code>).</td>
+</tr>
+<tr>
+<td><code>--workers &lt;N&gt;</code></td>
+<td><code>workers</code> of <a href="../../manual.md#configuration"><code>[tool.tanny]</code></a>, else <code>1</code></td>
+<td>Number of worker processes expanding states in each check.</td>
+</tr>
+<tr>
+<td><code>--itf &lt;DIR&gt;</code></td>
+<td><em>(none)</em></td>
+<td>Also write each <code>FAIL</code>'s trace to <code>DIR</code> in ITF: see <a href="#itf-traces">ITF traces</a>.</td>
+</tr>
+<tr>
+<td><code>--simulate &lt;BEHAVIORS&gt;</code></td>
+<td><em>(off)</em></td>
+<td>Check this many random behaviors instead of every state: see <a href="#simulation">Simulation</a>.</td>
+</tr>
+<tr>
+<td><code>--depth &lt;STEPS&gt;</code></td>
+<td><code>100</code></td>
+<td>With <code>--simulate</code>, the steps in each behavior.</td>
+</tr>
+<tr>
+<td><code>--seed &lt;SEED&gt;</code></td>
+<td><em>(random)</em></td>
+<td>With <code>--simulate</code>, the seed the behaviors are chosen by. The verdict names the seed used, so a run can be repeated.</td>
+</tr>
+<tr>
+<td><code>--trace &lt;FILE&gt;</code></td>
+<td><em>(none)</em></td>
+<td>Experimental. Check that a trace of the implementation, its states in <code>FILE</code>, is a behavior of each model, instead of checking the model: see <a href="#trace-validation">Trace validation</a>. Not with <code>--simulate</code>.</td>
+</tr>
+<tr>
+<td><code>--strict</code></td>
+<td><code>strict</code> of <a href="../../manual.md#configuration"><code>[tool.tanny]</code></a>, else <code>false</code></td>
+<td>Where TLC's answer is not TLA⁺'s, check with TLA⁺'s: see <a href="#strict-answers">Strict answers</a>.</td>
+</tr>
+<tr>
+<td><code>--inductive</code></td>
+<td><code>false</code></td>
+<td>Experimental. Check that the invariants are inductive within the model's domains, instead of checking the reachable states: see <a href="#inductive-invariants">Inductive invariants</a>. Not with <code>--simulate</code> or <code>--trace</code>.</td>
+</tr>
+<tr>
+<td><code>--timeout &lt;SECONDS&gt;</code></td>
+<td><em>(none)</em></td>
+<td>Experimental. Stop each run of the checker after this many seconds: see <a href="#time-and-memory-limits">Time and memory limits</a>.</td>
+</tr>
+<tr>
+<td><code>--memory &lt;SIZE&gt;</code></td>
+<td><em>(none)</em></td>
+<td>Experimental. Stop each run of the checker when it holds this much memory, as <code>500M</code> or <code>2G</code>: see <a href="#time-and-memory-limits">Time and memory limits</a>.</td>
+</tr>
+</tbody>
+</table>
+<p>Examples:</p>
+<div class="code-wrap" data-lang="bash"><div class="code-head"><span class="code-label" data-plain>bash</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code><span class="tok-cmt"># Check an entire directory of specifications</span>
+tanny check examples/
+
+<span class="tok-cmt"># Resolve imports from src/ while checking specs under tests/specs/</span>
+tanny check --root src/ tests/specs/
+
+<span class="tok-cmt"># Check two specific models quietly with 4 workers</span>
+tanny check -q --workers 4 -m spec_model -m impl_model examples/die_hard.py
+
+<span class="tok-cmt"># Produce JSON for downstream tooling</span>
+tanny check --json examples/
+
+<span class="tok-cmt"># A model too large to check whole: 10000 random behaviors of 50 steps</span>
+tanny check --simulate 10000 --depth 50 examples/two_phase_commit.py
+
+<span class="tok-cmt"># Whether the states the implementation logged are a behavior of the model</span>
+tanny check -m impl_model --trace run.ndjson examples/die_hard.py
+
+<span class="tok-cmt"># Whether the invariants are inductive within the model&#x27;s domains (Python only)</span>
+tanny check --inductive examples/mutex.py
+
+<span class="tok-cmt"># Integers past 2**31 - 1, as TLA⁺ has them</span>
+tanny check --strict tests/regress/strict.py
+
+<span class="tok-cmt"># TypeScript: a file, with the options above; a directory gives its .ts files too</span>
+tanny check -m implModel --workers 4 specs/die_hard.ts
+tanny check --simulate 10000 --depth 50 specs/
+</code></pre></div>
+<p>A <code>FAIL</code> prints the trace that reaches the violation, in the file's language and names (these are Temporal Typing's <code>examples/die_hard.py</code> and <code>typescript/examples/die_hard.ts</code>):</p>
+<div class="code-tabs"><div class="code-wrap" data-lang="python"><div class="code-head"><span class="code-label">specs/die_hard.py</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code><span class="tok-kw">from</span> dataclasses <span class="tok-kw">import</span> <span class="tok-bi">dataclass</span>
+<span class="tok-kw">from</span> typing <span class="tok-kw">import</span> <span class="tok-bi">Annotated</span>, <span class="tok-bi">Protocol</span>
+
+<span class="tok-kw">from</span> temporal_typing <span class="tok-kw">import</span> <span class="tok-tt">Action</span>, <span class="tok-tt">Init</span>, <span class="tok-tt">Invariant</span>, <span class="tok-tt">Model</span>, <span class="tok-tt">State</span>, <span class="tok-tt">prime</span>, <span class="tok-tt">spec</span>
+
+
+<span class="tok-dec">@spec</span>(
+    init=<span class="tok-tt">Init</span>(<span class="tok-kw">lambda</span> s: s.small == <span class="tok-num">0</span> <span class="tok-kw">and</span> s.big == <span class="tok-num">0</span>),
+    type_ok=<span class="tok-tt">Invariant</span>(<span class="tok-kw">lambda</span> s: <span class="tok-num">0</span> &lt;= s.small &lt;= <span class="tok-num">3</span> <span class="tok-kw">and</span> <span class="tok-num">0</span> &lt;= s.big &lt;= <span class="tok-num">5</span>),
+    not_solved=<span class="tok-tt">Invariant</span>(<span class="tok-kw">lambda</span> s: s.big != <span class="tok-num">4</span>),
+)
+<span class="tok-kw">class</span> DieHardSpec(<span class="tok-bi">Protocol</span>):
+    small: <span class="tok-tt">State</span>[<span class="tok-bi">int</span>]
+    big: <span class="tok-tt">State</span>[<span class="tok-bi">int</span>]
+
+    <span class="tok-kw">def</span> fill_small(self) -&gt; <span class="tok-bi">Annotated</span>[<span class="tok-kw">None</span>, <span class="tok-tt">Action</span>(<span class="tok-kw">lambda</span> s: <span class="tok-tt">prime</span>(s.small) == <span class="tok-num">3</span>)]: ...
+
+    <span class="tok-kw">def</span> fill_big(self) -&gt; <span class="tok-bi">Annotated</span>[<span class="tok-kw">None</span>, <span class="tok-tt">Action</span>(<span class="tok-kw">lambda</span> s: <span class="tok-tt">prime</span>(s.big) == <span class="tok-num">5</span>)]: ...
+
+    <span class="tok-kw">def</span> empty_small(self) -&gt; <span class="tok-bi">Annotated</span>[<span class="tok-kw">None</span>, <span class="tok-tt">Action</span>(<span class="tok-kw">lambda</span> s: <span class="tok-tt">prime</span>(s.small) == <span class="tok-num">0</span>)]: ...
+
+    <span class="tok-kw">def</span> empty_big(self) -&gt; <span class="tok-bi">Annotated</span>[<span class="tok-kw">None</span>, <span class="tok-tt">Action</span>(<span class="tok-kw">lambda</span> s: <span class="tok-tt">prime</span>(s.big) == <span class="tok-num">0</span>)]: ...
+
+    <span class="tok-kw">def</span> pour_small_to_big(
+        self,
+    ) -&gt; <span class="tok-bi">Annotated</span>[
+        <span class="tok-kw">None</span>,
+        <span class="tok-tt">Action</span>(<span class="tok-kw">lambda</span> s: <span class="tok-tt">prime</span>(s.small) == s.small - <span class="tok-bi">min</span>(s.small, <span class="tok-num">5</span> - s.big) <span class="tok-kw">and</span> <span class="tok-tt">prime</span>(s.big) == s.big + <span class="tok-bi">min</span>(s.small, <span class="tok-num">5</span> - s.big)),
+    ]: ...
+
+    <span class="tok-kw">def</span> pour_big_to_small(
+        self,
+    ) -&gt; <span class="tok-bi">Annotated</span>[
+        <span class="tok-kw">None</span>,
+        <span class="tok-tt">Action</span>(<span class="tok-kw">lambda</span> s: <span class="tok-tt">prime</span>(s.big) == s.big - <span class="tok-bi">min</span>(s.big, <span class="tok-num">3</span> - s.small) <span class="tok-kw">and</span> <span class="tok-tt">prime</span>(s.small) == s.small + <span class="tok-bi">min</span>(s.big, <span class="tok-num">3</span> - s.small)),
+    ]: ...
+
+
+<span class="tok-dec">@spec</span>(
+    type_ok=<span class="tok-tt">Invariant</span>(<span class="tok-kw">lambda</span> s: <span class="tok-num">0</span> &lt;= s.small &lt;= <span class="tok-num">3</span> <span class="tok-kw">and</span> <span class="tok-num">0</span> &lt;= s.big &lt;= <span class="tok-num">5</span>),
+    not_solved=<span class="tok-tt">Invariant</span>(<span class="tok-kw">lambda</span> s: s.big != <span class="tok-num">4</span>),
+)
+<span class="tok-dec">@dataclass</span>
+<span class="tok-kw">class</span> DieHard:
+    small: <span class="tok-tt">State</span>[<span class="tok-bi">int</span>] = <span class="tok-num">0</span>
+    big: <span class="tok-tt">State</span>[<span class="tok-bi">int</span>] = <span class="tok-num">0</span>
+
+    <span class="tok-kw">def</span> fill_small(self) -&gt; <span class="tok-bi">Annotated</span>[<span class="tok-kw">None</span>, <span class="tok-tt">Action</span>()]:
+        self.small = <span class="tok-num">3</span>
+
+    <span class="tok-kw">def</span> fill_big(self) -&gt; <span class="tok-bi">Annotated</span>[<span class="tok-kw">None</span>, <span class="tok-tt">Action</span>()]:
+        self.big = <span class="tok-num">5</span>
+
+    <span class="tok-kw">def</span> empty_small(self) -&gt; <span class="tok-bi">Annotated</span>[<span class="tok-kw">None</span>, <span class="tok-tt">Action</span>()]:
+        self.small = <span class="tok-num">0</span>
+
+    <span class="tok-kw">def</span> empty_big(self) -&gt; <span class="tok-bi">Annotated</span>[<span class="tok-kw">None</span>, <span class="tok-tt">Action</span>()]:
+        self.big = <span class="tok-num">0</span>
+
+    <span class="tok-kw">def</span> pour_small_to_big(self) -&gt; <span class="tok-bi">Annotated</span>[<span class="tok-kw">None</span>, <span class="tok-tt">Action</span>()]:
+        poured = <span class="tok-bi">min</span>(self.small, <span class="tok-num">5</span> - self.big)
+        self.small -= poured
+        self.big += poured
+
+    <span class="tok-kw">def</span> pour_big_to_small(self) -&gt; <span class="tok-bi">Annotated</span>[<span class="tok-kw">None</span>, <span class="tok-tt">Action</span>()]:
+        poured = <span class="tok-bi">min</span>(self.big, <span class="tok-num">3</span> - self.small)
+        self.big -= poured
+        self.small += poured
+
+
+spec_model = <span class="tok-tt">Model</span>(DieHardSpec)
+impl_model = <span class="tok-tt">Model</span>(DieHard)</code></pre><pre class="code-pre code-run"><code><span class="code-cmd">$ tanny check -m impl_model specs/die_hard.py</span>
+FAIL specs/die_hard.py::impl_model  invariant not_solved at specs/die_hard.py:41
+    1. init: small=0, big=0
+    2. fill_big() at specs/die_hard.py:51: big=5
+    3. pour_big_to_small() at specs/die_hard.py:65: small=3, big=2
+    4. empty_small() at specs/die_hard.py:54: small=0
+    5. pour_big_to_small() at specs/die_hard.py:65: small=2, big=0
+    6. fill_big() at specs/die_hard.py:51: big=5
+    7. pour_big_to_small() at specs/die_hard.py:65: small=3, big=4</code></pre></div><div class="code-wrap" data-lang="ts"><div class="code-head"><span class="code-label">specs/die_hard.ts</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code><span class="tok-kw">import</span> { <span class="tok-tt">action</span>, <span class="tok-tt">init</span>, <span class="tok-tt">invariant</span>, <span class="tok-tt">Model</span>, <span class="tok-tt">prime</span>, <span class="tok-tt">spec</span>, <span class="tok-kw">type</span> <span class="tok-tt">State</span> } <span class="tok-kw">from</span> <span class="tok-str">&quot;temporal-typing&quot;</span>;
+
+<span class="tok-dec">@spec</span>({
+  <span class="tok-tt">init</span>: <span class="tok-tt">init</span>((s: DieHardSpec) =&gt; s.small === <span class="tok-num">0</span> &amp;&amp; s.big === <span class="tok-num">0</span>),
+  typeOk: <span class="tok-tt">invariant</span>((s: DieHardSpec) =&gt; <span class="tok-num">0</span> &lt;= s.small &amp;&amp; s.small &lt;= <span class="tok-num">3</span> &amp;&amp; <span class="tok-num">0</span> &lt;= s.big &amp;&amp; s.big &lt;= <span class="tok-num">5</span>),
+  notSolved: <span class="tok-tt">invariant</span>((s: DieHardSpec) =&gt; s.big !== <span class="tok-num">4</span>),
+})
+<span class="tok-kw">export</span> abstract <span class="tok-kw">class</span> DieHardSpec {
+  small!: <span class="tok-tt">State</span>&lt;<span class="tok-bi">number</span>&gt;;
+  big!: <span class="tok-tt">State</span>&lt;<span class="tok-bi">number</span>&gt;;
+
+  <span class="tok-dec">@action</span>((s: DieHardSpec) =&gt; <span class="tok-tt">prime</span>(s.small) === <span class="tok-num">3</span>)
+  fillSmall!: () =&gt; <span class="tok-kw">void</span>;
+
+  <span class="tok-dec">@action</span>((s: DieHardSpec) =&gt; <span class="tok-tt">prime</span>(s.big) === <span class="tok-num">5</span>)
+  fillBig!: () =&gt; <span class="tok-kw">void</span>;
+
+  <span class="tok-dec">@action</span>((s: DieHardSpec) =&gt; <span class="tok-tt">prime</span>(s.small) === <span class="tok-num">0</span>)
+  emptySmall!: () =&gt; <span class="tok-kw">void</span>;
+
+  <span class="tok-dec">@action</span>((s: DieHardSpec) =&gt; <span class="tok-tt">prime</span>(s.big) === <span class="tok-num">0</span>)
+  emptyBig!: () =&gt; <span class="tok-kw">void</span>;
+
+  <span class="tok-dec">@action</span>(
+    (s: DieHardSpec) =&gt;
+      <span class="tok-tt">prime</span>(s.small) === s.small - Math.min(s.small, <span class="tok-num">5</span> - s.big) &amp;&amp; <span class="tok-tt">prime</span>(s.big) === s.big + Math.min(s.small, <span class="tok-num">5</span> - s.big),
+  )
+  pourSmallToBig!: () =&gt; <span class="tok-kw">void</span>;
+
+  <span class="tok-dec">@action</span>(
+    (s: DieHardSpec) =&gt;
+      <span class="tok-tt">prime</span>(s.big) === s.big - Math.min(s.big, <span class="tok-num">3</span> - s.small) &amp;&amp; <span class="tok-tt">prime</span>(s.small) === s.small + Math.min(s.big, <span class="tok-num">3</span> - s.small),
+  )
+  pourBigToSmall!: () =&gt; <span class="tok-kw">void</span>;
+}
+
+<span class="tok-dec">@spec</span>({
+  typeOk: <span class="tok-tt">invariant</span>((s: DieHard) =&gt; <span class="tok-num">0</span> &lt;= s.small &amp;&amp; s.small &lt;= <span class="tok-num">3</span> &amp;&amp; <span class="tok-num">0</span> &lt;= s.big &amp;&amp; s.big &lt;= <span class="tok-num">5</span>),
+  notSolved: <span class="tok-tt">invariant</span>((s: DieHard) =&gt; s.big !== <span class="tok-num">4</span>),
+})
+<span class="tok-kw">export</span> <span class="tok-kw">class</span> DieHard {
+  small: <span class="tok-tt">State</span>&lt;<span class="tok-bi">number</span>&gt; = <span class="tok-num">0</span>;
+  big: <span class="tok-tt">State</span>&lt;<span class="tok-bi">number</span>&gt; = <span class="tok-num">0</span>;
+
+  <span class="tok-dec">@action</span>()
+  fillSmall(): <span class="tok-kw">void</span> {
+    <span class="tok-kw">this</span>.small = <span class="tok-num">3</span>;
+  }
+
+  <span class="tok-dec">@action</span>()
+  fillBig(): <span class="tok-kw">void</span> {
+    <span class="tok-kw">this</span>.big = <span class="tok-num">5</span>;
+  }
+
+  <span class="tok-dec">@action</span>()
+  emptySmall(): <span class="tok-kw">void</span> {
+    <span class="tok-kw">this</span>.small = <span class="tok-num">0</span>;
+  }
+
+  <span class="tok-dec">@action</span>()
+  emptyBig(): <span class="tok-kw">void</span> {
+    <span class="tok-kw">this</span>.big = <span class="tok-num">0</span>;
+  }
+
+  <span class="tok-dec">@action</span>()
+  pourSmallToBig(): <span class="tok-kw">void</span> {
+    <span class="tok-kw">const</span> poured = Math.min(<span class="tok-kw">this</span>.small, <span class="tok-num">5</span> - <span class="tok-kw">this</span>.big);
+    <span class="tok-kw">this</span>.small -= poured;
+    <span class="tok-kw">this</span>.big += poured;
+  }
+
+  <span class="tok-dec">@action</span>()
+  pourBigToSmall(): <span class="tok-kw">void</span> {
+    <span class="tok-kw">const</span> poured = Math.min(<span class="tok-kw">this</span>.big, <span class="tok-num">3</span> - <span class="tok-kw">this</span>.small);
+    <span class="tok-kw">this</span>.big -= poured;
+    <span class="tok-kw">this</span>.small += poured;
+  }
+}
+
+<span class="tok-kw">export</span> <span class="tok-kw">const</span> specModel = <span class="tok-kw">new</span> <span class="tok-tt">Model</span>(DieHardSpec);
+<span class="tok-kw">export</span> <span class="tok-kw">const</span> implModel = <span class="tok-kw">new</span> <span class="tok-tt">Model</span>(DieHard);</code></pre><pre class="code-pre code-run"><code><span class="code-cmd">$ tanny check -m implModel specs/die_hard.ts</span>
+FAIL specs/die_hard.ts::implModel  invariant notSolved at specs/die_hard.ts:39
+    1. init: small=0, big=0
+    2. fillBig() at specs/die_hard.ts:51: big=5
+    3. pourBigToSmall() at specs/die_hard.ts:73: small=3, big=2
+    4. emptySmall() at specs/die_hard.ts:56: small=0
+    5. pourBigToSmall() at specs/die_hard.ts:73: small=2, big=0
+    6. fillBig() at specs/die_hard.ts:51: big=5
+    7. pourBigToSmall() at specs/die_hard.ts:73: small=3, big=4</code></pre></div></div>
+<h3 id="strict-answers">Strict answers<a class="anchor" href="#strict-answers" aria-label="Link to Strict answers">#</a></h3>
+<p>Tanny checks with <a href="https://github.com/soasme/manyan">Manyan</a>, whose answers by default are those of TLC and SANY, so that a model means what it means to the TLA⁺ tools. Where TLC's answer is not what TLA⁺ defines, <code>--strict</code> asks for TLA⁺'s, as Manyan's reference semantics, <code>manyan-sem</code>, decides it: Manyan's manual lists each difference under "TLA⁺ or TLC: -strict". One that matters to a Python model is the size of an integer. TLC holds integers up to 2**31 - 1 and stops with an overflow error past it, which Tanny reports as <code>ERROR unsupported</code>; with <code>--strict</code>, integers go on to 480 bits, past which is the same error. This model's <code>n</code> starts two below TLC's largest integer and grows by one, and <code>--strict</code> checks it:</p>
+<div class="code-tabs"><div class="code-wrap" data-lang="python"><div class="code-head"><span class="code-label">specs/strict.py</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code><span class="tok-kw">from</span> dataclasses <span class="tok-kw">import</span> <span class="tok-bi">dataclass</span>
+<span class="tok-kw">from</span> typing <span class="tok-kw">import</span> <span class="tok-bi">Annotated</span>
+
+<span class="tok-kw">from</span> temporal_typing <span class="tok-kw">import</span> <span class="tok-tt">Action</span>, <span class="tok-tt">Invariant</span>, <span class="tok-tt">Model</span>, <span class="tok-tt">State</span>, <span class="tok-tt">spec</span>
+
+
+<span class="tok-dec">@spec</span>(positive=<span class="tok-tt">Invariant</span>(<span class="tok-kw">lambda</span> s: s.n &gt; <span class="tok-num">0</span>))
+<span class="tok-dec">@dataclass</span>
+<span class="tok-kw">class</span> Grower:
+    n: <span class="tok-tt">State</span>[<span class="tok-bi">int</span>] = <span class="tok-num">2</span>**<span class="tok-num">31</span> - <span class="tok-num">2</span>
+
+    <span class="tok-kw">def</span> grow(self) -&gt; <span class="tok-bi">Annotated</span>[<span class="tok-kw">None</span>, <span class="tok-tt">Action</span>()]:
+        self.n = self.n + <span class="tok-num">1</span>
+
+
+model = <span class="tok-tt">Model</span>(Grower, check_deadlock=<span class="tok-kw">False</span>, state_constraint=<span class="tok-kw">lambda</span> s: s.n &lt; <span class="tok-num">2</span>**<span class="tok-num">31</span> + <span class="tok-num">2</span>)</code></pre><pre class="code-pre code-run"><code><span class="code-cmd">$ tanny check specs/strict.py</span>
+ERROR specs/strict.py::model  unsupported: an integer past what TLA⁺ holds: manyan version 0.35.2 Error: Overflow when computing 2^31 Error: The error occurred when TLC was evaluating the nested expressions at the following positions:
+<span class="code-cmd">$ tanny check --strict specs/strict.py</span>
+PASS specs/strict.py::model  4 states; bounded by state_constraint</code></pre></div><div class="code-wrap" data-lang="ts"><div class="code-head"><span class="code-label">specs/strict.ts</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code><span class="tok-kw">import</span> { <span class="tok-tt">action</span>, <span class="tok-tt">invariant</span>, <span class="tok-tt">Model</span>, <span class="tok-tt">spec</span>, <span class="tok-kw">type</span> <span class="tok-tt">State</span> } <span class="tok-kw">from</span> <span class="tok-str">&quot;temporal-typing&quot;</span>;
+
+<span class="tok-dec">@spec</span>({ positive: <span class="tok-tt">invariant</span>((s: Grower) =&gt; s.n &gt; <span class="tok-num">0</span>) })
+<span class="tok-kw">export</span> <span class="tok-kw">class</span> Grower {
+  n: <span class="tok-tt">State</span>&lt;<span class="tok-bi">number</span>&gt; = <span class="tok-num">2147483646</span>;
+
+  <span class="tok-dec">@action</span>()
+  grow(): <span class="tok-kw">void</span> {
+    <span class="tok-kw">this</span>.n = <span class="tok-kw">this</span>.n + <span class="tok-num">1</span>;
+  }
+}
+
+<span class="tok-kw">export</span> <span class="tok-kw">const</span> model = <span class="tok-kw">new</span> <span class="tok-tt">Model</span>(Grower, { checkDeadlock: <span class="tok-kw">false</span>, stateConstraint: (s: Grower) =&gt; s.n &lt; <span class="tok-num">2147483650</span> });</code></pre><pre class="code-pre code-run"><code><span class="code-cmd">$ tanny check specs/strict.ts</span>
+ERROR specs/strict.ts::model  unsupported: an integer past what TLA⁺ holds: manyan version 0.35.2 Error: TLC can&#x27;t handle a number this big. 2147483650
+<span class="code-cmd">$ tanny check --strict specs/strict.ts</span>
+PASS specs/strict.ts::model  4 states; bounded by state_constraint</code></pre></div></div>
+<p><code>--strict</code> changes only what Manyan answers; Tanny's translation of the model is the same. A <code>PASS</code> under it is the answer TLA⁺ gives, which TLC may not.</p>
+<h3 id="itf-traces">ITF traces<a class="anchor" href="#itf-traces" aria-label="Link to ITF traces">#</a></h3>
+<p><code>--itf DIR</code> writes the trace of each <code>FAIL</code> whose values are Temporal IR
+values (<code>steps</code> in the JSON) to <code>DIR/&lt;file&gt;.&lt;model&gt;.itf.json</code>, in the
+Informal Trace Format of Apalache and Quint (<a href="https://apalache-mc.org/docs/adr/015adr-trace.html">ADR-015</a>),
+which the ITF trace viewer and the Rust <code>itf</code> crate read. Each state holds
+the model's variables, and, as Quint's <code>--mbt</code> writes them,
+<code>mbt::actionTaken</code>, the action taken into it (<code>init</code> for the first), and
+<code>mbt::nondetPicks</code>, each parameter of the model's actions, <code>Some</code> its
+argument where this step took one, else <code>None</code>: a model-based test, as
+Quint Connect's, drives the implementation by them. A lasso's <code>back to
+state N</code> is the trace's <code>loop</code>, <code>N - 1</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Value</th>
+<th>ITF</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>int</code></td>
+<td><code>{"#bigint": "3"}</code></td>
+</tr>
+<tr>
+<td><code>bool</code>, <code>str</code></td>
+<td>itself</td>
+</tr>
+<tr>
+<td><code>list</code>, <code>tuple[T, ...]</code></td>
+<td>a JSON list</td>
+</tr>
+<tr>
+<td><code>set</code>, <code>frozenset</code></td>
+<td><code>{"#set": [...]}</code></td>
+</tr>
+<tr>
+<td><code>dict</code></td>
+<td><code>{"#map": [[key, value], ...]}</code></td>
+</tr>
+<tr>
+<td>a model value, <code>Proc('p1')</code></td>
+<td>its name, <code>"p1"</code></td>
+</tr>
+<tr>
+<td><code>None</code></td>
+<td><code>{"tag": "None", "value": {}}</code>, as Quint's</td>
+</tr>
+<tr>
+<td>a value of a union type, <code>int \| None</code></td>
+<td>the value as its own type gives it</td>
+</tr>
+</tbody>
+</table>
+<h3 id="time-and-memory-limits">Time and memory limits<a class="anchor" href="#time-and-memory-limits" aria-label="Link to Time and memory limits">#</a></h3>
+<p><code>--timeout</code> and <code>--memory</code> bound a check that may be too large, as in CI:</p>
+<div class="code-wrap" data-lang="bash"><div class="code-head"><span class="code-label" data-plain>bash</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>tanny check --timeout 600 --memory 3G specs/
+</code></pre></div>
+<p>A model stopped at a limit has no verdict: <code>ERROR</code> with the kind <code>timeout</code>
+or <code>memory</code>, and exit code <code>2</code>. Each limit holds for one run of the checker,
+and a model may take more than one, as a function's contract and then the
+model that calls it. A size is bytes, or a whole number with <code>K</code>, <code>M</code> or
+<code>G</code>, of 1024. To look for a violation in a model too large to check whole,
+see <a href="#simulation">Simulation</a>.</p>
+<h3 id="simulation">Simulation<a class="anchor" href="#simulation" aria-label="Link to Simulation">#</a></h3>
+<p>A model whose states are too many to check them all may still have a
+violation a short walk reaches. <code>--simulate N</code> checks <code>N</code> random
+behaviors instead, each of <code>--depth</code> steps from an initial state, as
+TLC's and Manyan's <code>-simulate</code>:</p>
+<div class="code-wrap" data-lang="text"><div class="code-head"><span class="code-label" data-plain>text</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>FAIL examples/die_hard.py::impl_model  invariant not_solved at examples/die_hard.py:55
+    1. init: small=0, big=0
+    2. fill_big() at examples/die_hard.py:65: small=0, big=5
+    3. pour_big_to_small() at examples/die_hard.py:79: small=3, big=2
+    4. empty_small() at examples/die_hard.py:68: small=0, big=2
+    5. fill_small() at examples/die_hard.py:62: small=3, big=2
+    6. empty_small() at examples/die_hard.py:68: small=0, big=2
+    7. pour_big_to_small() at examples/die_hard.py:79: small=2, big=0
+    8. fill_big() at examples/die_hard.py:65: small=2, big=5
+    9. pour_big_to_small() at examples/die_hard.py:79: small=3, big=4
+INCONCLUSIVE examples/mutex.py::mutex_model  no violation in 2000 behaviors of 30 steps, seed 7; request.p ∈ {Proc(&#x27;p1&#x27;), Proc(&#x27;p2&#x27;), Proc(&#x27;p3&#x27;)}, acquire.p ∈ {Proc(&#x27;p1&#x27;), Proc(&#x27;p2&#x27;), Proc(&#x27;p3&#x27;)}, release.p ∈ {Proc(&#x27;p1&#x27;), Proc(&#x27;p2&#x27;), Proc(&#x27;p3&#x27;)}; properties unchecked
+</code></pre></div>
+<p>A violation a behavior meets is a <code>FAIL</code>, as a check finds it, with
+that behavior as its trace: a random walk, not the shortest way to the
+violation; <code>tanny check</code> without <code>--simulate</code> finds that, where the
+states are few enough. Where no behavior meets one, the verdict is
+<code>INCONCLUSIVE</code>, not <code>PASS</code>: the states no behavior reached may hold one.
+It names the behaviors, their steps and the seed, then the domains,
+constraint and contracts a <code>PASS</code> names, and has no <code>checked</code> for
+<code>tanny diff</code> to compare: against a <code>PASS</code>, <code>tanny diff</code> names it as
+checked less.</p>
+<p>A simulation checks the invariants, action invariants, assumptions,
+deadlock, and what action bodies do (<code>conformance</code>, <code>assertion</code>,
+<code>runtime</code>, <code>precondition</code>). It does not check temporal properties or
+<code>Cover</code>s, which a behavior cut at its depth decides neither of, and the
+verdict says so (<code>properties and covers unchecked</code>). The contract of a
+function calls are taken by (<code>by_contract=[f]</code>) is checked whole first,
+as without <code>--simulate</code>. Nor does it name actions never taken or lines
+never run. The same seed, model and options give the same behaviors.</p>
+<h3 id="trace-validation">Trace validation<a class="anchor" href="#trace-validation" aria-label="Link to Trace validation">#</a></h3>
+<p>A model checked says what the implementation may do; whether it does
+what the model says is another question, which a trace of it answers,
+as MongoDB, Azure CCF and etcd check their systems' logs against their
+specs. <code>--trace FILE</code> takes the states the implementation logged as it
+ran, and checks that the model has a behavior with those states, by
+Manyan's <code>-validateTrace</code>:</p>
+<div class="code-wrap" data-lang="text"><div class="code-head"><span class="code-label" data-plain>text</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>$ cat run.ndjson
+{&quot;small&quot;: 0, &quot;big&quot;: 0}
+{&quot;big&quot;: 5}
+{&quot;small&quot;: 3, &quot;big&quot;: 2}
+{&quot;big&quot;: 4}
+$ tanny check -m impl_model --trace run.ndjson examples/die_hard.py
+FAIL examples/die_hard.py::impl_model  trace: no step of the model from the trace&#x27;s first 3 states reaches its state 4, big=4
+    1. init: small=0, big=0
+    2. fill_big() at examples/die_hard.py:65: small=0, big=5
+    3. pour_big_to_small() at examples/die_hard.py:79: small=3, big=2
+</code></pre></div>
+<p><code>FILE</code> is ndJSON, a state a line, or one JSON array of them. Each state
+is an object of some of the model's variables, by their names in the
+source, or none: <code>{}</code> is any state a step reaches. A value is in
+Temporal IR, as a <code>FAIL</code>'s <code>steps</code> give it in the JSON (<code>{"set": [1, 2]}</code>,
+<code>{"map": [[1, {"model": ["Proc", "p1"]}]]}</code>, <code>null</code> for <code>None</code>), and must
+be one of its variable's type. A field from <code>#</code> on, or of a name with
+<code>::</code>, as ITF's <code>#meta</code> and Quint's <code>mbt::actionTaken</code>, is no variable.
+The first state may name the trace's version, <code>"#temporal_trace": 0</code>
+(temporal-typing docs/ir.md §10-11); one that names none is of version
+0; one of another version is an <code>ERROR</code> of kind <code>bad-trace</code>.</p>
+<p>The first state must be an initial state of the model, and each state
+after it a step of an action from the one before: a state logged twice
+in a row is a step only where an action leaves the state as it was. The
+actions take their arguments from the model's domains, so a step with
+an argument outside them is no step of the model; the <code>FAIL</code> names the
+domains. The model's invariants, properties, constraints and symmetry
+are not applied: a trace is checked against the behaviors, past any
+bound the model sets for checking.</p>
+<p>The verdict is <code>PASS</code> where the model has such a behavior, else <code>FAIL</code>
+of kind <code>trace</code>: where its first state is no initial state, <code>no initial
+state is the trace's state 1, ...</code>; else the behavior of the model with
+the trace's longest prefix of states, as its trace, and the trace's next
+state, which no step from it reaches. A model whose own steps fail on
+the way, as a <code>runtime</code> error in an action from a state of the trace,
+has that <code>FAIL</code>. A trace Tanny cannot read, or with a value of the wrong
+type for its variable, is an <code>ERROR</code> of kind <code>bad-trace</code>.</p>
+<h3 id="inductive-invariants">Inductive invariants<a class="anchor" href="#inductive-invariants" aria-label="Link to Inductive invariants">#</a></h3>
+<p>A <code>PASS</code> says that the invariants hold in the states reached within the
+model's bounds. <code>--inductive</code> asks a different question, as Veil's
+<code>#check_invariants</code> and TLC's <code>Init == TypeOK /\ Inv</code> do: are the
+invariants <em>inductive</em>? They are when they hold in every initial state, and
+every step from any state where they hold, reachable or not, leads to a
+state where they hold again. An inductive invariant holds in every
+reachable state however long the behavior, not only within a bound; one
+that holds but is not inductive needs a stronger invariant beside it, which
+is what a proof of it would need too.</p>
+<p>Tanny checks it within the model's domains, with no other engine than the
+check's own: it checks the initial states; then it takes every state of the
+variables' types within the domains, evaluates the invariants in each, in
+the order the specification declares them, and from each state where they
+all hold takes every step of every action, which must leave each invariant
+holding.</p>
+<div class="code-tabs"><div class="code-wrap" data-lang="python"><div class="code-head"><span class="code-label">specs/flip.py</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code><span class="tok-kw">from</span> dataclasses <span class="tok-kw">import</span> <span class="tok-bi">dataclass</span>
+<span class="tok-kw">from</span> typing <span class="tok-kw">import</span> <span class="tok-bi">Annotated</span>
+
+<span class="tok-kw">from</span> temporal_typing <span class="tok-kw">import</span> <span class="tok-tt">Action</span>, <span class="tok-tt">Invariant</span>, <span class="tok-tt">Model</span>, <span class="tok-tt">State</span>, <span class="tok-tt">spec</span>
+
+
+<span class="tok-dec">@spec</span>(
+    non_negative=<span class="tok-tt">Invariant</span>(<span class="tok-kw">lambda</span> s: s.x &gt;= <span class="tok-num">0</span>),
+    zero_or_two=<span class="tok-tt">Invariant</span>(<span class="tok-kw">lambda</span> s: s.x <span class="tok-kw">in</span> (<span class="tok-num">0</span>, <span class="tok-num">2</span>)),
+)
+<span class="tok-dec">@dataclass</span>
+<span class="tok-kw">class</span> Flip:
+    x: <span class="tok-tt">State</span>[<span class="tok-bi">int</span>] = <span class="tok-num">0</span>
+
+    <span class="tok-kw">def</span> flip(self) -&gt; <span class="tok-bi">Annotated</span>[<span class="tok-kw">None</span>, <span class="tok-tt">Action</span>()]:
+        self.x = <span class="tok-num">2</span> - self.x
+
+
+inductive = <span class="tok-tt">Model</span>(Flip, invariants=[<span class="tok-str">&quot;zero_or_two&quot;</span>], domains={<span class="tok-bi">int</span>: <span class="tok-bi">range</span>(-<span class="tok-num">1</span>, <span class="tok-num">4</span>)})
+not_inductive = <span class="tok-tt">Model</span>(Flip, invariants=[<span class="tok-str">&quot;non_negative&quot;</span>], domains={<span class="tok-bi">int</span>: <span class="tok-bi">range</span>(-<span class="tok-num">1</span>, <span class="tok-num">4</span>)})</code></pre><pre class="code-pre code-run"><code><span class="code-cmd">$ tanny check --inductive specs/flip.py</span>
+PASS specs/flip.py::inductive  inductive within int ∈ -1..3; 2 states
+FAIL specs/flip.py::not_inductive  induction non_negative at specs/flip.py:8: not inductive within int ∈ -1..3: a step from a state of the domains where the invariants hold breaks it
+    1. in the domains: x=3
+    2. flip() at specs/flip.py:15: x=-1</code></pre></div></div>
+<p><code>--inductive</code> reads Python only: a TypeScript model is <code>ERROR unsupported</code>.</p>
+<p><code>x</code> is only ever 0 or 2, so <code>tanny check</code> passes both models, but
+<code>non_negative</code> is not inductive: from <code>x=3</code>, a state where it holds, <code>flip</code>
+steps to -1. The <code>FAIL</code> of kind <code>induction</code> is that step, a
+<em>counterexample to induction</em>: its first state, <code>in the domains</code>, is any
+state of the domains where the invariants hold, which no behavior may
+reach. Strengthen the invariant until no such step is left, as
+<code>zero_or_two</code> does; <code>tanny check</code> without <code>--inductive</code> says whether the
+state is reachable, a bug of the model. An initial state that breaks an
+invariant is a <code>FAIL invariant</code>, as without <code>--inductive</code>.</p>
+<p>A variable ranges over every value of its type that the model's domains
+give, as an action's parameter does (<a href="https://github.com/soasme/temporal-typing/blob/main/docs/checker.md">checker.md §6</a>):</p>
+<table>
+<thead>
+<tr>
+<th>Type</th>
+<th>Values</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>int</code>, <code>str</code>, a <code>ModelValue</code> subclass, a type variable, an alias</td>
+<td>the model's domain for it: <code>domains={int: range(-1, 4)}</code></td>
+</tr>
+<tr>
+<td><code>bool</code>, <code>None</code>, a <code>Literal</code></td>
+<td>each of its values</td>
+</tr>
+<tr>
+<td><code>T \| U</code></td>
+<td>the values of each</td>
+</tr>
+<tr>
+<td><code>set[T]</code>, <code>frozenset[T]</code></td>
+<td>every set of <code>T</code>'s values</td>
+</tr>
+<tr>
+<td><code>dict[K, V]</code></td>
+<td>every dict of <code>K</code>'s values to <code>V</code>'s, of any set of keys</td>
+</tr>
+</tbody>
+</table>
+<p>A type with no domain is an <code>ERROR</code> of kind <code>missing-domain</code>, and a
+<code>list</code> or <code>tuple</code>, whose length has no bound, is <code>unsupported</code>: Tanny does
+not make up a domain. Neither is a model of a contract, nor one of a
+Temporal IR document or TypeScript file, whose models give domains by
+parameter, not by type. A variable's <code>Where</code> is an invariant of the
+check, held in the states taken and kept by each step.</p>
+<p>The verdict is a claim within the domains only. A <code>PASS</code> names them
+(<code>inductive within int ∈ -1..3</code>) and counts the states of the domains the
+invariants hold in; a state outside them, as <code>x=7</code> above, is not taken
+as a first state, so a step from it is not checked. A step that leaves
+the domains is checked all the same: the invariants must hold where it
+goes.</p>
+<p>A type holds states the specification never has: <code>dict[K, int]</code> holds
+<code>{}</code>, where <code>s.d[K("a")]</code> raises <code>KeyError</code>. An invariant that raises in a
+state of the domains is a <code>FAIL runtime</code> (<code>an invariant raises in a state
+of the domains</code>), with that state. Declare an invariant that rules the
+state out before the one that raises, <code>K("a") in s.d</code>: each invariant is
+evaluated only where the ones before it hold. A step that fails from a
+state where they hold, as an action's <code>assert</code>, is that <code>FAIL</code>, from a
+state that may be unreachable.</p>
+<p>The check does not apply <code>state_constraint</code>, <code>action_constraint</code> or
+<code>Symmetry</code>, which bound the search of what is reachable, and does not check
+deadlock. It checks the invariants the model selects, the variables'
+<code>Where</code>s, and what action bodies do; not temporal properties, action invariants,
+refinements or <code>Cover</code>s, which are of behaviors, and the <code>PASS</code> says so
+(<code>properties and covers unchecked</code>). It has no <code>checked</code> for <code>tanny diff</code>
+to compare. The contract of a function calls are taken by is checked whole
+first, as without <code>--inductive</code>.</p>
+<h3 id="checking-your-own-code">Checking your own code<a class="anchor" href="#checking-your-own-code" aria-label="Link to Checking your own code">#</a></h3>
+<p><code>tanny check FILE</code> reads each Python file as it is: one that imports
+<code>temporal_typing</code> and declares a model is a specification, and any other a
+module of code, with the <a href="../../plain.md#annotations">annotations</a> it carries,
+<code>[experimental]</code>, whose verdict lines say <code>(extracted)</code>. <code>--plain</code>, which chose
+this before, is accepted and changes nothing for Python. A <code>.ts</code> file is
+checked as a TypeScript specification, and with <code>--plain</code> read as code, as
+<a href="../../plain.md#typescript">TypeScript</a> says, refusing one that imports
+<code>temporal-typing</code>; a directory gives its Python files only:</p>
+<div class="code-tabs"><div class="code-wrap" data-lang="python"><div class="code-head"><span class="code-label">specs/take.py</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>free = <span class="tok-num">2</span>
+
+
+<span class="tok-kw">def</span> take():
+    global free
+    <span class="tok-kw">if</span> free == <span class="tok-num">0</span>:
+        <span class="tok-kw">return</span>
+    free -= <span class="tok-num">1</span>
+    <span class="tok-kw">assert</span> free &gt;= <span class="tok-num">0</span></code></pre><pre class="code-pre code-run"><code><span class="code-cmd">$ tanny check specs/take.py</span>
+PASS specs/take.py::take (extracted)  3 states</code></pre></div><div class="code-wrap" data-lang="ts"><div class="code-head"><span class="code-label">specs/take.ts</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code><span class="tok-kw">let</span> free = <span class="tok-num">2</span>;
+
+<span class="tok-kw">export</span> function take() {
+  <span class="tok-kw">if</span> (free === <span class="tok-num">0</span>) <span class="tok-kw">return</span>;
+  free -= <span class="tok-num">1</span>;
+  <span class="tok-kw">if</span> (free &lt; <span class="tok-num">0</span>) throw <span class="tok-kw">new</span> Error(<span class="tok-str">&quot;free is negative&quot;</span>);
+}</code></pre><pre class="code-pre code-run"><code><span class="code-cmd">$ tanny check --plain specs/take.ts</span>
+PASS specs/take.ts::take  3 states</code></pre></div></div>
+<p>The module's values that can change are the state, and its public functions
+are the actions: every one, whether it uses the state or not. One that uses
+none and whose hints give no values to call it with is not checked, and the
+verdict warns <code>not-checked</code>. Tanny checks every state the calls reach, in any order, from the
+values the module binds. A call that changes nothing is not a step. A
+reachable <code>assert</code> that fails, or a <code>raise</code>, is <code>FAIL assertion</code>, with the
+calls that lead to it. Deadlock is not checked.</p>
+<p><code>name = always(P)</code> in an <code>if TYPE_CHECKING:</code> block, with <code>from tanny import
+always</code> there, is a property every state reached must keep: <code>FAIL invariant</code>
+names the one that breaks. With <code>prime</code> imported too, <code>P</code> may read <code>prime(x)</code>
+and is of every step: <code>FAIL action-invariant</code>. <code>eventually</code>,
+<code>always(eventually(P))</code>, <code>eventually(always(P))</code> and <code>leads_to</code> are properties
+over time, <code>FAIL property</code>, and <code>fair(f)</code> or <code>strong_fair(f)</code> on a line of its
+own is the fairness they assume. The block never runs.</p>
+<ul>
+<li>A state variable is bound once to a value written out, as <code>0</code>, <code>[]</code> or
+  <code>set()</code>. Its type is the value's, or its hint: <code>owner: str | None = None</code>.</li>
+<li>A helper (<code>_name</code>) may omit its return hint and parameter hints; types are
+  inferred and specialized at each call site (recursive helpers need a return
+  hint). Helpers with keyword-only parameters, defaults, <code>*args</code>/<code>**kwargs</code>,
+  or decorators are refused.</li>
+<li>An action's parameters take every value of their hint: <code>bool</code>, <code>Literal</code>,
+  and unions of them with <code>None</code>; or, of a module function, the values its
+  opening guard <code>if p not in C: return</code> leaves (<a href="../../plain.md">plain.md</a>).
+  <code>--inferred</code> shows what was read: state, initial values, each action's
+  domains, guards and updates, with their lines.</li>
+<li>A plain class (no base other than <code>object</code>) is checked as its own model:
+  attributes set in <code>__init__(self)</code> are state, immutable class attributes
+  are constants, public methods are actions, and private <code>_</code> methods are pure
+  helpers. Class methods may not touch module state.</li>
+<li>Module objects (<code>bank = Bank()</code>) of a plain class defined earlier in the
+  module expand each <code>__init__</code> attribute into module state. Module functions
+  and <code>always(...)</code> properties may read <code>bank.attr</code> (and <code>prime(bank.attr)</code>
+  in step properties) and call pure <code>bank._helper(...)</code> methods; calling a
+  state-changing method in a property is refused.</li>
+<li>Plain <code>Enum</code> subclasses (<code>class Color(Enum):</code>) declare distinct members
+  from immutable literals or <code>auto()</code>. Members work in state, collections,
+  action parameters, classes, module objects, and properties, with <code>==</code>,
+  <code>!=</code>, <code>is</code>, <code>is not</code>, <code>in</code>, and truthiness. Aliases, methods, ordering,
+  and <code>IntEnum</code>/<code>StrEnum</code>/<code>Flag</code>/<code>IntFlag</code> are refused.</li>
+<li><code>match</code>/<code>case</code> statements support value, singleton (<code>None</code>/<code>True</code>/<code>False</code>
+  by identity), capture/wildcard/<code>as</code>, OR, sequence (with <code>*rest</code>), and
+  mapping (with <code>**rest</code>) patterns, plus guards. Class patterns, binding a
+  <code>global</code> in a pattern, and bool/sequence/mapping patterns over unknown or
+  mixed union types are refused.</li>
+<li><code>@dataclass</code> subclasses declare record value types (data-only) or classes
+  with defaults (<code>field(default=..., default_factory=list|set|dict|frozenset)</code>),
+  value equality (<code>==</code>, <code>!=</code>), and <code>frozen=True</code> (refusing field assignment
+  and allowing hashing when fields are immutable). Options like <code>eq=False</code>,
+  <code>order=True</code>, <code>init=False</code>, <code>slots=True</code>, and mutable bare defaults are
+  refused.</li>
+<li><code>typing.NamedTuple</code> subclasses declare immutable tuple-backed record types
+  supporting attribute access, indexing, unpacking, sequence <code>match</code>/<code>case</code>,
+  slicing, concatenation, repetition, <code>len</code>, <code>in</code>, <code>index</code>, <code>count</code>, tuple
+  equality, immutable bare defaults, and hashing when field types are
+  immutable. Methods, decorators, extra bases, mutable defaults, and field
+  or index assignment are refused.</li>
+<li>A module binds names to values written out or plain class objects, defines
+  functions, plain classes, <code>@dataclass</code> subclasses, <code>typing.NamedTuple</code>
+  subclasses, and plain <code>Enum</code> subclasses, and imports. Anything else it runs
+  at import is <code>unsupported</code>,
+  as are imports of your own modules, inheritance, other decorators, and a
+  function that reaches names by <code>globals()</code>, <code>exec</code> or <code>setattr</code>.</li>
+<li>A list, set or dict that two names share is refused, as everywhere.</li>
+</ul>
+<p><code>--replay</code> runs the original program after each <code>FAIL assertion</code>, <code>FAIL
+runtime</code> or <code>FAIL property</code> that a loop breaks, only when asked: it calls the
+trace's functions in order and shows the values each changes. Of an assertion
+or a runtime failure it shows the failing line, and ends with <code>reproduced</code>, only
+where the exception is the trace's and, of an assertion, on its line. Of a
+property it runs the calls up to the loop, then the loop once, and ends with
+<code>reproduced: state N repeats</code> where the program holds the values of state N
+again. Else it ends with <code>not reproduced</code> and what differed, with exit status
+2. It replays a Python file read as code, with <code>python3</code>, and a TypeScript
+module with <code>--plain</code>, with <code>node</code>: a specification is refused. It runs the
+module's code at import.</p>
+<p><a href="../../plain.md">docs/plain.md</a> gives the whole contract.</p>
+<h2 id="tanny-translate"><code>tanny translate</code><a class="anchor" href="#tanny-translate" aria-label="Link to tanny translate">#</a></h2>
+<p>Emit the generated TLA⁺ modules and <code>Main.cfg</code> configuration for a single model:</p>
+<div class="code-wrap" data-lang="bash"><div class="code-head"><span class="code-label" data-plain>bash</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>tanny translate [--root &lt;DIR&gt;] &lt;PATH&gt; &lt;MODEL&gt;
+</code></pre></div>
+<table>
+<thead>
+<tr>
+<th>Argument / Option</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>&lt;PATH&gt;</code></td>
+<td>Python or TypeScript file, or Temporal IR document, defining the model.</td>
+</tr>
+<tr>
+<td><code>&lt;MODEL&gt;</code></td>
+<td>Variable name of the <code>Model(...)</code> to translate.</td>
+</tr>
+<tr>
+<td><code>--root &lt;DIR&gt;</code></td>
+<td>Directory searched for absolute imports before the file's own package root. May be repeated. <code>root</code> of <a href="../../manual.md#configuration"><code>[tool.tanny]</code></a> when not given.</td>
+</tr>
+</tbody>
+</table>
+<p><code>tanny translate</code> writes each module (<code>Main.tla</code>, plus any refined abstract specification modules) and <code>Main.cfg</code> to stdout separated by TLA⁺ comments (<code>\* Main.tla</code>, <code>\* Main.cfg</code>). If the model is not found or has frontend or translation errors, diagnostics are written to stderr and <code>tanny</code> exits with status <code>2</code>.</p>
+<p>Note that the emitted <code>Main.tla</code> of a Python file extends the built-in <code>Py</code> prelude module (<code>crates/tanny-translate/src/Py.tla</code>), which defines Python-compatible operators (<code>PyDiv</code>, <code>PyMod</code>, <code>PyIx</code>, <code>PySlice</code>, etc.). That of a TypeScript file extends <code>Ir</code> (<code>crates/tanny-ir/src/Ir.tla</code>), which defines the operators of the Temporal IR (<code>IrIn</code>, <code>IrDivFloor</code>, <code>IrAt</code>, etc.).</p>
+<p>The first lines of the hour clock's TLA⁺:</p>
+<div class="code-tabs"><div class="code-wrap" data-lang="python"><div class="code-head"><span class="code-label">specs/hour_clock.py</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code><span class="tok-kw">from</span> dataclasses <span class="tok-kw">import</span> <span class="tok-bi">dataclass</span>
+<span class="tok-kw">from</span> typing <span class="tok-kw">import</span> <span class="tok-bi">Annotated</span>
+
+<span class="tok-kw">from</span> temporal_typing <span class="tok-kw">import</span> <span class="tok-tt">Action</span>, <span class="tok-tt">Init</span>, <span class="tok-tt">Invariant</span>, <span class="tok-tt">Model</span>, <span class="tok-tt">State</span>, <span class="tok-tt">prime</span>, <span class="tok-tt">spec</span>
+
+
+<span class="tok-dec">@spec</span>(
+    init=<span class="tok-tt">Init</span>(<span class="tok-kw">lambda</span> s: s.hr <span class="tok-kw">in</span> <span class="tok-bi">range</span>(<span class="tok-num">1</span>, <span class="tok-num">13</span>)),
+    type_ok=<span class="tok-tt">Invariant</span>(<span class="tok-kw">lambda</span> s: s.hr <span class="tok-kw">in</span> <span class="tok-bi">range</span>(<span class="tok-num">1</span>, <span class="tok-num">13</span>)),
+)
+<span class="tok-dec">@dataclass</span>
+<span class="tok-kw">class</span> HourClock:
+    hr: <span class="tok-tt">State</span>[<span class="tok-bi">int</span>]
+
+    <span class="tok-kw">def</span> tick(self) -&gt; <span class="tok-bi">Annotated</span>[<span class="tok-kw">None</span>, <span class="tok-tt">Action</span>(<span class="tok-kw">lambda</span> s: <span class="tok-tt">prime</span>(s.hr) == (s.hr + <span class="tok-num">1</span> <span class="tok-kw">if</span> s.hr != <span class="tok-num">12</span> <span class="tok-kw">else</span> <span class="tok-num">1</span>))]:
+        self.hr = self.hr + <span class="tok-num">1</span> <span class="tok-kw">if</span> self.hr != <span class="tok-num">12</span> <span class="tok-kw">else</span> <span class="tok-num">1</span>
+
+
+hour_clock_model = <span class="tok-tt">Model</span>(HourClock)</code></pre><pre class="code-pre code-run"><code><span class="code-cmd">$ tanny translate specs/hour_clock.py hour_clock_model | head -8</span>
+\* Main.tla
+---- MODULE Main ----
+EXTENDS Integers, Sequences, FiniteSets, TLC, Py
+VARIABLES v_hr
+vars == &lt;&lt;v_hr&gt;&gt;
+Cur == [s_hr |-&gt; v_hr]
+Run_tick == LET st0 == [s_hr |-&gt; v_hr, o |-&gt; &quot;go&quot;, ret |-&gt; None, line |-&gt; 0] IN LET st1 == [st0 EXCEPT !.s_hr = (IF (st0.s_hr # 12) THEN (st0.s_hr + 1) ELSE 1)] IN st1
+A_tick ==</code></pre></div><div class="code-wrap" data-lang="ts"><div class="code-head"><span class="code-label">specs/hour_clock.ts</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code><span class="tok-kw">import</span> { <span class="tok-tt">action</span>, <span class="tok-tt">init</span>, <span class="tok-tt">invariant</span>, <span class="tok-tt">Model</span>, <span class="tok-tt">prime</span>, <span class="tok-tt">range</span>, <span class="tok-tt">spec</span>, <span class="tok-kw">type</span> <span class="tok-tt">State</span> } <span class="tok-kw">from</span> <span class="tok-str">&quot;temporal-typing&quot;</span>;
+
+<span class="tok-dec">@spec</span>({
+  <span class="tok-tt">init</span>: <span class="tok-tt">init</span>((s: HourClock) =&gt; <span class="tok-tt">range</span>(<span class="tok-num">1</span>, <span class="tok-num">13</span>).includes(s.hr)),
+  typeOk: <span class="tok-tt">invariant</span>((s: HourClock) =&gt; <span class="tok-num">1</span> &lt;= s.hr &amp;&amp; s.hr &lt;= <span class="tok-num">12</span>),
+})
+<span class="tok-kw">export</span> <span class="tok-kw">class</span> HourClock {
+  hr!: <span class="tok-tt">State</span>&lt;<span class="tok-bi">number</span>&gt;;
+
+  <span class="tok-dec">@action</span>((s: HourClock) =&gt; <span class="tok-tt">prime</span>(s.hr) === (s.hr !== <span class="tok-num">12</span> ? s.hr + <span class="tok-num">1</span> : <span class="tok-num">1</span>))
+  tick(): <span class="tok-kw">void</span> {
+    <span class="tok-kw">this</span>.hr = <span class="tok-kw">this</span>.hr !== <span class="tok-num">12</span> ? <span class="tok-kw">this</span>.hr + <span class="tok-num">1</span> : <span class="tok-num">1</span>;
+  }
+}
+
+<span class="tok-kw">export</span> <span class="tok-kw">const</span> hourClockModel = <span class="tok-kw">new</span> <span class="tok-tt">Model</span>(HourClock);</code></pre><pre class="code-pre code-run"><code><span class="code-cmd">$ tanny translate specs/hour_clock.ts hourClockModel | head -8</span>
+\* Main.tla
+---- MODULE Main ----
+EXTENDS Integers, Sequences, FiniteSets, TLC, Ir
+VARIABLES v_hr
+vars == &lt;&lt;v_hr&gt;&gt;
+Cur == [s_hr |-&gt; v_hr]
+Run_tick == LET st0 == [s_hr |-&gt; v_hr, o |-&gt; &quot;go&quot;, ret |-&gt; None, line |-&gt; 0] IN LET S2(p1) == [p1 EXCEPT !.s_hr = (IF (p1.s_hr # 12) THEN (p1.s_hr + 1) ELSE 1)]
+      st3 == S2(st0) IN st3</code></pre></div></div>
+<h2 id="tanny-mcp"><code>tanny mcp</code><a class="anchor" href="#tanny-mcp" aria-label="Link to tanny mcp">#</a></h2>
+<p>Run Tanny as a <a href="https://modelcontextprotocol.io/">Model Context Protocol (MCP)</a> server over newline-delimited JSON-RPC 2.0 on standard input and output:</p>
+<div class="code-wrap" data-lang="bash"><div class="code-head"><span class="code-label" data-plain>bash</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>tanny mcp
+</code></pre></div>
+<p>Example MCP client configuration:</p>
+<div class="code-wrap" data-lang="text"><div class="code-head"><span class="code-label" data-plain>text</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>{
+  &quot;mcpServers&quot;: {
+    &quot;tanny&quot;: {
+      &quot;command&quot;: &quot;uvx&quot;,
+      &quot;args&quot;: [&quot;tanny&quot;, &quot;mcp&quot;]
+    }
+  }
+}
+</code></pre></div>
+<p>The server exposes three tools whose <code>structuredContent</code> is the same report as <code>--json</code>:</p>
+<ul>
+<li><code>check</code>: <code>paths</code> (Python and TypeScript), with optional <code>root</code>, <code>models</code>, <code>workers</code>, and <code>simulate</code>, <code>depth</code> and <code>seed</code> (see <a href="#simulation">Simulation</a>).</li>
+<li><code>translate</code>: <code>path</code> (Python or TypeScript), with optional <code>root</code> and <code>model</code>.</li>
+<li><code>mutate</code>: <code>path</code> (Python only), with optional <code>root</code>, <code>model</code>, and <code>max</code>.</li>
+</ul>
+<h2 id="tanny-lsp"><code>tanny lsp</code><a class="anchor" href="#tanny-lsp" aria-label="Link to tanny lsp">#</a></h2>
+<p>Run Tanny as a <a href="https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/">Language Server Protocol</a>
+(LSP 3.17) server over standard input and output, so an editor shows the
+front-end's <a href="../../manual/diagnostics/">diagnostics</a> of a Python file as you type:</p>
+<div class="code-wrap" data-lang="bash"><div class="code-head"><span class="code-label" data-plain>bash</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>tanny lsp
+</code></pre></div>
+<p>Each time a Python file is opened, changed or saved, the server reads it
+as <code>tanny check</code> does, from the editor's text rather than the file on
+disk (and the text of the other files open, where it imports them), and
+publishes the errors and warnings that <code>tanny check --json</code> lists under
+<code>diagnostics</code> for that file. Each diagnostic covers its line from the
+place it names to the end of that line. It checks no model: a <code>FAIL</code> and
+the warnings of a check, such as <code>never-taken</code>, come only from <code>tanny check</code>.
+Imports are found by the <code>root</code> of the <a href="../../manual.md#configuration"><code>[tool.tanny]</code></a>
+nearest the file, as <code>tanny check</code> run in the file's directory finds it; a
+wrong table is an error on the file's first line. It reads Python only. A TypeScript
+file gets no diagnostics, as Tanny reads it by running Temporal Typing's
+TypeScript front-end on the file on disk: <code>tanny check --json</code> lists its
+diagnostics, and an editor can run that on save.</p>
+<p>Neovim (0.11 or later), in <code>init.lua</code>:</p>
+<div class="code-wrap" data-lang="text"><div class="code-head"><span class="code-label" data-plain>text</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>vim.lsp.config(&#x27;tanny&#x27;, {
+  cmd = { &#x27;tanny&#x27;, &#x27;lsp&#x27; },
+  filetypes = { &#x27;python&#x27; },
+  root_markers = { &#x27;pyproject.toml&#x27; },
+})
+vim.lsp.enable(&#x27;tanny&#x27;)
+</code></pre></div>
+<p>Helix, in <code>languages.toml</code>: list <code>tanny</code> with the Python servers you use
+already, as the list replaces Helix's own.</p>
+<div class="code-wrap" data-lang="text"><div class="code-head"><span class="code-label" data-plain>text</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>[language-server.tanny]
+command = &quot;tanny&quot;
+args = [&quot;lsp&quot;]
+
+[[language]]
+name = &quot;python&quot;
+language-servers = [&quot;tanny&quot;, &quot;pylsp&quot;]
+</code></pre></div>
+<p>Any other editor that speaks LSP over stdio: run <code>tanny lsp</code> (or <code>uvx
+tanny lsp</code>) for Python files. The server takes full-text synchronization
+and needs nothing from <code>initialize</code>.</p>
+<h2 id="tanny-diff"><code>tanny diff</code><a class="anchor" href="#tanny-diff" aria-label="Link to tanny diff">#</a></h2>
+<p>A specification can be weakened and still PASS. <code>tanny diff</code> reads two
+<code>tanny check --json</code> reports, an earlier and a later one, and names each
+model that passed in the earlier one and is checked less in the later one:</p>
+<div class="code-wrap" data-lang="bash"><div class="code-head"><span class="code-label" data-plain>bash</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>tanny diff base.json head.json
+</code></pre></div>
+<div class="code-wrap" data-lang="text"><div class="code-head"><span class="code-label" data-plain>text</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>specs/bank_account.py::small_account_model  deposit.amount lost 2, 3
+specs/bank_account.py::small_account_model  bounded by state_constraint now
+specs/bank_account.py::small_account_model  deadlock unchecked now
+specs/bank_account.py::small_account_model  drops invariant non_negative
+specs/bank_account.py::small_account_model  adds requires to withdraw
+specs/bank_account.py::small_account_model  changes ensures of deposit
+</code></pre></div>
+<p>It names a model that is no longer checked or no longer passes, a domain
+value that is gone, a <code>state_constraint</code> or <code>Symmetry</code> that is new, a
+function trusted now (<code>trusts f now</code>, an <code>Opaque()</code> one), a new warning, and lines no reachable state runs now (<code>never runs specs/a.py:12
+now</code>). Lines are compared by number, so these are named only when there
+are more of them than before: an edit that only moves lines names none.</p>
+<p>It names, too, what the specification itself checks less, from each
+clause in <code>checked.clauses</code> (see <a href="../../manual/json/">JSON Output</a>):</p>
+<ul>
+<li><code>deadlock unchecked now</code>: <code>check_deadlock=False</code> where it was checked.</li>
+<li><code>drops &lt;kind&gt; &lt;name&gt;</code>: a clause no longer checked, deleted or left out of
+  <code>Model(invariants=[...])</code> or <code>Model(properties=[...])</code>, as <code>drops
+  invariant small</code>; <code>drops action withdraw</code> for an action no longer taken,
+  left out of <code>Model(actions=[...])</code>, and not each clause or domain of
+  it.</li>
+<li><code>changes &lt;kind&gt; of &lt;action&gt;</code>: a clause edited, as <code>changes ensures of
+  bump</code>, <code>changes invariant small</code> or <code>changes state_constraint</code>;
+  <code>changes action withdraw</code> for an action's predicate or body edited.</li>
+<li><code>changes &lt;kind&gt; &lt;name&gt; (now &lt;new name&gt;)</code>: a clause renamed and edited.</li>
+<li><code>changes helper &lt;function&gt;</code>, <code>changes global &lt;constant&gt;</code>, <code>changes pure
+  &lt;operator&gt;</code>: what clauses or action bodies read, edited, named once
+  however many read it.</li>
+<li><code>changes constant &lt;name&gt;</code>: a constant's value changed, as the model's
+  <code>constants</code> gives it or, where it gives none, its default.</li>
+<li><code>adds &lt;kind&gt; to &lt;action&gt;</code>: a precondition new, which narrows what is
+  checked: a <code>Requires</code>, or a parameter's <code>Where</code>, of an action or of a
+  function taken by contract (<code>adds where amount to withdraw</code>); an <code>Init</code>,
+  a <code>Fairness</code> or an <code>action_constraint</code> new. A new part of a trusted
+  function's contract, <code>Ensures</code> or its result's <code>Where</code>, is named too: it
+  is assumed, not checked.</li>
+</ul>
+<p>A clause is matched by its kind, its name and the action or function it
+belongs to, then compared by a digest of its source normalized: of a
+Python clause, its syntax tree, with no place in the file and its
+lambda's parameters numbered; of a Temporal IR clause, its expression as
+canonical JSON, with no place. So layout, comments, a lambda's parameter
+renamed or a lambda moved into a function of its own change nothing. The
+digest holds, too, what the clause reads, transitively and each once
+however the calls cycle, by name: of Python, each module constant,
+function and <code>Pure</code> operator, resolved as the translation resolves the
+name; of Temporal IR, each operator and function it applies. Each of those
+is a clause of its own, <code>global</code>, <code>helper</code> or <code>pure</code>, with a digest of its
+own source: so <code>N = 3</code> made <code>N = 30</code> names <code>changes global specs.limits.N</code>,
+and a helper edited names <code>changes helper specs.limits.room</code>, once, not
+each clause that reads it. An action's digest is of its <code>Action</code>
+predicate and its body, which an invariant, a <code>Cover</code> or a refinement
+checks. A refinement's digest holds what the specification refined
+checks.</p>
+<p>A clause renamed, its digest now another name's of the same kind and the
+same action or function, checks no less, and is not named. Renamed and
+edited, where it is the one name of its kind and owner gone and the one
+new, it is named changed, with its new name. A function none of whose clauses is
+left, as one no longer called or one whose calls its body now runs, not
+its contract, is not named either, nor are its domains: the calls checked
+by its contract are gone. A clause that only checks more is not named: an
+<code>Invariant</code>, <code>ActionInvariant</code>, <code>Property</code>, <code>Ensures</code> or <code>Cover</code> added, or
+a <code>Requires</code> dropped; neither is a helper, global or operator no longer
+read, as the clause that read it is named. A report of Tanny 0.7.0 or
+older records no clauses and no constants: against one, none of these is
+named. Digests are compared only between reports whose <code>checked.digests</code>
+is the same: those of Tanny 0.8.0 and older are version 1, and this one's
+2. Against a report of another, no clause is compared, and <code>tanny diff</code>
+says so on stderr: check the base again with the same Tanny.</p>
+<p>It exits <code>0</code> when there is nothing to name, <code>1</code> when there
+is, and <code>2</code> when a report cannot be read. In CI, check the base branch and
+the pull request each with <code>--json</code>, then diff the two reports, so a
+review sees what the pull request stopped checking.</p>
+<h2 id="tanny-mutate"><code>tanny mutate</code><a class="anchor" href="#tanny-mutate" aria-label="Link to tanny mutate">#</a></h2>
+<p>Experimental: see <a href="../../manual.md#stability">Stability</a>.</p>
+<p>A PASS says the code satisfies the specification. It does not say the
+specification constrains the code: an invariant that holds of almost any
+state passes almost any body. <code>tanny mutate</code> measures how much the
+specification constrains the code. It plants small bugs in the action
+bodies of each model that passes, checks each mutated model as <code>tanny
+check</code> would, and names each mutant the specification still passes. It
+is mutation testing, with the specification as the test suite:</p>
+<div class="code-wrap" data-lang="bash"><div class="code-head"><span class="code-label" data-plain>bash</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>tanny mutate specs/
+tanny mutate specs/bounded_queue.py ring_buffer_model
+tanny mutate --max 50 --json specs/
+</code></pre></div>
+<p>Here the invariant holds of any counter, so no bug in <code>tick</code> is found. A TypeScript file is mutated the same way, and each mutant is shown as TypeScript would write it:</p>
+<div class="code-tabs"><div class="code-wrap" data-lang="python"><div class="code-head"><span class="code-label">specs/counter.py</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code><span class="tok-kw">from</span> dataclasses <span class="tok-kw">import</span> <span class="tok-bi">dataclass</span>
+<span class="tok-kw">from</span> typing <span class="tok-kw">import</span> <span class="tok-bi">Annotated</span>
+
+<span class="tok-kw">from</span> temporal_typing <span class="tok-kw">import</span> <span class="tok-tt">Action</span>, <span class="tok-tt">Init</span>, <span class="tok-tt">Invariant</span>, <span class="tok-tt">Model</span>, <span class="tok-tt">State</span>, <span class="tok-tt">spec</span>
+
+
+<span class="tok-dec">@spec</span>(
+    init=<span class="tok-tt">Init</span>(<span class="tok-kw">lambda</span> s: s.n == <span class="tok-num">0</span>),
+    not_negative=<span class="tok-tt">Invariant</span>(<span class="tok-kw">lambda</span> s: s.n &gt;= <span class="tok-num">0</span>),
+)
+<span class="tok-dec">@dataclass</span>
+<span class="tok-kw">class</span> Counter:
+    n: <span class="tok-tt">State</span>[<span class="tok-bi">int</span>]
+
+    <span class="tok-kw">def</span> tick(self) -&gt; <span class="tok-bi">Annotated</span>[<span class="tok-kw">None</span>, <span class="tok-tt">Action</span>()]:
+        self.n = (self.n + <span class="tok-num">1</span>) % <span class="tok-num">4</span>
+
+
+counter_model = <span class="tok-tt">Model</span>(Counter)</code></pre><pre class="code-pre code-run"><code><span class="code-cmd">$ tanny mutate specs/counter.py</span>
+specs/counter.py::counter_model  killed 0 of 6
+specs/counter.py:16  tick  self.n = (self.n + 1) % 4 → pass  survives
+specs/counter.py:16  tick  self.n + 1 → self.n - 1  survives
+specs/counter.py:16  tick  1 → 0  survives
+specs/counter.py:16  tick  1 → 2  survives
+specs/counter.py:16  tick  4 → 3  survives
+specs/counter.py:16  tick  4 → 5  survives</code></pre></div><div class="code-wrap" data-lang="ts"><div class="code-head"><span class="code-label">specs/counter.ts</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code><span class="tok-kw">import</span> { <span class="tok-tt">action</span>, <span class="tok-tt">init</span>, <span class="tok-tt">invariant</span>, <span class="tok-tt">Model</span>, <span class="tok-tt">spec</span>, <span class="tok-kw">type</span> <span class="tok-tt">State</span> } <span class="tok-kw">from</span> <span class="tok-str">&quot;temporal-typing&quot;</span>;
+
+<span class="tok-dec">@spec</span>({
+  <span class="tok-tt">init</span>: <span class="tok-tt">init</span>((s: Counter) =&gt; s.n === <span class="tok-num">0</span>),
+  notNegative: <span class="tok-tt">invariant</span>((s: Counter) =&gt; s.n &gt;= <span class="tok-num">0</span>),
+})
+<span class="tok-kw">export</span> <span class="tok-kw">class</span> Counter {
+  n!: <span class="tok-tt">State</span>&lt;<span class="tok-bi">number</span>&gt;;
+
+  <span class="tok-dec">@action</span>()
+  tick(): <span class="tok-kw">void</span> {
+    <span class="tok-kw">this</span>.n = (<span class="tok-kw">this</span>.n + <span class="tok-num">1</span>) % <span class="tok-num">4</span>;
+  }
+}
+
+<span class="tok-kw">export</span> <span class="tok-kw">const</span> counterModel = <span class="tok-kw">new</span> <span class="tok-tt">Model</span>(Counter);</code></pre><pre class="code-pre code-run"><code><span class="code-cmd">$ tanny mutate specs/counter.ts</span>
+specs/counter.ts::counterModel  killed 1 of 6
+specs/counter.ts:11  tick  this.n = int.rem_trunc(this.n + 1, 4) → (deleted)  survives
+specs/counter.ts:11  tick  1 → 2  survives
+specs/counter.ts:11  tick  1 → 0  survives
+specs/counter.ts:11  tick  4 → 5  survives
+specs/counter.ts:11  tick  4 → 3  survives</code></pre></div></div>
+<h3 id="acting-on-a-survivor">Acting on a survivor<a class="anchor" href="#acting-on-a-survivor" aria-label="Link to Acting on a survivor">#</a></h3>
+<p>A survivor is a change of behaviour that no clause notices. For each:</p>
+<ul>
+<li><strong>Strengthen a clause</strong> the mutant breaks in spirit: an <code>Invariant</code>
+  that bounds a variable, or ties two together (<code>size == len(items)</code>).</li>
+<li><strong>Say what the action does.</strong> An <code>Action(lambda s, ...: ...)</code>
+  predicate, an <code>ActionInvariant</code>, or an <code>Ensures</code> on the result
+  constrains each step, not only the states it reaches: a deleted
+  statement that leaves the state as it was passes every invariant, and
+  fails a predicate that says what the state becomes.</li>
+<li><strong>Accept it</strong> as an equivalent mutant: one that does not change what
+  the action does, as a search that starts one later and still finds the
+  same answer, or a <code>&lt;</code> that gives what <code>&lt;=</code> does on every value the
+  code can meet. No check can kill it.</li>
+</ul>
+<h3 id="limits">Limits<a class="anchor" href="#limits" aria-label="Link to Limits">#</a></h3>
+<ul>
+<li>A Temporal IR document, or a TypeScript file read as one, is mutated in
+  its IR: the same bugs, planted in the document's action and function
+  bodies, each mutated document checked as <code>tanny check</code> checks it. IR
+  statements have no line of their own, so a mutant is placed at the
+  nearest line the document gives, most often the action's, and shown
+  as its language would write it, about. No IR line is marked never-run:
+  only a mutant of an action no reachable state takes is. A directory is
+  read as Python: <code>tanny mutate</code> of a directory of TypeScript files names
+  no model and prints nothing, so pass each file.</li>
+<li>A mutant is judged within the model's bounds: the domains, constants
+  and <code>state_constraint</code>. A survivor may be killed by a larger model, and
+  a mutant the model cannot tell apart from the original is not always
+  equivalent.</li>
+<li>A <code>Pure</code> operator is not mutated: it is part of the specification.</li>
+<li>The mutations are few, small and one at a time. All killed is not
+  proof that the specification says everything the code does.</li>
+<li>A model whose own check is slow makes every mutant slow: use <code>--max</code>,
+  or a model with smaller domains.</li>
+</ul>
+<h2 id="tanny-skill"><code>tanny skill</code><a class="anchor" href="#tanny-skill" aria-label="Link to tanny skill">#</a></h2>
+<p>Print the agent skill for writing and checking specifications: the one of
+the Temporal Typing release this Tanny checks, so an agent reads the skill
+that matches the tools it runs. With a file <code>SKILL.md</code> links to, print that
+file:</p>
+<div class="code-wrap" data-lang="bash"><div class="code-head"><span class="code-label" data-plain>bash</span><div class="code-actions"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></div></div><pre class="code-pre"><code>tanny skill
+tanny skill references/patterns.md
+</code></pre></div>
+      <nav class="page-pager" aria-label="Page pagination">
+        <a class="pager-link" href="../../get-started/quickstart/index.html">&larr; Quick Start</a>
+        <a class="pager-link" href="../../manual/discovery/index.html">Files &amp; Imports &rarr;</a>
+      </nav>
+    </article>
+  </main>
+
+  <aside class="toc-col" aria-label="On this page"><div class="toc-title">On this page</div><ul class="toc-list"><li><a href="#python-and-typescript">Python and TypeScript</a></li><li><a href="#tanny-check">tanny check</a></li><li class="toc-h3"><a href="#strict-answers">Strict answers</a></li><li class="toc-h3"><a href="#itf-traces">ITF traces</a></li><li class="toc-h3"><a href="#time-and-memory-limits">Time and memory limits</a></li><li class="toc-h3"><a href="#simulation">Simulation</a></li><li class="toc-h3"><a href="#trace-validation">Trace validation</a></li><li class="toc-h3"><a href="#inductive-invariants">Inductive invariants</a></li><li class="toc-h3"><a href="#checking-your-own-code">Checking your own code</a></li><li><a href="#tanny-translate">tanny translate</a></li><li><a href="#tanny-mcp">tanny mcp</a></li><li><a href="#tanny-lsp">tanny lsp</a></li><li><a href="#tanny-diff">tanny diff</a></li><li><a href="#tanny-mutate">tanny mutate</a></li><li class="toc-h3"><a href="#acting-on-a-survivor">Acting on a survivor</a></li><li class="toc-h3"><a href="#limits">Limits</a></li><li><a href="#tanny-skill">tanny skill</a></li></ul></aside>
+</div>
+
+<div class="search-backdrop" id="search-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
+  <div class="search-modal">
+    <div class="search-input-wrap">
+      <input class="search-input" id="search-input" type="search" placeholder="Search commands, verdicts, diagnostics..." autocomplete="off">
+    </div>
+    <div class="search-results" id="search-results"></div>
+  </div>
+</div>
+
+<script src="../../assets/docs.js"></script>
+</body>
+</html>
