@@ -47,7 +47,7 @@ fn imports_temporal_typing(text: &str) -> bool {
     ["from \"temporal-typing\"", "from 'temporal-typing'"].iter().any(|i| text.contains(i))
 }
 
-fn is_typescript(path: &Path) -> bool {
+pub(crate) fn is_typescript(path: &Path) -> bool {
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
     [".ts", ".mts", ".cts", ".tsx"].iter().any(|e| name.ends_with(e)) && ![".d.ts", ".d.mts", ".d.cts"].iter().any(|e| name.ends_with(e))
 }
@@ -71,7 +71,7 @@ pub(crate) fn text(path: &Path, plain: bool) -> Result<String, String> {
 
 /// temporal-typing's TypeScript front-end: TANNY_TYPESCRIPT, the package's
 /// own in a node_modules/.bin above the file, or the one on PATH.
-fn front_end(path: &Path) -> PathBuf {
+pub(crate) fn front_end(path: &Path) -> PathBuf {
     if let Some(p) = std::env::var_os("TANNY_TYPESCRIPT") {
         return PathBuf::from(p);
     }
@@ -330,7 +330,7 @@ fn job(doc: &Document, model: &Model, t: tanny_ir::Translation, options: &manyan
         prelude: ("Ir", tanny_ir::PRELUDE),
         variables: t.variables.iter().map(|(n, tla, _)| (n.clone(), tla.clone())).collect(),
         domains: t.domains.iter().map(|(k, vs, ty)| (k.clone(), vs.iter().map(|v| show.value(v, Some(ty))).collect())).collect(),
-        tla_domains: Vec::new(),
+        tla_domains: t.domains.iter().map(|(k, vs, _)| (k.clone(), vs.iter().map(|v| crate::check::tla(&show.to_tla(v))).collect())).collect(),
         bounded: model.state_constraint.is_some(),
         symmetry: model.symmetry.clone(),
         show: Rc::new(show),

@@ -335,7 +335,7 @@ pub fn check(args: &CheckArgs) -> ExitCode {
             println!("{}", v.line());
         }
         if args.replay && v.verdict == "FAIL" {
-            unreplayed |= !crate::replay::run(v);
+            unreplayed |= !crate::replay::run(v, args.plain);
         }
     });
     if let Some(dir) = &args.itf
@@ -1017,7 +1017,7 @@ pub(crate) fn run_with(t: &Job, options: &Options) -> Result<manyan::Outcome, St
 
 /// A value as TLA⁺ reads it. Manyan writes a function of no arguments `()`;
 /// it is the empty sequence, `<<>>`, which TLA⁺ holds equal to it.
-fn tla(v: &manyan::Value) -> String {
+pub(crate) fn tla(v: &manyan::Value) -> String {
     use manyan::Value::*;
     let list = |xs: &[manyan::Value]| xs.iter().map(tla).collect::<Vec<_>>().join(", ");
     match v {
@@ -1085,7 +1085,12 @@ fn undetermined_error(v: &mut Verdict, t: &Job, o: &manyan::Outcome, vars: &[Str
 
 /// The action that, run alone from `last`, gives an outcome `failed` holds of.
 fn probe_actions(t: &Job, last: &manyan::Value, failed: impl Fn(&manyan::Outcome) -> bool) -> Option<String> {
-    t.actions.iter().map(|(_, python)| python).find(|python| probe(t, last, &format!("Step_{python}"), &failed)).cloned()
+    t.actions.iter().find(|(tla, _)| probe(t, last, &step_of(tla), &failed)).map(|(_, source)| source.clone())
+}
+
+/// The operator of all the steps of an action, as `A_take` gives `Step_take`.
+fn step_of(action: &str) -> String {
+    format!("Step_{}", action.strip_prefix("A_").unwrap_or(action))
 }
 
 /// Whether the step `next` from `last`, alone and with no invariant, gives
@@ -1112,6 +1117,7 @@ fn probe(t: &Job, last: &manyan::Value, next: &str, failed: impl Fn(&manyan::Out
 /// `last`: found among the calls of the parameters' domains by halving them,
 /// each half tried as one step.
 fn failing_call(t: &Job, last: &manyan::Value, action: &str, kind: &str) -> Option<String> {
+    let operator = &t.actions.iter().find(|(_, source)| source == action)?.0;
     let params: Vec<&str> = t.domains.iter().filter_map(|(k, _)| k.strip_prefix(action)?.strip_prefix('.')).collect();
     let values = |from: &[(String, Vec<String>)]| -> Vec<Vec<String>> {
         params
@@ -1129,7 +1135,7 @@ fn failing_call(t: &Job, last: &manyan::Value, action: &str, kind: &str) -> Opti
     }
     let step = |c: &Vec<usize>| {
         let args: Vec<&str> = c.iter().zip(&tla).map(|(&i, vs)| vs[i].as_str()).collect();
-        let call = if args.is_empty() { format!("A_{action}") } else { format!("A_{action}({})", args.join(", ")) };
+        let call = if args.is_empty() { operator.clone() } else { format!("{operator}({})", args.join(", ")) };
         if t.variables.is_empty() { format!("{call} /\\ UNCHANGED v_") } else { call }
     };
     let failed = |o: &manyan::Outcome| o.status != Status::Ok && tanny_message(&o.output).is_some_and(|m| m[0] == kind);
@@ -1245,7 +1251,9 @@ pub(crate) fn judge(v: &mut Verdict, t: &Job, o: &manyan::Outcome) {
     v.trace = trace(t, o, false);
     v.shown = trace(t, o, true);
     v.set_steps(steps(t, o));
-    v.calls = (1..o.states.len()).filter_map(|i| o.actions.get(i).map(|a| action(t, a))).collect();
+    // a lasso's last call steps back into its loop, unless it loops at its last state: it stays there
+    let last = o.states.len() - usize::from(o.loop_to.is_some_and(|l| l == o.states.len()));
+    v.calls = (1..=last).filter_map(|i| o.actions.get(i).map(|a| action(t, a))).collect();
     v.variables = t.variables.iter().map(|(n, _)| n.clone()).collect();
     v.loop_to = o.loop_to;
     v.params = t

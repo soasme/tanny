@@ -2,6 +2,8 @@
 
 ## 0.17.0
 
+- `tanny check --plain --replay` runs a TypeScript module with node and shows the same report as for Python: each call, the values it changes, and `reproduced` only where the same exception type is thrown on the same line ([#33](https://github.com/soasme/tanny/issues/33)).
+- `tanny check --replay` runs a failed property of a loop: the calls up to the loop, then the loop once, and says which state repeats ([#33](https://github.com/soasme/tanny/issues/33)).
 - `tanny check --plain` reads a call into a third-party function as any value of its result's type, when a stub or its declared types give the result and the call changes nothing, and refuses one whose effect is unknown, in Python and TypeScript ([#82](https://github.com/soasme/tanny/issues/82)).
 - Refuse `fair` and `strong_fair` (`weak_fairness` and `strong_fairness` in Temporal Typing) of an action that calls a library function or a function by its contract: fairness would force a value the function need never return, and a liveness property passed wrongly.
 - `tanny check --plain` refuses a TypeScript collection bound to a second name, as `const held = base`, unless it is a copy (`[...xs]`, `new Map(m)`, `structuredClone(xs)`), and keeps the last value of a Map key written twice.
