@@ -1,0 +1,12 @@
+FAIL tests/blood/seats_race/main.blood::seats_race (extracted)  assertion step_1 at tests/blood/seats_race/main.blood:15: assert at line 15
+    1. init: free=1, booked=0, t1_pc=0, t2_pc=0
+    2. start_reserve_1() at tests/blood/seats_race/main.blood:9: t1_pc=1
+    3. step_1() at tests/blood/seats_race/main.blood:9: t1_pc=9
+    4. start_reserve_2() at tests/blood/seats_race/main.blood:9: t2_pc=1
+    5. step_2() at tests/blood/seats_race/main.blood:9: t2_pc=9
+    6. step_1() at tests/blood/seats_race/main.blood:9: free=0, t1_pc=10
+    7. step_1() at tests/blood/seats_race/main.blood:9: booked=1, t1_pc=11
+    8. step_2() at tests/blood/seats_race/main.blood:9: t2_pc=10
+    9. step_2() at tests/blood/seats_race/main.blood:9: booked=2, t2_pc=11
+    10. step_1() at tests/blood/seats_race/main.blood:9: t1_pc=12
+    11. step_1() at tests/blood/seats_race/main.blood:9: assertion at tests/blood/seats_race/main.blood:15

@@ -578,6 +578,8 @@ pub(crate) struct Job {
     pub typed: Result<Typed, (String, String)>,
     /// How a trace names its first state.
     pub first: &'static str,
+    /// Whether a variable is the translation's own, which a trace does not show.
+    pub hidden: fn(&str) -> bool,
 }
 
 pub(crate) type Typed = (Vec<(String, String)>, Vec<(String, Vec<String>)>);
@@ -720,6 +722,7 @@ impl Job {
                 }
             },
             first: "init",
+            hidden: |_| false,
             show: Rc::new(PythonShow { t, params }),
             marked: None,
         }
@@ -1505,6 +1508,7 @@ pub(crate) fn trace(t: &Job, o: &manyan::Outcome, places: bool) -> Vec<String> {
             .variables
             .iter()
             .enumerate()
+            .filter(|(_, (name, _))| !(t.hidden)(name))
             .filter(|(_, (_, tla))| !places || n == 0 || state.field(tla) != o.states[n - 1].field(tla))
             .filter_map(|(i, (name, tla))| state.field(tla).map(|v| format!("{name}={}", t.show.var(i, v))))
             .collect();

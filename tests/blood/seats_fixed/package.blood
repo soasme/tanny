@@ -1,0 +1,5 @@
+Package {
+    name: "seats_fixed"
+    version: "0.1.0"
+    entry: "seats_fixed.main"
+}

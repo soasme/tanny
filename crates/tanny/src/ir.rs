@@ -350,6 +350,7 @@ fn job(doc: &Document, model: &Model, t: tanny_ir::Translation, options: &manyan
             "an inductive check ranges each variable over its type's domain, and a Temporal IR document gives domains by parameter, not by type".into(),
         )),
         first: "init",
+        hidden: if doc.language == Language::Blood { crate::blood::internal } else { |_| false },
     }
 }
 

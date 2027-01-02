@@ -1,0 +1,1 @@
+ERROR tests/blood/refused_mixed/main.blood::refused_mixed (extracted)  unsupported: tests/blood/refused_mixed/main.blood:9: refused_mixed.set takes the state as `mut`, and the state has atomics: tanny reads the functions of a state with atomics as tasks that share it, which take it as a shared borrow

@@ -96,9 +96,55 @@ work as they do for a document; a directory is checked package by package.
 | `+`, `-`, `*`, `/`, `%`, comparisons, `&&`, `\|\|`, `!` | the compiler's own: an overflow, a subtraction below zero, a division by zero is a `FAIL runtime` |
 | `assert cond` | a `FAIL assertion` on its line, with the calls that lead to it |
 | a call to a function of the package | inlined |
+| `std.sync.Atomic<u64>` (or `u8`, `u16`, `u32`, `bool`) in the state, with `load`, `store`, `fetch_add`, `fetch_sub` and `swap` | tasks that share the state: [below](#atomics-and-tasks) |
 
 A runtime error of the compiler is on the line of the function, not of the
 expression: the IR has no source lines.
+
+## Atomics and tasks
+
+Where the state has atomics, its functions are tasks that share it, and they take
+it as a shared borrow, `pub fn reserve(s: Seats)`, not as `mut`. Tanny runs **two
+tasks**. Each is idle, or in a call of a function; `start_reserve_1` starts a call
+in task 1, and `step_1` runs it to the end of its next atomic operation. The tasks
+interleave at the atomic operations, and only there: between two of them a task
+cannot be seen by another. A race that needs three tasks is not found.
+
+`tests/blood/seats_race`: each task reads the seat, and then takes it.
+
+```blood
+pub fn reserve(s: Seats) {
+    let n = s.free.load(.SeqCst)
+    if n > 0 {
+        s.free.store(n - 1, .SeqCst)
+        let _b = s.booked.fetch_add(1, .SeqCst)
+    }
+    assert s.booked.load(.SeqCst) <= 1
+}
+```
+
+```sh
+tanny check tests/blood/seats_race
+```
+
+```text
+FAIL tests/blood/seats_race/main.blood::seats_race (extracted)  assertion step_1 at tests/blood/seats_race/main.blood:15: assert at line 15
+    1. init: free=1, booked=0, t1_pc=0, t2_pc=0
+    2. start_reserve_1() at tests/blood/seats_race/main.blood:9: t1_pc=1
+    3. step_1() at tests/blood/seats_race/main.blood:9: t1_pc=9
+    4. start_reserve_2() at tests/blood/seats_race/main.blood:9: t2_pc=1
+    5. step_2() at tests/blood/seats_race/main.blood:9: t2_pc=9
+    6. step_1() at tests/blood/seats_race/main.blood:9: free=0, t1_pc=10
+    7. step_1() at tests/blood/seats_race/main.blood:9: booked=1, t1_pc=11
+    8. step_2() at tests/blood/seats_race/main.blood:9: t2_pc=10
+    9. step_2() at tests/blood/seats_race/main.blood:9: booked=2, t2_pc=11
+    10. step_1() at tests/blood/seats_race/main.blood:9: t1_pc=12
+    11. step_1() at tests/blood/seats_race/main.blood:9: assertion at tests/blood/seats_race/main.blood:15
+```
+
+`t1_pc` is where task 1 is, a number of the block of the compiler's IR; a trace
+leaves out the locals of a task. `tests/blood/seats_fixed` takes the seat with one
+`swap`, and passes. An atomic `fetch_add` or `fetch_sub` that wraps is a `FAIL`.
 
 ## What it refuses
 
@@ -106,7 +152,7 @@ Each is an `ERROR` with the line and the construct, and no verdict, never a `PAS
 
 | Blood | Why |
 | --- | --- |
-| concurrency: `fork`, `scope`, `race`, `Mutex`, `Atomic`, `Shared`, channels, `needs { std.tasks.Tasks }` | A function runs to its end as one step, so a race inside one would be missed. Tanny will not give a `PASS` that holds only for callers one at a time |
+| concurrency: `fork`, `scope`, `race`, `Mutex`, `Shared`, channels, `needs { std.tasks.Tasks }`, `compare_exchange`, and a state that has atomics and a function that takes it as `mut` | A function that is not a task runs to its end as one step, so a race inside one would be missed. Tanny will not give a `PASS` that holds only for callers one at a time |
 | effects: `needs`, `provide`, `std.sys` | a service is the caller's, which Tanny does not model |
 | `fails { E }` | a failure is a value the caller handles |
 | collections, `str`, floats, signed integers, other structs, generics, closures | not read yet |
@@ -114,7 +160,8 @@ Each is an `ERROR` with the line and the construct, and no verdict, never a `PAS
 | more than one state struct in a package | one state for each package |
 
 A race between the calls of a package is found, as `account_race` shows: the
-calls are the actions, and Tanny tries them in every order.
+calls are the actions, and Tanny tries them in every order. A race inside a call
+is found only between atomic operations, as above.
 
 ## Trust
 

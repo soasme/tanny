@@ -1,5 +1,0 @@
-Package {
-    name: "refused_atomic"
-    version: "0.1.0"
-    entry: "refused_atomic.main"
-}

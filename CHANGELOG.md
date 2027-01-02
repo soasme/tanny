@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- `tanny check` and `tanny translate` read a Blood package with Blood's compiler (experimental, and not part of a release until the maintainer says so): the state struct and the public functions that take it as `mut`, loops, branches, `match`, overflow traps and `assert`s, as [docs/blood.md](docs/blood.md) says. It refuses by name `fails`, effects, concurrency, collections and strings.
+- `tanny check` and `tanny translate` read a Blood package with Blood's compiler (experimental, and not part of a release until the maintainer says so): the state struct and the public functions that take it as `mut`, loops, branches, `match`, overflow traps and `assert`s, and two tasks that share a state of atomics, as [docs/blood.md](docs/blood.md) says. It refuses by name `fails`, effects, `fork`, `Mutex`, collections and strings.
 
 ## 0.17.0
 

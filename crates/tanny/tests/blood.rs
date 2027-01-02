@@ -107,6 +107,25 @@ fn arithmetic_boolean_operators_and_every_kind_of_loop_pass() {
 }
 
 #[test]
+fn two_tasks_that_read_a_seat_and_then_take_it_book_it_twice() {
+    let start = "FAIL tests/blood/seats_race/main.blood::seats_race (extracted)  assertion step_1 at tests/blood/seats_race/main.blood:15";
+    program("seats_race", 1, start, true);
+    if !compiler() {
+        return;
+    }
+    // each task reads the seat before the other takes it; the atomics are where the tasks interleave
+    let (_, out, _) = tanny(&["check", "tests/blood/seats_race"]);
+    assert!(out.contains("start_reserve_1() at tests/blood/seats_race/main.blood:9: t1_pc=1\n"), "{out}");
+    assert!(out.contains("booked=2"), "{out}");
+    assert!(!out.contains("i0_r_"), "a trace shows no local of a task: {out}");
+}
+
+#[test]
+fn a_seat_taken_by_one_atomic_swap_is_booked_once() {
+    program("seats_fixed", 0, "PASS tests/blood/seats_fixed/main.blood::seats_fixed (extracted)  56 states\n", true);
+}
+
+#[test]
 fn the_approval_that_counts_the_ones_before_it_passes() {
     program(
         "account_fixed",
@@ -134,7 +153,8 @@ fn what_tanny_does_not_read_is_refused_by_name() {
         ("refused_fails", "refused_fails.push has `fails`", 7),
         ("refused_tasks", "refused_tasks.record has `needs`: Blood's concurrency", 5),
         ("refused_sync", "refused_sync.record uses `Mutex`: Blood's concurrency", 6),
-        ("refused_atomic", "field n of refused_atomic.Hits has type std.sync.Atomic<u64>: Blood's concurrency", 3),
+        ("refused_cas", "refused_cas.bump uses compare_exchange", 5),
+        ("refused_mixed", "refused_mixed.set takes the state as `mut`, and the state has atomics", 9),
         ("refused_provide", "refused_provide.record uses `provide`: Blood's effects", 6),
         ("refused_collection", "refused_collection.note uses something tanny does not read yet", 5),
         ("refused_default", "field level of refused_default.Gauge has no default", 3),

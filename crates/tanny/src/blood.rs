@@ -6,17 +6,18 @@
 //! any IR document.
 //!
 //! What it does not read it refuses by name: collections, strings, `fails`,
-//! effects (`needs`, `provide`) and the concurrency of tasks, `Mutex` and
-//! `Atomic`. A function runs to its end as one step, so a race inside one
-//! would be missed: no verdict is better than a `PASS` that holds only for
-//! callers one at a time.
+//! effects (`needs`, `provide`) and the concurrency of `fork`, `Mutex` and
+//! channels. The functions of a state with atomics are two tasks that
+//! interleave at each atomic operation; any other function runs to its end as
+//! one step, so a race inside one would be missed: no verdict is better than
+//! a `PASS` that holds only for callers one at a time.
 //!
 //! The state is the struct `S` that the public functions take as `mut s: S`
 //! first, its fields with their defaults the initial state; each of those
 //! functions is an action. Blood has no mutable globals, so this is where its
 //! programs keep state. Calls between functions are inlined.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -36,8 +37,8 @@ fn refuse<T>(code: &'static str, message: impl Into<String>) -> Result<T> {
     Err(Refusal { code, message: message.into(), file: String::new(), line: 1 })
 }
 
-const CONCURRENCY: &str = "Blood's concurrency (tasks, `fork`, `scope`, channels, `Mutex`, `Atomic`, `Shared`) is not read yet: \
-tanny runs each function to its end as one step, so it would miss a race inside one";
+const CONCURRENCY: &str = "Blood's concurrency (tasks, `fork`, `scope`, channels, `Mutex`, `Shared`) is not read yet: \
+tanny reads the atomics of a state, and runs a function that has none to its end as one step, so it would miss a race inside it";
 const EFFECTS: &str = "Blood's effects (`needs`, `provide`, `std.sys`) are not read yet: tanny does not model a service";
 
 fn unsupported<T>(what: impl std::fmt::Display) -> Result<T> {
@@ -283,16 +284,46 @@ impl Scalar {
     }
 }
 
+/// A parameter of an action, its type, and the values the checker calls it with.
+struct Domain {
+    param: Param,
+    ty: Json,
+    values: Vec<Json>,
+}
+
+/// The model of the functions of a state with atomics, as tasks.
+struct Tasks {
+    variables: Vec<Json>,
+    init: Vec<Json>,
+    actions: Vec<Json>,
+    domains: Vec<Json>,
+}
+
 struct Field {
     name: String,
     kind: Scalar,
     ty: String,
+    /// whether it is an `Atomic`, which tasks share
+    atomic: bool,
     /// the variants of an enum, in the order of their tags
     variants: Option<Vec<String>>,
     offset: i64,
     /// the expression of its default
     init: Json,
 }
+
+/// Whether a variable is a local of a task, which a trace leaves out: `t1_i0_r_5`, `t1_a_reserve_n`.
+pub(crate) fn internal(name: &str) -> bool {
+    let rest = name.strip_prefix('t').unwrap_or("").trim_start_matches(|c: char| c.is_ascii_digit());
+    name.len() > 1
+        && name.as_bytes()[1].is_ascii_digit()
+        && (rest.starts_with("_a_")
+            || rest.starts_with("_i") && rest[2..].starts_with(|c: char| c.is_ascii_digit())
+            || rest.starts_with("_phi_"))
+}
+
+/// How many tasks share a state with atomics.
+const TASKS: usize = 2;
 
 // ---- the reader
 
@@ -323,21 +354,22 @@ impl Reader {
     fn read(&self) -> Result<Json> {
         let sigs = self.signatures()?;
         let source = Source::new(&self.root, &sigs);
-        let (state_name, actions) = self.actions(&sigs, &source)?;
-        let fields = self.fields(&state_name, &actions[0], &source)?;
-        let mut domains = Vec::new();
-        let mut params = Vec::new();
+        let (state_name, candidates) = self.candidates(&sigs)?;
+        let state_sig = sigs.iter().find(|s| s.name == state_name).unwrap_or(&candidates[0]);
+        let state_path = state_sig.file.clone();
+        let mut fields = self.fields(&state_name, &state_path, &source)?;
+        // where the state has atomics, its functions are tasks that share it
+        let tasks = fields.iter().any(|f| f.atomic);
+        let actions = self.select(candidates, tasks, &source)?;
+        let mut params: Vec<Vec<Domain>> = Vec::new();
         for a in &actions {
             let mut list = Vec::new();
             for p in a.params.iter().skip(1) {
                 let (ty, values) = self.domain(a, p, &source)?;
-                domains.push(json!([format!("{}.{}.{}", self.package, action_name(a), p.name), values]));
-                list.push((p.clone(), ty));
+                list.push(Domain { param: p.clone(), ty, values });
             }
             params.push(list);
         }
-        let mut fields = fields;
-        let lowered = self.lower(&sigs, &actions, &mut fields).map_err(|r| self.explained(r, &sigs, &source))?;
         let mut files: Vec<String> = Vec::new();
         let mut file = |f: &str| -> usize {
             let shown = self.display(f);
@@ -346,31 +378,49 @@ impl Reader {
                 files.len() - 1
             })
         };
-        let state_file = file(&actions[0].file);
-        let field_line = source.line_of(&actions[0].file, &format!("struct {}", state_name.rsplit('.').next().unwrap_or("")));
-        let variables: Vec<Json> = fields
+        let state_file = file(&state_path);
+        let field_line = source.line_of(&state_path, &format!("struct {}", state_name.rsplit('.').next().unwrap_or("")));
+        let mut variables: Vec<Json> = fields
             .iter()
             .map(
                 |f| json!({"name": f.name, "type": type_of(&f.ty, f.variants.as_deref()), "wheres": [], "at": [state_file, field_line, 0]}),
             )
             .collect();
-        let init: Vec<Json> = fields.iter().map(|f| op("eq", vec![json!({"k": "var", "name": f.name}), f.init.clone()])).collect();
-        let init_expr = init.into_iter().reduce(|a, b| op("and", vec![a, b])).unwrap_or_else(|| lit(json!(true)));
+        let mut init: Vec<Json> = fields.iter().map(|f| op("eq", vec![json!({"k": "var", "name": f.name}), f.init.clone()])).collect();
+        let at = |a: &Sig, file: usize| [file, source.line_of(&a.file, &format!("fn {}(", a.short())), 0];
         let mut action_docs = Vec::new();
-        for ((a, list), body) in actions.iter().zip(params).zip(lowered) {
-            let at = [file(&a.file), source.line_of(&a.file, &format!("fn {}(", a.short())), 0];
-            let returns = match &a.ret {
-                None => json!({"t": "none", "name": "()"}),
-                Some(t) => type_of(t, None),
-            };
-            action_docs.push(json!({
-                "name": action_name(a),
-                "params": list.iter().map(|(p, ty)| json!({"name": p.name, "type": ty, "wheres": []})).collect::<Vec<_>>(),
-                "returns": returns, "return_wheres": [], "requires": [], "pred": null, "ensures": [],
-                "frame": body.frame, "body": body.stmts, "at": at
-            }));
+        let mut domains = Vec::new();
+        if tasks {
+            let first = file(&actions[0].file);
+            let built = self
+                .lower(&sigs, &actions, &mut fields, |l| self.tasks(l, &actions, &params, [first, 1, 0]))
+                .map_err(|r| self.explained(r, &sigs, &source))?;
+            variables.extend(built.variables);
+            init.extend(built.init);
+            action_docs = built.actions;
+            domains = built.domains;
+        } else {
+            let lowered = self
+                .lower(&sigs, &actions, &mut fields, |l| actions.iter().map(|a| l.action(a)).collect::<Result<Vec<_>>>())
+                .map_err(|r| self.explained(r, &sigs, &source))?;
+            for ((a, list), body) in actions.iter().zip(&params).zip(lowered) {
+                for d in list {
+                    domains.push(json!([format!("{}.{}.{}", self.package, action_name(a), d.param.name), d.values]));
+                }
+                let returns = match &a.ret {
+                    None => json!({"t": "none", "name": "()"}),
+                    Some(t) => type_of(t, None),
+                };
+                action_docs.push(json!({
+                    "name": action_name(a),
+                    "params": list.iter().map(|d| json!({"name": d.param.name, "type": d.ty, "wheres": []})).collect::<Vec<_>>(),
+                    "returns": returns, "return_wheres": [], "requires": [], "pred": null, "ensures": [],
+                    "frame": body.frame, "body": body.stmts, "at": at(a, file(&a.file))
+                }));
+            }
         }
-        let names: Vec<String> = actions.iter().map(|a| action_name(a).to_string()).collect();
+        let init_expr = init.into_iter().reduce(|a, b| op("and", vec![a, b])).unwrap_or_else(|| lit(json!(true)));
+        let names: Vec<&str> = action_docs.iter().filter_map(|a| a["name"].as_str()).collect();
         Ok(json!({
             "temporal_ir": 0, "language": "blood", "files": files,
             "specs": [{
@@ -387,6 +437,72 @@ impl Reader {
             }],
             "diagnostics": []
         }))
+    }
+
+    /// The functions of a state with atomics as `TASKS` tasks. Each task is idle, or in a call, at a block
+    /// of its machine, with the locals of its instructions as variables; `start_f_t` calls `f` in task `t`,
+    /// and `step_t` runs it to the end of its next atomic operation. The tasks interleave there, and
+    /// only there: what a task does between two atomic operations, no other task can see.
+    fn tasks(&self, l: &mut Lowering<'_>, actions: &[Sig], params: &[Vec<Domain>], at: [usize; 3]) -> Result<Tasks> {
+        let mut out = Tasks { variables: Vec::new(), init: Vec::new(), actions: Vec::new(), domains: Vec::new() };
+        for t in 1..=TASKS {
+            let prefix = format!("t{t}_");
+            let arg = |a: &Sig, p: &Param| json!({"k": "var", "name": format!("{prefix}a_{}_{}", a.short(), p.name)});
+            let (entries, mut blocks) = l.task(actions, &arg)?;
+            let mut names = BTreeSet::new();
+            blocks.iter().for_each(|b| b.iter().for_each(|s| locals(s, &mut names)));
+            let all: Vec<String> = names.iter().cloned().collect();
+            for b in &mut blocks {
+                *b = to_vars(Json::Array(std::mem::take(b)), &prefix, &all, &l.bools).as_array().cloned().unwrap_or_default();
+            }
+            for n in &names {
+                let is_bool = l.bools.contains(n);
+                out.variables.push(json!({"name": format!("{prefix}{n}"), "type": if is_bool { json!({"t": "bool"}) } else { json!({"t": "int", "name": "i64"}) }, "wheres": [], "at": at}));
+                out.init.push(op(
+                    "eq",
+                    vec![json!({"k": "var", "name": format!("{prefix}{n}")}), lit(json!(if is_bool { json!(false) } else { json!(0) }))],
+                ));
+            }
+            let pc = json!({"k": "var", "name": format!("{prefix}pc")});
+            let mut chain: Vec<Json> = Vec::new();
+            for (id, b) in blocks.into_iter().enumerate().rev() {
+                chain = vec![json!({"k": "if", "cond": op("eq", vec![pc.clone(), lit(json!(id))]), "then": b, "else": chain})];
+            }
+            let step = vec![json!({"k": "while", "cond": lit(json!(true)), "body": chain, "at": at})];
+            for ((a, list), entry) in actions.iter().zip(params).zip(entries) {
+                let mut body = Vec::new();
+                for d in list {
+                    let name = format!("{prefix}a_{}_{}", a.short(), d.param.name);
+                    let zero = match d.ty["t"].as_str() {
+                        Some("bool") => lit(json!(false)),
+                        Some("variants") => variant(d.ty["cases"][0]["tag"].as_str().unwrap_or("")),
+                        _ => lit(json!(0)),
+                    };
+                    out.variables.push(json!({"name": name, "type": d.ty, "wheres": [], "at": at}));
+                    out.init.push(op("eq", vec![json!({"k": "var", "name": name}), zero]));
+                    body.push(json!({"k": "assign", "var": name, "value": {"k": "param", "name": d.param.name}}));
+                    out.domains.push(json!([format!("{}.start_{}_{t}.{}", self.package, a.short(), d.param.name), d.values]));
+                }
+                body.push(json!({"k": "assign", "var": format!("{prefix}pc"), "value": lit(json!(entry))}));
+                let here = [at[0], l.declared(&a.name).1, 0];
+                out.actions.push(action_doc(
+                    &format!("start_{}_{t}", a.short()),
+                    list,
+                    vec![json!({"expr": op("eq", vec![pc.clone(), lit(json!(0))]), "at": here})],
+                    body,
+                    here,
+                ));
+            }
+            let here = [at[0], l.declared(&actions[0].name).1, 0];
+            out.actions.push(action_doc(
+                &format!("step_{t}"),
+                &[],
+                vec![json!({"expr": op("ne", vec![pc.clone(), lit(json!(0))]), "at": here})],
+                step,
+                here,
+            ));
+        }
+        Ok(out)
     }
 
     /// A refusal that names the construct of the source that caused it, where the source says which.
@@ -440,36 +556,66 @@ impl Reader {
         Ok(out)
     }
 
-    /// The state struct's name, and the functions that take it first as `mut`.
-    fn actions(&self, sigs: &[Sig], source: &Source) -> Result<(String, Vec<Sig>)> {
+    /// The state struct's name, and the public functions that take it first.
+    fn candidates(&self, sigs: &[Sig]) -> Result<(String, Vec<Sig>)> {
         let is_struct = |ns: &str, ty: &str| {
             sigs.iter()
                 .find(|s| s.ret.as_deref() == Some(&format!("struct:{ns}.{ty}")) || s.ret.as_deref() == Some(&format!("struct:{ty}")))
         };
-        let candidates: Vec<&Sig> = sigs
+        let all: Vec<&Sig> = sigs
             .iter()
             .filter(|s| s.ret.as_ref().is_none_or(|r| !r.contains(':') || r.contains("->")))
-            .filter(|s| s.public && s.short() != "main" && s.params.first().is_some_and(|p| p.is_mut))
+            .filter(|s| s.public && s.short() != "main" && !s.params.is_empty())
             .filter(|s| s.params[0].ty.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '.'))
             .filter(|s| is_struct(s.namespace(), &s.params[0].ty).is_some())
             .collect();
-        let Some(first) = candidates.first() else {
+        let state = |s: &Sig| is_struct(s.namespace(), &s.params[0].ty).and_then(|t| t.ret.clone()).unwrap_or_default();
+        // the state is the struct of the first function that takes it as `mut`, else of the first that reads it
+        let Some(first) = all.iter().find(|s| s.params[0].is_mut).or(all.first()) else {
             return refuse(
                 "no-actions",
                 "no public function takes a state struct first as `mut`: write `pub fn take(mut s: State, ..)`, Blood has no mutable globals",
             );
         };
-        let state = |s: &Sig| is_struct(s.namespace(), &s.params[0].ty).map(|t| t.ret.clone().unwrap_or_default()).unwrap_or_default();
         let name = state(first).trim_start_matches("struct:").to_string();
         let mut out = Vec::new();
-        for s in &candidates {
+        for s in &all {
             let other = state(s).trim_start_matches("struct:").to_string();
-            if other != name {
+            if other == name {
+                out.push((*s).clone());
+            } else if s.params[0].is_mut {
                 return unsupported(format!(
                     "{} takes state {other}, and {} takes {name}: tanny checks one state struct for each package",
                     s.name, first.name
                 ));
             }
+        }
+        out.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok((name, out))
+    }
+
+    /// The actions among the functions that take the state: those that take it as `mut`, or, where the
+    /// state has atomics, all of them, as tasks that the checker interleaves.
+    fn select(&self, candidates: Vec<Sig>, tasks: bool, source: &Source) -> Result<Vec<Sig>> {
+        let actions: Vec<Sig> = candidates.into_iter().filter(|s| tasks || s.params[0].is_mut).collect();
+        if let Some(shared) = actions.iter().find(|s| tasks && s.params[0].is_mut) {
+            return Err(Refusal {
+                code: "unsupported",
+                message: format!(
+                    "{} takes the state as `mut`, and the state has atomics: tanny reads the functions of a state with atomics as tasks that share it, which take it as a shared borrow",
+                    shared.name
+                ),
+                file: self.display(&shared.file),
+                line: source.line_of(&shared.file, &format!("fn {}(", shared.short())),
+            });
+        }
+        if actions.is_empty() {
+            return refuse(
+                "no-actions",
+                "no public function takes a state struct first as `mut`: write `pub fn take(mut s: State, ..)`, Blood has no mutable globals",
+            );
+        }
+        for s in &actions {
             if s.generic {
                 return unsupported(format!("{} is generic: tanny reads only functions of concrete types", s.name));
             }
@@ -486,20 +632,18 @@ impl Reader {
                     line: source.line_of(&s.file, &format!("fn {}(", s.short())),
                 });
             }
-            out.push((*s).clone());
         }
-        out.sort_by(|a, b| a.name.cmp(&b.name));
-        Ok((name, out))
+        Ok(actions)
     }
 
     /// The fields of the state struct, with their defaults. Where each is in memory is the compiler's: `lower` finds it.
-    fn fields(&self, state: &str, first: &Sig, source: &Source) -> Result<Vec<Field>> {
-        let shown = self.display(&first.file);
+    fn fields(&self, state: &str, file: &str, source: &Source) -> Result<Vec<Field>> {
+        let (namespace, short) = state.rsplit_once('.').unwrap_or(("", state));
         let fail = |message: String| Refusal {
             code: "unsupported",
             message,
-            file: shown.clone(),
-            line: source.line_of(&first.file, &format!("struct {}", state.rsplit('.').next().unwrap_or(""))),
+            file: self.display(file),
+            line: source.line_of(file, &format!("struct {short}")),
         };
         let text = self.show(state).map_err(&fail)?;
         let (Some(open), Some(close)) = (text.find('{'), text.rfind('}')) else {
@@ -513,10 +657,25 @@ impl Reader {
                 Some((t, d)) => (t.trim(), Some(d.trim())),
                 None => (rest.trim(), None),
             };
-            if ["Atomic", "Mutex", "Shared", "Channel"].iter().any(|w| ty.contains(w)) {
-                return Err(fail(format!("field {} of {state} has type {ty}: {CONCURRENCY}", name.trim())));
+            // an atomic is read as the number or the boolean it holds; the functions that share it are tasks
+            let inner = ty.strip_prefix("std.sync.Atomic<").or(ty.strip_prefix("Atomic<")).and_then(|t| t.strip_suffix('>')).map(str::trim);
+            let atomic = inner.is_some();
+            let (ty, default) = match (inner, default) {
+                (Some(inner), Some(d)) => {
+                    let value = d.strip_prefix("std.sync.Atomic.new(").or(d.strip_prefix("Atomic.new(")).and_then(|v| v.strip_suffix(')'));
+                    (inner, value.map(str::trim).or(Some(d)))
+                }
+                (Some(inner), None) => (inner, None),
+                (None, d) => (ty, d),
+            };
+            if !atomic && ["Atomic", "Mutex", "Shared", "Channel"].iter().any(|w| ty.contains(w)) || atomic && Scalar::of(ty).is_none() {
+                return Err(fail(format!(
+                    "field {} of {state} has type {}: {CONCURRENCY}",
+                    name.trim(),
+                    rest.split('=').next().unwrap_or(ty).trim()
+                )));
             }
-            let variants = if Scalar::of(ty).is_none() { self.enum_variants(first.namespace(), ty) } else { None };
+            let variants = if Scalar::of(ty).is_none() { self.enum_variants(namespace, ty) } else { None };
             let Some(kind) = Scalar::of(ty).or(variants.as_ref().map(|_| Scalar::Uint(8))) else {
                 return Err(fail(format!(
                     "field {} of {state} has type {ty}: tanny reads bool, u8, u16, u32, u64 and enums of variants without data",
@@ -544,7 +703,7 @@ impl Reader {
                     )));
                 }
             };
-            out.push(Field { name: name.trim().to_string(), kind, ty: ty.to_string(), variants, offset: 0, init });
+            out.push(Field { name: name.trim().to_string(), kind, ty: ty.to_string(), atomic, variants, offset: 0, init });
         }
         if out.is_empty() {
             return Err(fail(format!("{state} has no fields")));
@@ -638,7 +797,13 @@ impl Reader {
     }
 
     /// The bodies of the actions, read from the IR the compiler lowers them to.
-    fn lower(&self, sigs: &[Sig], actions: &[Sig], fields: &mut [Field]) -> Result<Vec<Lowered>> {
+    fn lower<T>(
+        &self,
+        sigs: &[Sig],
+        actions: &[Sig],
+        fields: &mut [Field],
+        then: impl FnOnce(&mut Lowering<'_>) -> Result<T>,
+    ) -> Result<T> {
         let dir = tempfile::tempdir().map_err(|e| Refusal { code: "internal", message: e.to_string(), file: String::new(), line: 1 })?;
         let copy = dir.path().join("package");
         copy_dir(&self.root, &copy).map_err(|e| Refusal {
@@ -698,6 +863,7 @@ impl Reader {
         }
         let source = Source::new(&self.root, sigs);
         let fields: &[Field] = fields;
+        let tasks = fields.iter().any(|f| f.atomic);
         let mut lowering = Lowering {
             funcs: &funcs,
             sigs,
@@ -708,8 +874,10 @@ impl Reader {
             frame: BTreeMap::new(),
             stack: Vec::new(),
             instances: 0,
+            tasks,
+            bools: HashSet::new(),
         };
-        actions.iter().map(|a| lowering.action(a)).collect()
+        then(&mut lowering)
     }
 
     /// A Blood program that calls each action once, so that the compiler keeps them, and one function
@@ -721,16 +889,18 @@ impl Reader {
             let value = match &f.variants {
                 Some(vs) => format!("{}.{}", f.ty, vs[0]),
                 None if f.kind == Scalar::Bool => "true".to_string(),
-                None => "1".to_string(),
+                None => format!("1{}", f.ty),
             };
-            text += &format!("\nfn tanny_probe_{i}(mut s: {state}) {{\n    s.{} = {value}\n}}\n", f.name);
+            let set =
+                if f.atomic { format!("s.{}.store({value}, std.sync.Ordering.SeqCst)", f.name) } else { format!("s.{} = {value}", f.name) };
+            text += &format!("\nfn tanny_probe_{i}(mut s: {state}) {{\n    {set}\n}}\n");
         }
         text += &format!("\npub fn tanny_run() {{\n    let s = {state} {{}}\n");
         for i in 0..fields.len() {
             text += &format!("    tanny_probe_{i}(mut s)\n");
         }
         for (i, a) in actions.iter().enumerate() {
-            let mut args = vec!["mut s".to_string()];
+            let mut args = vec![if a.params[0].is_mut { "mut s" } else { "s" }.to_string()];
             for (j, p) in a.params.iter().enumerate().skip(1) {
                 let name = format!("a{i}_{j}");
                 match Scalar::of(&p.ty) {
@@ -897,22 +1067,96 @@ enum Operand {
 
 #[derive(Clone, Debug)]
 enum Inst {
-    Alloca { dst: String },
-    Store { bits: u32, val: Operand, ptr: Operand },
-    Load { dst: String, bits: u32, ptr: Operand },
-    Gep { dst: String, base: Operand, offset: i64 },
-    Bin { dst: String, op: String, wraps: bool, bits: u32, a: Operand, b: Operand },
-    Icmp { dst: String, pred: String, a: Operand, b: Operand },
-    Cast { dst: String, kind: String, to: u32, val: Operand },
-    Select { dst: String, cond: Operand, a: Operand, b: Operand },
-    Overflow { dst: String, op: String, bits: u32, a: Operand, b: Operand },
-    Extract { dst: String, src: Operand, index: usize },
-    Trap { name: String, site: i64 },
-    Call { dst: Option<String>, callee: String, args: Vec<(String, Operand)> },
-    Phi { dst: String, incoming: Vec<(Operand, String)> },
+    Alloca {
+        dst: String,
+    },
+    Store {
+        bits: u32,
+        val: Operand,
+        ptr: Operand,
+        atomic: bool,
+    },
+    Load {
+        dst: String,
+        bits: u32,
+        ptr: Operand,
+        atomic: bool,
+    },
+    /// `fetch_add`, `fetch_sub` and the like: read, write, and the old value
+    Rmw {
+        dst: String,
+        op: String,
+        bits: u32,
+        ptr: Operand,
+        val: Operand,
+    },
+    Gep {
+        dst: String,
+        base: Operand,
+        offset: i64,
+    },
+    Bin {
+        dst: String,
+        op: String,
+        wraps: bool,
+        bits: u32,
+        a: Operand,
+        b: Operand,
+    },
+    Icmp {
+        dst: String,
+        pred: String,
+        a: Operand,
+        b: Operand,
+    },
+    Cast {
+        dst: String,
+        kind: String,
+        to: u32,
+        val: Operand,
+    },
+    Select {
+        dst: String,
+        cond: Operand,
+        a: Operand,
+        b: Operand,
+    },
+    Overflow {
+        dst: String,
+        op: String,
+        bits: u32,
+        a: Operand,
+        b: Operand,
+    },
+    Extract {
+        dst: String,
+        src: Operand,
+        index: usize,
+    },
+    Trap {
+        name: String,
+        site: i64,
+    },
+    Call {
+        dst: Option<String>,
+        callee: String,
+        args: Vec<(String, Operand)>,
+    },
+    Phi {
+        dst: String,
+        incoming: Vec<(Operand, String)>,
+    },
     Br(String),
-    CondBr { cond: Operand, yes: String, no: String },
-    Switch { val: Operand, default: String, cases: Vec<(i128, String)> },
+    CondBr {
+        cond: Operand,
+        yes: String,
+        no: String,
+    },
+    Switch {
+        val: Operand,
+        default: String,
+        cases: Vec<(i128, String)>,
+    },
     Ret(Option<Operand>),
     Unreachable,
 }
@@ -960,7 +1204,11 @@ fn parse_inst(line: &str, func: &str) -> Result<Option<Inst>> {
         Some((d, b)) if d.starts_with('%') => (Some(d[1..].to_string()), b),
         _ => (None, line),
     };
-    let toks: Vec<&str> = body.split(|c: char| c.is_whitespace() || c == ',').filter(|t| !t.is_empty()).collect();
+    let mut toks: Vec<&str> = body.split(|c: char| c.is_whitespace() || c == ',').filter(|t| !t.is_empty()).collect();
+    let atomic = toks.get(1) == Some(&"atomic") && matches!(toks[0], "load" | "store");
+    if atomic {
+        toks.remove(1);
+    }
     let Some(&opcode) = toks.first() else { return Ok(None) };
     let need = |what: &str| -> Result<String> {
         dst.clone().ok_or_else(|| Refusal {
@@ -985,13 +1233,19 @@ fn parse_inst(line: &str, func: &str) -> Result<Option<Inst>> {
             }
         }
         "store" => match (bits_of(toks[1]), toks.get(3)) {
-            (Some(bits), Some(&"ptr")) => Inst::Store { bits, val: operand(toks[2]), ptr: operand(toks[4]) },
+            (Some(bits), Some(&"ptr")) => Inst::Store { bits, val: operand(toks[2]), ptr: operand(toks[4]), atomic },
             _ if toks[1] == "{}" => return Ok(None),
             _ => return bad(),
         },
         "load" => match bits_of(toks[1]) {
-            Some(bits) if toks[2] == "ptr" => Inst::Load { dst: need("load")?, bits, ptr: operand(toks[3]) },
+            Some(bits) if toks[2] == "ptr" => Inst::Load { dst: need("load")?, bits, ptr: operand(toks[3]), atomic },
             _ if toks[1] == "{}" => return Ok(None),
+            _ => return bad(),
+        },
+        "atomicrmw" => match (toks.get(2), toks.get(4).and_then(|t| bits_of(t))) {
+            (Some(&"ptr"), Some(bits)) => {
+                Inst::Rmw { dst: need("atomicrmw")?, op: toks[1].to_string(), bits, ptr: operand(toks[3]), val: operand(toks[5]) }
+            }
             _ => return bad(),
         },
         "getelementptr" => match toks.as_slice() {
@@ -1146,6 +1400,12 @@ fn parse_functions(text: &str, prefix: &str, out: &mut HashMap<String, Func>) ->
             if t.is_empty() {
                 continue;
             }
+            if t.contains(" cmpxchg ") {
+                // its result is a pair that the compiler keeps in a struct: say what it is, not what it is in
+                bad = Some(format!(
+                    "{name} uses compare_exchange, which tanny does not read yet: it reads load, store, fetch_add, fetch_sub and swap of an atomic"
+                ));
+            }
             match parse_inst(t, &name) {
                 Ok(Some(i)) => blocks.last_mut().map(|b| b.insts.push(i)).unwrap_or_default(),
                 Ok(None) => {}
@@ -1155,6 +1415,87 @@ fn parse_functions(text: &str, prefix: &str, out: &mut HashMap<String, Func>) ->
         out.insert(symbol.to_string(), Func { name, params, blocks, bad });
     }
     Ok(())
+}
+
+// ---- tasks
+
+/// The names of the locals that a statement writes or an expression reads.
+fn locals(v: &Json, out: &mut BTreeSet<String>) {
+    match v {
+        Json::Object(m) => {
+            match (m.get("k").and_then(Json::as_str), m.get("name").or(m.get("local"))) {
+                (Some("local"), Some(Json::String(n))) | (Some("assign"), Some(Json::String(n))) if m.get("var").is_none() => {
+                    out.insert(n.clone());
+                }
+                _ => {}
+            }
+            m.values().for_each(|x| locals(x, out));
+        }
+        Json::Array(xs) => xs.iter().for_each(|x| locals(x, out)),
+        _ => {}
+    }
+}
+
+/// The statement with each local a variable of the task, and each `reset` the locals cleared.
+fn to_vars(v: Json, prefix: &str, all: &[String], bools: &HashSet<String>) -> Json {
+    match v {
+        Json::Array(items) => Json::Array(
+            items
+                .into_iter()
+                .flat_map(|i| {
+                    if i["k"] == "reset" {
+                        all.iter()
+                            .filter(|n| *n != "pc")
+                            .map(|n| {
+                                let clear = if bools.contains(n) { json!(false) } else { json!(0) };
+                                json!({"k": "assign", "var": format!("{prefix}{n}"), "value": lit(clear)})
+                            })
+                            .collect()
+                    } else {
+                        vec![to_vars(i, prefix, all, bools)]
+                    }
+                })
+                .collect(),
+        ),
+        Json::Object(mut m) => {
+            match m.get("k").and_then(Json::as_str) {
+                Some("local") => return json!({"k": "var", "name": format!("{prefix}{}", m["name"].as_str().unwrap_or(""))}),
+                Some("assign") if m.get("local").is_some_and(|l| !l.is_null()) => {
+                    let name = m.remove("local").and_then(|n| n.as_str().map(str::to_string)).unwrap_or_default();
+                    m.insert("var".into(), json!(format!("{prefix}{name}")));
+                }
+                _ => {}
+            }
+            Json::Object(m.into_iter().map(|(k, x)| (k, to_vars(x, prefix, all, bools))).collect())
+        }
+        other => other,
+    }
+}
+
+/// The state variables a statement writes.
+fn written(v: &Json, out: &mut BTreeSet<String>) {
+    match v {
+        Json::Object(m) => {
+            if let (Some("assign"), Some(Json::String(n))) = (m.get("k").and_then(Json::as_str), m.get("var")) {
+                out.insert(n.clone());
+            }
+            m.values().for_each(|x| written(x, out));
+        }
+        Json::Array(xs) => xs.iter().for_each(|x| written(x, out)),
+        _ => {}
+    }
+}
+
+/// An action of a task that returns nothing.
+fn action_doc(name: &str, list: &[Domain], requires: Vec<Json>, body: Vec<Json>, at: [usize; 3]) -> Json {
+    let mut frame = BTreeSet::new();
+    body.iter().for_each(|s| written(s, &mut frame));
+    json!({
+        "name": name,
+        "params": list.iter().map(|d| json!({"name": d.param.name, "type": d.ty, "wheres": []})).collect::<Vec<_>>(),
+        "returns": {"t": "none", "name": "()"}, "return_wheres": [], "requires": requires, "pred": null, "ensures": [],
+        "frame": frame, "body": body, "at": at
+    })
 }
 
 // ---- from the IR to statements
@@ -1183,8 +1524,14 @@ enum Val {
 /// Where a call returns to.
 #[derive(Clone)]
 enum Back {
+    /// the end of an action that is one step
     Action(Option<bool>),
-    Call { local: Option<String>, next: usize },
+    /// the end of a task's call: it is idle again
+    Task,
+    Call {
+        local: Option<String>,
+        next: usize,
+    },
 }
 
 struct Lowering<'a> {
@@ -1198,6 +1545,10 @@ struct Lowering<'a> {
     frame: BTreeMap<String, ()>,
     stack: Vec<String>,
     instances: usize,
+    /// whether the functions are tasks: each atomic operation ends a step
+    tasks: bool,
+    /// the locals that hold a boolean
+    bools: HashSet<String>,
 }
 
 fn lit(v: Json) -> Json {
@@ -1236,30 +1587,34 @@ fn wrapped(e: Json, bits: u32) -> Json {
 }
 
 impl Lowering<'_> {
-    fn action(&mut self, a: &Sig) -> Result<Lowered> {
-        self.blocks.clear();
-        self.frame.clear();
-        self.stack.clear();
-        self.instances = 0;
-        let file = self.shown.display(&a.file);
-        let wrap = |mut r: Refusal| {
-            if r.file.is_empty() {
-                r.file = file.clone();
-                r.line = self.source.line_of(&a.file, &format!("fn {}(", a.short()));
-            }
-            r
-        };
-        let func = self.funcs.iter().find(|(_, f)| f.name == a.name).map(|(_, f)| f).ok_or_else(|| {
-            wrap(Refusal {
-                code: "internal",
-                message: format!("the compiler's IR has no function {}", a.name),
-                file: String::new(),
-                line: 1,
-            })
-        })?;
+    /// A refusal, at the function it is about.
+    fn located(&self, a: &Sig, mut r: Refusal) -> Refusal {
+        if r.file.is_empty() {
+            r.file = self.shown.display(&a.file);
+            r.line = self.source.line_of(&a.file, &format!("fn {}(", a.short()));
+        }
+        r
+    }
+
+    fn function(&self, a: &Sig) -> Result<&'_ Func> {
+        self.funcs.iter().find(|(_, f)| f.name == a.name).map(|(_, f)| f).ok_or_else(|| {
+            self.located(
+                a,
+                Refusal {
+                    code: "internal",
+                    message: format!("the compiler's IR has no function {}", a.name),
+                    file: String::new(),
+                    line: 1,
+                },
+            )
+        })
+    }
+
+    /// What an action is called with: the state, and each parameter as `param` says.
+    fn args_of(&self, a: &Sig, func: &Func, param: &dyn Fn(&Sig, &Param) -> Json) -> Vec<Val> {
         let mut args = vec![Val::Ptr(Ptr::State(0))];
         for (i, p) in a.params.iter().enumerate().skip(1) {
-            let v = json!({"k": "param", "name": p.name});
+            let v = param(a, p);
             // a value of an enum that is not Copy is lent by a pointer
             let lent = func.params.get(i).is_some_and(|(ty, _)| ty == "ptr");
             args.push(match self.shown.enum_variants(a.namespace(), &p.ty) {
@@ -1269,7 +1624,18 @@ impl Lowering<'_> {
                 None => Val::Int(v),
             });
         }
-        let entry = self.instance(func, args, Back::Action(a.ret.as_ref().map(|t| t == "bool"))).map_err(wrap)?;
+        args
+    }
+
+    fn action(&mut self, a: &Sig) -> Result<Lowered> {
+        self.blocks.clear();
+        self.frame.clear();
+        self.stack.clear();
+        self.instances = 0;
+        let funcs = self.funcs;
+        let func = funcs.values().find(|f| f.name == a.name).ok_or_else(|| self.function(a).err().unwrap())?;
+        let args = self.args_of(a, func, &|_, p| json!({"k": "param", "name": p.name}));
+        let entry = self.instance(func, args, Back::Action(a.ret.as_ref().map(|t| t == "bool"))).map_err(|r| self.located(a, r))?;
         let mut stmts = vec![assign("pc", lit(json!(entry)))];
         let mut chain: Vec<Json> = Vec::new();
         for (id, b) in std::mem::take(&mut self.blocks).into_iter().enumerate().rev() {
@@ -1279,6 +1645,23 @@ impl Lowering<'_> {
         let line = self.declared(&a.name).1;
         stmts.push(json!({"k": "while", "cond": lit(json!(true)), "body": chain, "at": [0, line, 0]}));
         Ok(Lowered { frame: self.frame.keys().cloned().collect(), stmts })
+    }
+
+    /// The machine of one task: the blocks of every action, and where each starts. Block 0 is idle.
+    fn task(&mut self, actions: &[Sig], arg: &dyn Fn(&Sig, &Param) -> Json) -> Result<(Vec<usize>, Vec<Vec<Json>>)> {
+        self.blocks.clear();
+        self.bools.clear();
+        self.stack.clear();
+        self.instances = 0;
+        self.new_block();
+        let funcs = self.funcs;
+        let mut entries = Vec::new();
+        for a in actions {
+            let func = funcs.values().find(|f| f.name == a.name).ok_or_else(|| self.function(a).err().unwrap())?;
+            let args = self.args_of(a, func, arg);
+            entries.push(self.instance(func, args, Back::Task).map_err(|r| self.located(a, r))?);
+        }
+        Ok((entries, std::mem::take(&mut self.blocks)))
     }
 
     fn new_block(&mut self) -> usize {
@@ -1325,6 +1708,7 @@ impl Lowering<'_> {
                 Inst::Extract { dst, index: 1, .. } => (dst, true),
                 Inst::Overflow { dst, .. } => {
                     let n = name(dst);
+                    self.bools.insert(format!("{n}_f"));
                     vals.insert(dst.clone(), Val::Pair(local(&format!("{n}_v")), local(&format!("{n}_f"))));
                     continue;
                 }
@@ -1332,12 +1716,16 @@ impl Lowering<'_> {
                 | Inst::Cast { dst, .. }
                 | Inst::Extract { dst, .. }
                 | Inst::Load { dst, .. }
+                | Inst::Rmw { dst, .. }
                 | Inst::Select { dst, .. }
                 | Inst::Phi { dst, .. } => (dst, false),
                 Inst::Call { dst: Some(dst), .. } => (dst, false),
                 _ => continue,
             };
             let l = local(&name(kind.0));
+            if kind.1 {
+                self.bools.insert(name(kind.0));
+            }
             vals.insert(kind.0.clone(), if kind.1 { Val::Bool(l) } else { Val::Int(l) });
         }
         loop {
@@ -1416,6 +1804,8 @@ impl Lowering<'_> {
             let mut at = ids[block.label.as_str()];
             for i in &block.insts {
                 let mut stmts: Vec<Json> = Vec::new();
+                // in a task, the step ends after an atomic operation
+                let mut yields = false;
                 let mut define = |dst: &String, v: Val| match v {
                     Val::Int(e) | Val::Bool(e) => stmts.push(assign(&name(dst), e)),
                     Val::Pair(a, b) => {
@@ -1428,7 +1818,7 @@ impl Lowering<'_> {
                     Inst::Alloca { .. } | Inst::Phi { .. } => {}
                     Inst::Gep { dst, .. } if vals.contains_key(dst) => {}
                     Inst::Gep { .. } => return unsupported(format!("{} computes a pointer that tanny cannot follow", func.name)),
-                    Inst::Store { bits, val, ptr } => {
+                    Inst::Store { bits, val, ptr, atomic } => {
                         let Val::Ptr(p) = read(ptr)? else {
                             return unsupported(format!("{} stores through a computed pointer", func.name));
                         };
@@ -1454,15 +1844,17 @@ impl Lowering<'_> {
                                 };
                                 self.frame.insert(var.clone(), ());
                                 stmts.push(json!({"k": "assign", "var": var, "value": e}));
+                                yields = *atomic && self.tasks;
                             }
                             Ptr::Slot(s, o) => stmts.push(assign(&format!("{s}_{o}"), int(val)?)),
                             Ptr::Cell(_) => return unsupported(format!("{} writes an argument it was called with", func.name)),
                         }
                     }
-                    Inst::Load { dst, bits, ptr } => {
+                    Inst::Load { dst, bits, ptr, atomic } => {
                         let Val::Ptr(p) = read(ptr)? else { return unsupported(format!("{} loads through a computed pointer", func.name)) };
                         let v = match p {
                             Ptr::State(o) => {
+                                yields = *atomic && self.tasks;
                                 let f = self.field(o, *bits, &func.name)?;
                                 let var = json!({"k": "var", "name": f.name});
                                 match &f.variants {
@@ -1475,6 +1867,37 @@ impl Lowering<'_> {
                             Ptr::Cell(e) => e,
                         };
                         define(dst, Val::Int(v));
+                    }
+                    Inst::Rmw { dst, op: o, bits, ptr, val } => {
+                        let Val::Ptr(Ptr::State(off)) = read(ptr)? else {
+                            return unsupported(format!("{} updates an atomic that is not a field of the state", func.name));
+                        };
+                        let (var, kind) = self.field(off, *bits, &func.name).map(|f| (f.name.clone(), f.kind))?;
+                        let old = json!({"k": "var", "name": var});
+                        let (old_int, v) =
+                            (if kind == Scalar::Bool { if_expr(old.clone(), lit(json!(1)), lit(json!(0))) } else { old }, int(val)?);
+                        let max = lit(json!(if *bits >= 31 { i32::MAX as i64 } else { (1i64 << bits) - 1 }));
+                        let (wraps, new) = match o.as_str() {
+                            "add" => (
+                                op("int.gt", vec![old_int.clone(), op("int.sub", vec![max, v.clone()])]),
+                                op("int.add", vec![old_int.clone(), v]),
+                            ),
+                            "sub" => (op("int.lt", vec![old_int.clone(), v.clone()]), op("int.sub", vec![old_int.clone(), v])),
+                            "xchg" => (lit(json!(false)), v),
+                            p => {
+                                return unsupported(format!(
+                                    "{} uses the atomic operation `{p}`: tanny reads fetch_add, fetch_sub and swap",
+                                    func.name
+                                ));
+                            }
+                        };
+                        define(dst, Val::Int(old_int));
+                        let at_line = self.declared(&func.name).1;
+                        stmts.push(json!({"k": "if", "cond": wraps, "then": [{"k": "fail", "message": "atomic operation wraps", "at": [0, at_line, 0]}], "else": []}));
+                        let stored = if kind == Scalar::Bool { op("ne", vec![new, lit(json!(0))]) } else { new };
+                        self.frame.insert(var.clone(), ());
+                        stmts.push(json!({"k": "assign", "var": var, "value": stored}));
+                        yields = self.tasks;
                     }
                     Inst::Bin { dst, op: o, wraps, bits, a, b } => {
                         let v = match (o.as_str(), *bits) {
@@ -1614,6 +2037,11 @@ impl Lowering<'_> {
                             stmts.push(json!({"k": "return", "value": e}));
                         }
                         Back::Action(None) => stmts.push(json!({"k": "return", "value": null})),
+                        Back::Task => {
+                            stmts.push(json!({"k": "reset"}));
+                            stmts.push(assign("pc", lit(json!(0))));
+                            stmts.push(json!({"k": "return", "value": null}));
+                        }
                         Back::Call { local: l, next } => {
                             if let (Some(l), Some(v)) = (l, v) {
                                 stmts.push(assign(l, int(v)?));
@@ -1624,6 +2052,12 @@ impl Lowering<'_> {
                     Inst::Unreachable => {}
                 }
                 self.blocks[at].extend(stmts);
+                if yields {
+                    let next = self.new_block();
+                    self.blocks[at].push(assign("pc", lit(json!(next))));
+                    self.blocks[at].push(json!({"k": "return", "value": null}));
+                    at = next;
+                }
             }
         }
         self.stack.pop();
