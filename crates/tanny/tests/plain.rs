@@ -192,20 +192,22 @@ fn replay_says_reproduced_only_of_the_exception_the_trace_has() {
 
 #[test]
 fn replay_says_what_differs_of_the_line_and_of_the_exception() {
-    let body = "def f():\n    assert False\n";
-    let (code, out) = replayed(body, "assertion", "2", &["AssertionError"]);
+    let (code, out) = replayed("def f():\n    assert False\n", "assertion", "2", &[]);
     assert_eq!(code, 0, "{out}");
-    let (code, out) = replayed(body, "assertion", "5", &["AssertionError"]);
-    assert_eq!(code, 1, "{out}");
-    assert!(out.ends_with("not reproduced: the trace has line 5, the call raised at line 2\n"), "{out}");
-    let (code, out) = replayed(body, "assertion", "5", &["KeyError"]);
+    let (code, out) = replayed("def f():\n    raise ValueError('closed')\n", "assertion", "2", &[]);
+    assert_eq!(code, 0, "{out}");
+    let body = "def f():\n    if False:\n        assert False\n    raise KeyError\n";
+    let (code, out) = replayed(body, "assertion", "3", &[]);
     assert_eq!(code, 1, "{out}");
     assert!(
         out.ends_with(
-            "not reproduced: the trace has KeyError, the call raised AssertionError; the trace has line 5, the call raised at line 2\n"
+            "not reproduced: the trace has AssertionError, the call raised KeyError; the trace has line 3, the call raised at line 4\n"
         ),
         "{out}"
     );
+    let (code, out) = replayed("def f():\n    assert False\n", "assertion", "5", &[]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.ends_with("not reproduced: the trace has line 5, the call raised at line 2\n"), "{out}");
 }
 
 #[test]

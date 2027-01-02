@@ -9,11 +9,8 @@ use serde_json::json;
 use crate::check::Verdict;
 
 /// The exceptions Python raises where Tanny's runtime error says `detail`: none
-/// where the trace does not name one.
-fn raised(kind: &str, detail: &str) -> Vec<&'static str> {
-    if kind == "assertion" {
-        return vec!["AssertionError"];
-    }
+/// where the trace does not name one. An assertion's is read from its line.
+fn raised(detail: &str) -> Vec<&'static str> {
     let named = |words: &[&str]| words.iter().any(|w| detail.contains(w));
     match () {
         _ if named(&["division or modulo by zero", "division by zero"]) => vec!["ZeroDivisionError"],
@@ -46,7 +43,7 @@ pub(crate) fn run(v: &Verdict) -> bool {
         println!("replay: cannot run python3");
         return false;
     };
-    let job = json!({ "calls": v.calls, "variables": v.variables, "raised": raised(kind, &v.detail) });
+    let job = json!({ "calls": v.calls, "variables": v.variables, "raised": raised(&v.detail) });
     let _ = child.stdin.take().expect("piped").write_all(job.to_string().as_bytes());
     child.wait().is_ok_and(|s| s.success())
 }
@@ -57,9 +54,8 @@ mod tests {
 
     #[test]
     fn a_runtime_error_names_the_exception_python_raises() {
-        assert_eq!(raised("runtime", "integer division or modulo by zero"), ["ZeroDivisionError"]);
-        assert_eq!(raised("runtime", "pop from empty list"), ["IndexError"]);
-        assert_eq!(raised("assertion", "assert at line 3"), ["AssertionError"]);
-        assert!(raised("runtime", "choose found no element").is_empty());
+        assert_eq!(raised("integer division or modulo by zero"), ["ZeroDivisionError"]);
+        assert_eq!(raised("pop from empty list"), ["IndexError"]);
+        assert!(raised("choose found no element").is_empty());
     }
 }

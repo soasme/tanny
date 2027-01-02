@@ -494,8 +494,8 @@ reproduced: assertion at pool.py:13
 ```
 
 A replay says `reproduced` only when the call fails with the exception the
-trace has (`AssertionError` of an assertion, as `ZeroDivisionError` of a
-division by zero) and, of an assertion, on its line; else it says what
+trace has (of an assertion, the one its line raises, `AssertionError` or the
+class of its `raise`; of a division by zero, `ZeroDivisionError`) and, of an assertion, on its line; else it says what
 differed, as `not reproduced: the trace has KeyError, the call raised
 ZeroDivisionError`, and the exit status is 2. A `FAIL` of a property is not replayed: no line of the
 program states it. `--replay` runs `python3`, and the module's own code at

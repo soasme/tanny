@@ -1,6 +1,7 @@
 """Run the program a FAIL was found in: `python3 replay.py FILE MODEL KIND LINE`,
 with the calls, state names and the exceptions the trace names on stdin as JSON."""
 
+import ast
 import importlib.util
 import json
 import sys
@@ -12,6 +13,21 @@ spec = importlib.util.spec_from_file_location("replayed", path)
 module = importlib.util.module_from_spec(spec)
 sys.modules["replayed"] = module
 spec.loader.exec_module(module)
+
+
+def raised_at(line):
+    """What the statement on `line` raises: `assert` an AssertionError, `raise E(...)` an E."""
+    for node in ast.walk(ast.parse(open(path).read())):
+        if getattr(node, "lineno", None) == int(line):
+            if isinstance(node, ast.Assert):
+                return ["AssertionError"]
+            if isinstance(node, ast.Raise) and node.exc is not None:
+                exc = node.exc.func if isinstance(node.exc, ast.Call) else node.exc
+                return [exc.id] if isinstance(exc, ast.Name) else []
+    return []
+
+
+raised = raised_at(line) if kind == "assertion" and line else job["raised"]
 target = getattr(module, model, None)
 # a class is a model of its own: one object, called by its methods' names
 self = target() if isinstance(target, type) else None
@@ -41,14 +57,14 @@ for i, call in enumerate(job["calls"], 1):
             print(f"not reproduced: {call} raised {type(e).__name__}")
             sys.exit(1)
         differs = []
-        if job["raised"] and type(e).__name__ not in job["raised"]:
-            differs.append(f"the trace has {' or '.join(job['raised'])}, the call raised {type(e).__name__}")
+        if raised and not {c.__name__ for c in type(e).__mro__} & set(raised):
+            differs.append(f"the trace has {' or '.join(raised)}, the call raised {type(e).__name__}")
         if line and line != str(frame.lineno):
             differs.append(f"the trace has line {line}, the call raised at line {frame.lineno}")
         if differs:
             print(f"not reproduced: {'; '.join(differs)}")
             sys.exit(1)
-        print(f"reproduced: {kind} at {path}:{frame.lineno}" + ("" if job["raised"] else "; the trace names no exception"))
+        print(f"reproduced: {kind} at {path}:{frame.lineno}" + ("" if raised else "; the trace names no exception"))
         sys.exit(0)
     after = state()
     changed = ", ".join(f"{n}={v}" for n, v in after.items() if v != before[n]) or "unchanged"
