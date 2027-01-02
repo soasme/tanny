@@ -1633,6 +1633,7 @@ These are:
 
 - `tanny check --trace`
 - `tanny check --inductive`
+- `tanny check --plain`
 - `tanny check --inferred`
 - `tanny check --timeout`
 - `tanny check --memory`
