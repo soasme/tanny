@@ -98,12 +98,13 @@ impl Program {
     }
 
     /// The function `Opaque(f)` makes the contract of `f`, by `f`'s qualified
-    /// name, in the module of `path` or a module it imports from.
+    /// name, in the module of `path` or a module it imports from, or one named
+    /// as what it stands for, as a plain module's stub is.
     pub fn stub(&self, path: &Path, qualname: &str) -> Option<&Function> {
         let module = self.modules.iter().find(|m| m.0 == path).map(|m| m.1.as_str())?;
         let seen = |f: &Function| {
             let of = f.qualname.rsplit_once('.').map_or("", |(m, _)| m);
-            of == module || self.imports_from.iter().any(|(p, m)| p == path && m == of)
+            of == module || f.qualname == qualname || self.imports_from.iter().any(|(p, m)| p == path && m == of)
         };
         self.functions.iter().find(|f| f.stands_for.as_deref() == Some(qualname) && seen(f))
     }

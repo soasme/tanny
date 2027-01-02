@@ -182,6 +182,7 @@ const bindings = []; // { sym, name, node, value }
 const functions = [];
 const classes = [];
 let assertSymbol;
+const imported = new Map(); // symbol -> { from, q }: the module and the qualified name of what it gives
 
 for (const s of sf.statements) {
   try {
@@ -189,11 +190,19 @@ for (const s of sf.statements) {
       const from = s.moduleSpecifier.text;
       const c = s.importClause;
       if (c?.isTypeOnly) continue;
-      const local = c?.name ?? (c?.namedBindings && ts.isNamespaceImport(c.namedBindings) ? c.namedBindings.name : undefined);
-      if (!ASSERT_MODULES.has(from) || local === undefined || (c.name && c.namedBindings)) {
-        refuse("unsupported", s, `imports ${from}: plain code imports nothing but assert (import assert from "node:assert")`);
+      if (c === undefined) refuse("unsupported", s, `import "${from}" runs that module at import`);
+      if (ASSERT_MODULES.has(from)) {
+        const local = c.name ?? (c.namedBindings && ts.isNamespaceImport(c.namedBindings) ? c.namedBindings.name : undefined);
+        if (local === undefined || (c.name && c.namedBindings)) refuse("unsupported", s, `imports ${from}: assert comes as import assert from "node:assert"`);
+        assertSymbol = symbolOf(local);
+      } else {
+        // a module tanny does not read: what it gives is called, as a library
+        if (c.name) imported.set(symbolOf(c.name), { from, q: `${from}.default` });
+        if (c.namedBindings && ts.isNamespaceImport(c.namedBindings)) imported.set(symbolOf(c.namedBindings.name), { from, q: from });
+        for (const e of c.namedBindings && ts.isNamedImports(c.namedBindings) ? c.namedBindings.elements : []) {
+          if (!e.isTypeOnly) imported.set(symbolOf(e.name), { from, q: `${from}.${(e.propertyName ?? e.name).text}` });
+        }
       }
-      assertSymbol = symbolOf(local);
     } else if (ts.isTypeAliasDeclaration(s) || ts.isInterfaceDeclaration(s) || ts.isEmptyStatement(s)) {
       continue;
     } else if (ts.isVariableStatement(s)) {
@@ -484,7 +493,44 @@ class Body {
     }
   }
 
+  /** The module and the qualified name of the library function `e` names, as `{ from: "node:path", q: "node:path.join" }`. */
+  library(e) {
+    e = skip(e);
+    if (ts.isIdentifier(e)) return imported.get(symbolOf(e));
+    const of = ts.isPropertyAccessExpression(e) ? this.library(e.expression) : undefined;
+    return of && { from: of.from, q: `${of.q}.${e.name.text}` };
+  }
+
+  /** A call to code tanny does not read: any value of its result, when it changes nothing. */
+  libraryCall(node, { from, q }) {
+    const sig = checker.getResolvedSignature(node);
+    const ret = sig?.declaration && checker.getReturnTypeOfSignature(sig);
+    if (!ret || ret.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) {
+      refuse("unsupported", node, `${q} is not read, and nothing says what it returns or changes: declare it in a .d.ts file that this file references, as declare module "${from}" { export function f(x: number): boolean; }`);
+    }
+    const params = sig.declaration.parameters;
+    if (params.some((p) => p.questionToken || p.dotDotDotToken || p.initializer) || params.length !== node.arguments.length) {
+      refuse("bad-arity", node, `${q} is called with the ${params.length} arguments it declares, and none optional or rest`);
+    }
+    node.arguments.forEach((a, i) => {
+      const t = checker.getTypeAtLocation(params[i].type ?? params[i]);
+      if (!byValue(checker.getTypeAtLocation(a)) || !byValue(t)) refuse("unsupported", a, `${words(a)} is given to ${q}, which may change a list, Set or Map it is given`);
+    });
+    const values = valuesOf(ret);
+    if (values === undefined) {
+      refuse("missing-domain", node, `${q} returns ${checker.typeToString(ret)}, which has no values to choose from: declare it as 0 | 1 | 2, or boolean`);
+    }
+    const args = node.arguments.map((a) => this.expr(a));
+    const fn = { name: q.split(".").pop(), qualname: q, params: params.map((p) => ({ name: p.name.text, type: irType(checker.getTypeAtLocation(p.type ?? p), p), wheres: [] })), returns: irType(ret, node), return_wheres: [], requires: [], ensures: [], body: null, opaque: true, at: place(sig.declaration) };
+    const declared = sig.declaration.getSourceFile();
+    const from_ = `${path.basename(declared.fileName)} line ${declared.getLineAndCharacterOfPosition(sig.declaration.getStart()).line + 1}`;
+    this.model.library.set(q, { fn, values, at: place(node), from: from_ });
+    return { k: "apply", function: q, args };
+  }
+
   call(node) {
+    const of = this.library(node.expression);
+    if (of !== undefined) return this.libraryCall(node, of);
     const f = skip(node.expression);
     if (ts.isPropertyAccessExpression(f)) {
       const name = f.name.text;
@@ -567,6 +613,8 @@ class Body {
     }
     if (ts.isCallExpression(e)) {
       const f = skip(e.expression);
+      const of = this.library(f);
+      if (of) refuse("unsupported", node, `${of.q} is called for its effect, which is not read: a call to code tanny does not read gives a value`);
       if (ts.isIdentifier(f) && assertSymbol && symbolOf(f) === assertSymbol) return this.asserted(e, node);
       if (ts.isPropertyAccessExpression(f)) {
         const name = f.name.text;
@@ -648,6 +696,7 @@ class Model {
     this.used = new Set();
     this.fields = []; // { sym, name, node, init }
     this.actions = [];
+    this.library = new Map(); // qualified name -> { fn, values, at } of each library function it calls
     this.info = { constants: [], states: [], actions: [] };
   }
   fieldBinding(sym) {
@@ -757,6 +806,7 @@ function build(model, members, refused) {
       state_constraint: null,
       action_constraint: null,
       check_deadlock: false,
+      by_contract: [...model.library.values()].map((l) => ({ function: l.fn.qualname, domains: [["return", l.values]] })),
       diagnostics: [],
     };
   } catch (e) {
@@ -822,6 +872,7 @@ if (syntax.length > 0) {
     const at = out.diagnostics.length;
     out.diagnostics.push(...b.diagnostics);
     b.model.diagnostics = b.diagnostics.map((_, i) => at + i);
+    for (const l of m.library.values()) if (!out.functions.some((f) => f.qualname === l.fn.qualname)) out.functions.push(l.fn);
     if (b.spec) out.specs.push(b.spec);
     out.models.push(b.model);
     if (b.spec) {
@@ -858,6 +909,7 @@ if (syntax.length > 0) {
         };
         changes(body);
       }
+      for (const { fn, values, from: declared } of m.library.values()) text += `  call ${fn.qualname} gives one of ${shown(values)}, from its declaration in ${declared}, trusted not to raise\n`;
       inferred[m.name] = text;
     }
   }

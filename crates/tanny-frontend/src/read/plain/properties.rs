@@ -117,13 +117,18 @@ impl Reader {
                 Stmt::ImportFrom(i) if from_tanny(s) => {
                     for a in &i.names {
                         let name = a.name.id.as_str();
-                        if a.asname.is_some() || !VOCABULARY.contains(&name) {
+                        if a.asname.is_some() || !(VOCABULARY.contains(&name) || name == "Opaque") {
                             refuse(format!("import {name} from tanny under its own name, one of {}", VOCABULARY.join(", ")));
                         }
                         block.imported.insert(name.to_string());
                     }
                 }
                 Stmt::Pass(_) => {}
+                Stmt::FunctionDef(d) => {
+                    if let Err(why) = self.stub(file, d) {
+                        refuse(format!("{}: {why}", d.name.id));
+                    }
+                }
                 Stmt::Assign(a) => {
                     let [Expr::Name(n)] = &a.targets[..] else {
                         refuse("a property is stated as name = always(P)".into());
@@ -153,7 +158,7 @@ impl Reader {
                     }
                     Err(why) => refuse(why),
                 },
-                _ => refuse("only from tanny import, properties and fairness are read in this block".into()),
+                _ => refuse("only from tanny import, properties, fairness and stubs are read in this block".into()),
             }
         }
         block.clauses
