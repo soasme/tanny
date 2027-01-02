@@ -843,6 +843,10 @@ impl<'p> T<'p> {
                 }
             }
         }
+        // a choice is searched only where the step's variables depend on it: with none, the dummy's
+        if spec.variables.is_empty() {
+            step.push("v_' = v_".into());
+        }
         let mut with_result = names.clone();
         with_result.push(("result".into(), "r.ret".into(), a.returns.clone()));
         if let Some(p) = &a.pred {
