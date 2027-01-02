@@ -1755,7 +1755,8 @@ impl<'p> T<'p> {
     /// name `n`: by the contract `Opaque(q)` gives it, in an action's body.
     fn stood_for(&self, cx: &Cx, e: &Expr, n: &str, q: &str, args: &[Expr]) -> Result<(String, Type)> {
         let Some(f) = self.program.stub(&cx.path, q) else {
-            let message = format!("{q} is not read, and nothing says what it returns or changes: give it a stub, Annotated[R, Opaque({q})]");
+            let message =
+                format!("{q} is not read, and nothing says what it returns or changes: give it a stub, Annotated[R, Opaque({q})]");
             return Err(self.unsupported(cx, e, message));
         };
         if f.params.len() != args.len() {

@@ -104,7 +104,7 @@ impl Program {
         let module = self.modules.iter().find(|m| m.0 == path).map(|m| m.1.as_str())?;
         let seen = |f: &Function| {
             let of = f.qualname.rsplit_once('.').map_or("", |(m, _)| m);
-            of == module || f.qualname == qualname || self.imports_from.iter().any(|(p, m)| p == path && m == of)
+            of == module || (f.qualname == qualname && f.loc.path == path) || self.imports_from.iter().any(|(p, m)| p == path && m == of)
         };
         self.functions.iter().find(|f| f.stands_for.as_deref() == Some(qualname) && seen(f))
     }

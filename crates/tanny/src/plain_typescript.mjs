@@ -33,10 +33,21 @@ const SAFE = [-(2 ** 53 - 1), 2 ** 53 - 1];
 const MUTATORS = new Set(["add", "delete", "clear", "set", "push", "pop", "shift", "unshift", "splice", "sort", "reverse", "fill", "copyWithin"]);
 const ASSERT_MODULES = new Set(["node:assert", "assert", "node:assert/strict", "assert/strict"]);
 
-const program = ts.createProgram({
-  rootNames: [file],
-  options: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext, strict: true, noEmit: true, types: [], skipLibCheck: true },
-});
+const options = { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext, strict: true, noEmit: true, types: [], skipLibCheck: true };
+const host = ts.createCompilerHost(options);
+// a `declare module "m" { ... }` of the file is a stub of what the module `m` gives: a module file
+// only augments a module found, so the compiler reads the stubs as the script file that declares them
+const text = fs.readFileSync(file, "utf8");
+const parsed = ts.createSourceFile(file, text, options.target, true);
+const stubs = parsed.statements.filter((s) => ts.isModuleDeclaration(s) && ts.isStringLiteral(s.name) && s.modifiers?.some((m) => m.kind === ts.SyntaxKind.DeclareKeyword));
+const stubFile = `${file}.stubs.d.ts`;
+if (stubs.length > 0) {
+  const read = host.getSourceFile.bind(host);
+  const exists = host.fileExists.bind(host);
+  host.getSourceFile = (name, ...rest) => (name === stubFile ? ts.createSourceFile(name, stubs.map((s) => s.getText(parsed)).join("\n"), ...rest) : read(name, ...rest));
+  host.fileExists = (name) => name === stubFile || exists(name);
+}
+const program = ts.createProgram({ rootNames: stubs.length > 0 ? [file, stubFile] : [file], options, host });
 const sf = program.getSourceFile(file);
 const checker = program.getTypeChecker();
 const stem = path.basename(file).replace(/\.[cm]?tsx?$/, "");
@@ -203,7 +214,7 @@ for (const s of sf.statements) {
           if (!e.isTypeOnly) imported.set(symbolOf(e.name), { from, q: `${from}.${(e.propertyName ?? e.name).text}` });
         }
       }
-    } else if (ts.isTypeAliasDeclaration(s) || ts.isInterfaceDeclaration(s) || ts.isEmptyStatement(s)) {
+    } else if (ts.isTypeAliasDeclaration(s) || ts.isInterfaceDeclaration(s) || ts.isEmptyStatement(s) || (ts.isModuleDeclaration(s) && ts.isStringLiteral(s.name) && s.modifiers?.some((m) => m.kind === ts.SyntaxKind.DeclareKeyword))) {
       continue;
     } else if (ts.isVariableStatement(s)) {
       const flags = s.declarationList.flags;
@@ -435,11 +446,20 @@ class Body {
     return refuse("unsupported", node, `${ts.SyntaxKind[node.kind]} is not supported in an expression`);
   }
 
+  /** A library call is refused for its own reasons first: where nothing says what it returns, its type is no reason. */
+  resolved(node) {
+    const call = skip(node);
+    const of = ts.isCallExpression(call) ? this.library(call.expression) : undefined;
+    if (of) this.libraryCall(call, of);
+  }
+
   boolean(node) {
+    this.resolved(node);
     if (this.kind(node) !== "bool") refuse("unsupported", node, `${words(node)} is not a boolean: JavaScript reads it as true or false by its truth, which is not read; write a comparison`);
     return this.expr(node);
   }
   int(node) {
+    this.resolved(node);
     if (this.kind(node) !== "int") refuse("unsupported", node, `${words(node)} is not a number`);
     return this.expr(node);
   }
@@ -506,7 +526,11 @@ class Body {
     const sig = checker.getResolvedSignature(node);
     const ret = sig?.declaration && checker.getReturnTypeOfSignature(sig);
     if (!ret || ret.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) {
-      refuse("unsupported", node, `${q} is not read, and nothing says what it returns or changes: declare it in a .d.ts file that this file references, as declare module "${from}" { export function f(x: number): boolean; }`);
+      refuse("unsupported", node, `${q} is not read, and nothing says what it returns or changes: declare it above its import, as declare module "${from}" { export function f(x: number): boolean; }`);
+    }
+    const declared = sig.declaration.getSourceFile();
+    if (!declared.isDeclarationFile && declared !== sf) {
+      refuse("unsupported", node, `${q} is code of your own in ${path.basename(declared.fileName)}, which is not read yet: declare it above its import, as declare module "${from}" { export function f(x: number): boolean; }`);
     }
     const params = sig.declaration.parameters;
     if (params.some((p) => p.questionToken || p.dotDotDotToken || p.initializer) || params.length !== node.arguments.length) {
@@ -522,7 +546,6 @@ class Body {
     }
     const args = node.arguments.map((a) => this.expr(a));
     const fn = { name: q.split(".").pop(), qualname: q, params: params.map((p) => ({ name: p.name.text, type: irType(checker.getTypeAtLocation(p.type ?? p), p), wheres: [] })), returns: irType(ret, node), return_wheres: [], requires: [], ensures: [], body: null, opaque: true, at: place(sig.declaration) };
-    const declared = sig.declaration.getSourceFile();
     const from_ = `${path.basename(declared.fileName)} line ${declared.getLineAndCharacterOfPosition(sig.declaration.getStart()).line + 1}`;
     this.model.library.set(q, { fn, values, at: place(node), from: from_ });
     return { k: "apply", function: q, args };

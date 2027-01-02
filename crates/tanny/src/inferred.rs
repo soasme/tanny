@@ -63,7 +63,11 @@ pub(crate) fn show(program: &Program, model: &Model) -> String {
         let Some((_, values)) = model.domains.iter().find(|(k, _)| *k == format!("{}.return", f.name)) else { continue };
         let values = values.iter().map(Value::to_string).collect::<Vec<_>>().join(", ");
         let from = if f.loc.line == 0 { "what tanny knows of it".into() } else { format!("the stub at line {}", f.loc.line) };
-        let _ = writeln!(out, "  call {} gives one of {{{values}}}, from {from}, trusted not to raise", f.stands_for.as_deref().unwrap_or(&f.name));
+        let _ = writeln!(
+            out,
+            "  call {} gives one of {{{values}}}, from {from}, trusted not to raise",
+            f.stands_for.as_deref().unwrap_or(&f.name)
+        );
     }
     out
 }

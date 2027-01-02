@@ -73,22 +73,35 @@ impl Reader {
             _ => None,
         }
         .ok_or("a stub returns Annotated[R, Opaque(m.g)], naming the function it stands for")?;
-        if !d.body.iter().all(|s| matches!(s, Stmt::Pass(_)) || matches!(s, Stmt::Expr(e) if e.value.is_ellipsis_literal_expr() || e.value.is_string_literal_expr())) {
+        if !d.body.iter().all(|s| {
+            matches!(s, Stmt::Pass(_))
+                || matches!(s, Stmt::Expr(e) if e.value.is_ellipsis_literal_expr() || e.value.is_string_literal_expr())
+        }) {
             return Err("a stub has no body but `...`".into());
         }
         let name = d.name.id.to_string();
-        if self.program.functions.iter().any(|f| f.name == name || f.stands_for.as_deref() == Some(&q)) {
+        if self
+            .program
+            .functions
+            .iter()
+            .any(|f| f.name == name || (f.stands_for.as_deref() == Some(&q) && f.loc.path == self.files[file].path))
+        {
             return Err(format!("{name} or {q} is stubbed twice"));
         }
         let mut params = Vec::new();
         for p in d.parameters.iter_non_variadic_params() {
-            let Some(ann) = p.parameter.annotation.as_deref() else { return Err(format!("parameter {}: give its type", p.parameter.name.id)) };
+            let Some(ann) = p.parameter.annotation.as_deref() else {
+                return Err(format!("parameter {}: give its type", p.parameter.name.id));
+            };
             if p.default.is_some() || d.parameters.vararg.is_some() || d.parameters.kwarg.is_some() {
                 return Err("a stub's parameters have no default, *args or **kwargs".into());
             }
             let ty = self.ty(file, ann).map_err(|m| format!("parameter {}: {m}", p.parameter.name.id))?;
             if changeable(&ty) {
-                return Err(format!("parameter {}: a call may change a list, set or dict it is given, so it is no pure call", p.parameter.name.id));
+                return Err(format!(
+                    "parameter {}: a call may change a list, set or dict it is given, so it is no pure call",
+                    p.parameter.name.id
+                ));
             }
             params.push(Param { name: p.parameter.name.id.to_string(), ty, written: self.files[file].source[ann.range()].to_string() });
         }
@@ -126,28 +139,40 @@ impl Reader {
         domains: &mut Vec<(String, Vec<Value>)>,
         refusals: &mut Vec<(TextRange, &'static str, String)>,
     ) {
-        let mut calls = Calls { reader: self, file, found: Vec::new() };
-        for s in actions.iter().flat_map(|a| a.body.iter().flatten()) {
-            calls.visit_stmt(s);
+        let mut found = Vec::new();
+        for a in actions {
+            let mut calls = Calls { reader: self, file, found: Vec::new() };
+            a.body.iter().flatten().for_each(|s| calls.visit_stmt(s));
+            // a method of a module object is copied into each action that calls it, one
+            // copy to a call: two calls of it in a step would share one choice
+            for (i, (q, at)) in calls.found.iter().enumerate() {
+                if calls.found[..i].iter().any(|(_, other)| other == at) {
+                    refusals.push((*at, "unsupported", format!("{q} is called twice by {}, through one method: each call is a choice of its own, which a method copied twice cannot give", a.name)));
+                }
+            }
+            found.extend(calls.found);
         }
         // a helper's too, which translation then refuses by what it says
+        let mut calls = Calls { reader: self, file, found };
         for s in self.program.functions.iter().filter(|f| !f.opaque).flat_map(|f| &f.body) {
             calls.visit_stmt(s);
         }
         let found = calls.found;
         let enum_domains = self.enum_domains(file);
+        let path = self.files[file].path.clone();
         for (q, at) in found {
-            if !self.program.functions.iter().any(|f| f.stands_for.as_deref() == Some(&q))
+            let mine = |f: &&Function| f.stands_for.as_deref() == Some(&q) && f.loc.path == path;
+            if !self.program.functions.iter().any(|f| mine(&f))
                 && let Some((types, returns)) = known(&q)
             {
-                let params = types
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, ty)| Param { name: format!("a{i}"), written: format!("{ty:?}"), ty })
-                    .collect();
-                self.opaque(file, q.replace('.', "_"), q.clone(), params, returns, None);
+                let params =
+                    types.into_iter().enumerate().map(|(i, ty)| Param { name: format!("a{i}"), written: format!("{ty:?}"), ty }).collect();
+                // named by its last word, as `exists`, unless another function has it
+                let last = q.rsplit('.').next().unwrap_or(&q).to_string();
+                let name = if self.program.functions.iter().any(|f| f.name == last) { q.replace('.', "_") } else { last };
+                self.opaque(file, name, q.clone(), params, returns, None);
             }
-            let Some(f) = self.program.functions.iter().find(|f| f.stands_for.as_deref() == Some(&q)) else { continue };
+            let Some(f) = self.program.functions.iter().find(mine) else { continue };
             let key = format!("{}.return", f.name);
             if domains.iter().any(|d| d.0 == key) {
                 continue;

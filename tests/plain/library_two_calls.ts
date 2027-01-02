@@ -8,8 +8,11 @@
  *     fancy.ready -> false, true
  */
 
-/// <reference path="./stubs/fancy.d.ts" />
 import { ready } from "fancy";
+
+declare module "fancy" {
+  export function ready(name: string): boolean;
+}
 
 let differ = false;
 
