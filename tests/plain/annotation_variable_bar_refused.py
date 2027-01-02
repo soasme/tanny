@@ -13,5 +13,4 @@ n: Annotated[int, Where(lambda v: v <= 2)] | None = 1
 
 def step():
     global n
-    if n < 3:
-        n += 1
+    n = 3 if n == 1 else 1
