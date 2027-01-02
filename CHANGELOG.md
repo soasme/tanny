@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `tanny check --plain` reads a TSX button and its `useState` setter, maps the click and its captured values to [React.tla](https://github.com/soasme/React.tla), and says the count one click commits in React 18.3.1 and 19.3.1 (`setCount(count + 1)` twice commits 1, two updaters commit 2); it refuses any other React version and any code it does not read, among them a name that hides the state or its setter, as a handler's parameter ([#82](https://github.com/soasme/tanny/issues/82)).
+
 ## 0.17.0
 
 - `tanny check` reads the Temporal Typing annotations of a Python file of code: `Where` on a variable is an invariant and on a parameter a domain, `Requires` limits the calls, `Ensures` and `Where` on a result are checked of every call, and `Modifies` is a write set that a call must keep, with the body as the transition ([#90](https://github.com/soasme/tanny/issues/90)).

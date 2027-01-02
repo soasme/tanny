@@ -47,6 +47,11 @@ by the task and do not require repeated confirmation.
 * `crates/tanny/skill` is the pinned suite's `skills/temporal-typing`,
   which `tanny skill` prints; when the pin moves, copy it over (a test
   checks they are the same).
+* `crates/tanny/react` is the pinned `tests/react-tla/modules`, React.tla at a
+  release (a submodule), which `check --plain` of a TSX button runs with
+  Manyan; `make react` installs the React 18 and 19 its oracle compares with.
+  When the pin moves, copy the modules over and update `VERSIONS` in
+  `react.rs` (a test checks both).
 * Manyan is a crates.io dependency (`manyan`), pinned to a release.
 * A translation Manyan rejects is tanny's bug: an ERROR `internal`, never
   the user's FAIL.
