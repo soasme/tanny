@@ -263,6 +263,9 @@ pub(crate) fn verdict(doc: &Document, model: &Model, search: &Search) -> Verdict
         params: Vec::new(),
         checked: None,
         inferred: String::new(),
+        failing: None,
+        calls: Vec::new(),
+        variables: Vec::new(),
         extracted: false,
     };
     let diagnostics: Vec<_> = model.diagnostics.iter().filter_map(|&i| doc.diagnostics.get(i)).collect();
@@ -327,6 +330,7 @@ fn job(doc: &Document, model: &Model, t: tanny_ir::Translation, options: &manyan
         prelude: ("Ir", tanny_ir::PRELUDE),
         variables: t.variables.iter().map(|(n, tla, _)| (n.clone(), tla.clone())).collect(),
         domains: t.domains.iter().map(|(k, vs, ty)| (k.clone(), vs.iter().map(|v| show.value(v, Some(ty))).collect())).collect(),
+        tla_domains: Vec::new(),
         bounded: model.state_constraint.is_some(),
         symmetry: model.symmetry.clone(),
         show: Rc::new(show),

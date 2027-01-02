@@ -99,6 +99,16 @@ pub struct Verdict {
     /// What `--inferred` shows of the module read, before the verdict.
     #[serde(skip)]
     pub inferred: String,
+    /// The call that fails, of an assertion or runtime FAIL: the trace's last
+    /// step, which reaches no state, as `take(who='a')`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failing: Option<String>,
+    /// Each call of the trace in order, the failing one last: what `--replay` runs.
+    #[serde(skip)]
+    pub calls: Vec<String>,
+    /// The names of the state variables, as the source has them.
+    #[serde(skip)]
+    pub variables: Vec<String>,
     /// Read from code with no Temporal Typing, as the line says.
     #[serde(skip)]
     pub extracted: bool,
@@ -318,10 +328,14 @@ pub fn check(args: &CheckArgs) -> ExitCode {
         .limited(args.timeout, args.memory)
         .plainly(args.plain)
         .showing(args.inferred);
+    let mut unreplayed = false;
     let report = check_report(&args.paths, &args.root, &args.model, &search, |v| {
         if !args.json && !(args.quiet && v.verdict == "PASS") {
             print!("{}", v.inferred);
             println!("{}", v.line());
+        }
+        if args.replay && v.verdict == "FAIL" {
+            unreplayed |= !crate::replay::run(v);
         }
     });
     if let Some(dir) = &args.itf
@@ -343,7 +357,7 @@ pub fn check(args: &CheckArgs) -> ExitCode {
             );
         }
     }
-    if report.verdicts.iter().any(|v| v.verdict == "ERROR") || !report.unread.is_empty() {
+    if report.verdicts.iter().any(|v| v.verdict == "ERROR") || !report.unread.is_empty() || unreplayed {
         ExitCode::from(2)
     } else if report.verdicts.iter().any(|v| v.verdict == "FAIL") {
         ExitCode::from(1)
@@ -454,6 +468,9 @@ pub(crate) fn verdict(program: &Program, model: &Model, search: &Search) -> Verd
         params: Vec::new(),
         checked: None,
         inferred: if search.inferred { crate::inferred::show(program, model) } else { String::new() },
+        failing: None,
+        calls: Vec::new(),
+        variables: Vec::new(),
         extracted: false,
     };
     let diagnostics = program.diagnostics_of(model);
@@ -532,6 +549,8 @@ pub(crate) struct Job {
     pub show: Rc<dyn Show>,
     /// The domains: parameter, and each value as the source language prints it.
     pub domains: Vec<(String, Vec<String>)>,
+    /// The same values as TLA⁺ writes them, to call an action with one.
+    pub tla_domains: Vec<(String, Vec<String>)>,
     pub bounded: bool,
     pub symmetry: Vec<String>,
     /// Of a Python model, its translation with each statement of its
@@ -680,6 +699,7 @@ impl Job {
             prelude: ("Py", PRELUDE),
             variables: t.variables.iter().map(|(n, tla, _)| (n.clone(), tla.clone())).collect(),
             domains: t.domains.iter().map(|(k, vs)| (k.clone(), vs.iter().map(Value::to_string).collect())).collect(),
+            tla_domains: t.domains.iter().map(|(k, vs)| (k.clone(), vs.iter().map(tanny_translate::tla_value).collect())).collect(),
             bounded: model.state_constraint.is_some(),
             symmetry: model.symmetry.clone(),
             covers: t.covers.clone(),
@@ -804,6 +824,13 @@ fn named(v: &mut Verdict, t: &Job, outcome: &manyan::Outcome) {
         if let Some(owner) = owner {
             if kind == "assertion" && v.name.as_deref() != Some(&owner) {
                 v.detail = format!("{} in {}", v.detail, v.name.as_deref().unwrap_or(""));
+            }
+            if let Some(call) = outcome.states.last().and_then(|s| failing_call(t, s, &owner, kind)) {
+                let place = t.places.get(&format!("action {owner}")).map(|p| format!(" at {p}")).unwrap_or_default();
+                let at = v.at.as_ref().map(|a| format!(" at {a}")).unwrap_or_default();
+                v.shown.push(format!("{}. {call}{place}: {kind}{at}", v.trace.len() + 1));
+                v.calls.push(call.clone());
+                v.failing = Some(call);
             }
             v.name = Some(owner);
             if v.at.is_none() {
@@ -1058,26 +1085,65 @@ fn undetermined_error(v: &mut Verdict, t: &Job, o: &manyan::Outcome, vars: &[Str
 
 /// The action that, run alone from `last`, gives an outcome `failed` holds of.
 fn probe_actions(t: &Job, last: &manyan::Value, failed: impl Fn(&manyan::Outcome) -> bool) -> Option<String> {
-    let manyan::Value::Function(fields) = last else { return None };
+    t.actions.iter().map(|(_, python)| python).find(|python| probe(t, last, &format!("Step_{python}"), &failed)).cloned()
+}
+
+/// Whether the step `next` from `last`, alone and with no invariant, gives
+/// an outcome `failed` holds of.
+fn probe(t: &Job, last: &manyan::Value, next: &str, failed: impl Fn(&manyan::Outcome) -> bool) -> bool {
+    let manyan::Value::Function(fields) = last else { return false };
     let state: Vec<String> = fields.iter().map(|(n, v)| format!("{} = {}", n.to_string().trim_matches('"'), tla(v))).collect();
-    let init = format!("Probe == {}\nProbeStop == Strict(vars, FALSE)\n====", state.join(" /\\ "));
+    let init = format!("Probe == {}\nProbeNext == {next}\nProbeStop == Strict(vars, FALSE)\n====", state.join(" /\\ "));
     let cfg: Vec<&str> = t
         .cfg
         .lines()
         .filter(|l| !["SPECIFICATION", "INVARIANT", "PROPERTY", "CONSTRAINT", "ACTION_CONSTRAINT"].iter().any(|k| l.starts_with(k)))
         .collect();
-    for (_, python) in &t.actions {
-        let mut probe = t.clone();
-        let main = &mut probe.modules[0].1;
-        *main = format!("{}{init}", main.trim_end().strip_suffix("====")?);
-        probe.cfg = format!("INIT Probe\nNEXT Step_{python}\nACTION_CONSTRAINT ProbeStop\n{}\n", cfg.join("\n"));
-        probe.check_deadlock = false;
-        let o = run(&probe, 1).ok()?;
-        if failed(&o) {
-            return Some(python.clone());
-        }
+    let mut probe = t.clone();
+    let main = &mut probe.modules[0].1;
+    let Some(body) = main.trim_end().strip_suffix("====") else { return false };
+    *main = format!("{body}{init}");
+    probe.cfg = format!("INIT Probe\nNEXT ProbeNext\nACTION_CONSTRAINT ProbeStop\n{}\n", cfg.join("\n"));
+    probe.check_deadlock = false;
+    run(&probe, 1).is_ok_and(|o| failed(&o))
+}
+
+/// The call of `action`, as `take(who='a')`, that fails as `kind` from
+/// `last`: found among the calls of the parameters' domains by halving them,
+/// each half tried as one step.
+fn failing_call(t: &Job, last: &manyan::Value, action: &str, kind: &str) -> Option<String> {
+    let params: Vec<&str> = t.domains.iter().filter_map(|(k, _)| k.strip_prefix(action)?.strip_prefix('.')).collect();
+    let values = |from: &[(String, Vec<String>)]| -> Vec<Vec<String>> {
+        params
+            .iter()
+            .map(|p| from.iter().find(|(k, _)| k == &format!("{action}.{p}")).map(|(_, vs)| vs.clone()).unwrap_or_default())
+            .collect()
+    };
+    let (python, tla) = (values(&t.domains), values(&t.tla_domains));
+    if python.iter().zip(&tla).any(|(p, t)| p.len() != t.len()) {
+        return None;
     }
-    None
+    let mut calls: Vec<Vec<usize>> = vec![Vec::new()];
+    for vs in &python {
+        calls = calls.iter().flat_map(|c| (0..vs.len()).map(move |i| [c.as_slice(), &[i]].concat())).collect();
+    }
+    let step = |c: &Vec<usize>| {
+        let args: Vec<&str> = c.iter().zip(&tla).map(|(&i, vs)| vs[i].as_str()).collect();
+        let call = if args.is_empty() { format!("A_{action}") } else { format!("A_{action}({})", args.join(", ")) };
+        if t.variables.is_empty() { format!("{call} /\\ UNCHANGED v_") } else { call }
+    };
+    let failed = |o: &manyan::Outcome| o.status != Status::Ok && tanny_message(&o.output).is_some_and(|m| m[0] == kind);
+    while calls.len() > 1 {
+        let half = calls[..calls.len() / 2].to_vec();
+        let next = half.iter().map(step).collect::<Vec<_>>().join(" \\/ ");
+        calls = if probe(t, last, &next, failed) { half } else { calls[half.len()..].to_vec() };
+    }
+    let c = calls.first()?;
+    if !probe(t, last, &step(c), failed) {
+        return None;
+    }
+    let args: Vec<String> = c.iter().zip(&params).zip(&python).map(|((&i, p), vs)| format!("{p}={}", vs[i])).collect();
+    Some(format!("{action}({})", args.join(", ")))
 }
 
 /// The job that also prints each action the first time a reachable state
@@ -1179,6 +1245,8 @@ pub(crate) fn judge(v: &mut Verdict, t: &Job, o: &manyan::Outcome) {
     v.trace = trace(t, o, false);
     v.shown = trace(t, o, true);
     v.set_steps(steps(t, o));
+    v.calls = (1..o.states.len()).filter_map(|i| o.actions.get(i).map(|a| action(t, a))).collect();
+    v.variables = t.variables.iter().map(|(n, _)| n.clone()).collect();
     v.loop_to = o.loop_to;
     v.params = t
         .domains
@@ -1412,14 +1480,15 @@ pub(crate) fn domain(vs: &[String]) -> String {
     format!("{{{}}}", vs.join(", "))
 }
 
-/// The counterexample, in the source language's terms; with `places`, with
-/// the place of each step's action, as the text output shows it.
+/// The counterexample, in the source language's terms; with `places`, as the
+/// text output shows it: with the place of each step's action, and after the
+/// initial state only the values the step changes.
 pub(crate) fn trace(t: &Job, o: &manyan::Outcome, places: bool) -> Vec<String> {
     let mut out = Vec::new();
-    for (i, state) in o.states.iter().enumerate() {
-        let step = o.actions.get(i).map(|a| action(t, a)).unwrap_or_default();
-        let step = if i == 0 { t.first.to_string() } else { step };
-        let step = match step_at(t, o, i).filter(|_| places) {
+    for (n, state) in o.states.iter().enumerate() {
+        let step = o.actions.get(n).map(|a| action(t, a)).unwrap_or_default();
+        let step = if n == 0 { t.first.to_string() } else { step };
+        let step = match step_at(t, o, n).filter(|_| places) {
             Some(at) => format!("{step} at {at}"),
             None => step,
         };
@@ -1427,9 +1496,11 @@ pub(crate) fn trace(t: &Job, o: &manyan::Outcome, places: bool) -> Vec<String> {
             .variables
             .iter()
             .enumerate()
-            .filter_map(|(i, (n, tla))| state.field(tla).map(|v| format!("{n}={}", t.show.var(i, v))))
+            .filter(|(_, (_, tla))| !places || n == 0 || state.field(tla) != o.states[n - 1].field(tla))
+            .filter_map(|(i, (name, tla))| state.field(tla).map(|v| format!("{name}={}", t.show.var(i, v))))
             .collect();
-        out.push(format!("{}. {step}: {}", i + 1, vars.join(", ")));
+        let vars = if vars.is_empty() && n > 0 { "unchanged".to_string() } else { vars.join(", ") };
+        out.push(format!("{}. {step}: {vars}", n + 1));
     }
     if let Some(l) = o.loop_to {
         out.push(format!("back to state {l}"));

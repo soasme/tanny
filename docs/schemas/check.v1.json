@@ -74,6 +74,10 @@
           "description": "Counterexample trace steps in Python syntax (FAIL only; empty otherwise).",
           "items": { "type": "string" }
         },
+        "failing": {
+          "type": "string",
+          "description": "Of a FAIL of an assertion or a runtime error, the call that fails, the trace's last step, which reaches no state: `take(who='a')`. Python only."
+        },
         "temporal_trace": {
           "const": 0,
           "description": "The version of the trace `steps` is (temporal-typing docs/ir.md §10-11), 0, where there are `steps`; absent in reports of Tanny 0.12.0 and older."

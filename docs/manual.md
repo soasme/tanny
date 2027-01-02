@@ -300,11 +300,11 @@ tanny check -m impl_model specs/die_hard.py
 ```text
 FAIL specs/die_hard.py::impl_model  invariant not_solved at specs/die_hard.py:41
     1. init: small=0, big=0
-    2. fill_big() at specs/die_hard.py:51: small=0, big=5
+    2. fill_big() at specs/die_hard.py:51: big=5
     3. pour_big_to_small() at specs/die_hard.py:65: small=3, big=2
-    4. empty_small() at specs/die_hard.py:54: small=0, big=2
+    4. empty_small() at specs/die_hard.py:54: small=0
     5. pour_big_to_small() at specs/die_hard.py:65: small=2, big=0
-    6. fill_big() at specs/die_hard.py:51: small=2, big=5
+    6. fill_big() at specs/die_hard.py:51: big=5
     7. pour_big_to_small() at specs/die_hard.py:65: small=3, big=4
 ```
 
@@ -399,11 +399,11 @@ tanny check -m implModel specs/die_hard.ts
 ```text
 FAIL specs/die_hard.ts::implModel  invariant notSolved at specs/die_hard.ts:39
     1. init: small=0, big=0
-    2. fillBig() at specs/die_hard.ts:51: small=0, big=5
+    2. fillBig() at specs/die_hard.ts:51: big=5
     3. pourBigToSmall() at specs/die_hard.ts:73: small=3, big=2
-    4. emptySmall() at specs/die_hard.ts:56: small=0, big=2
+    4. emptySmall() at specs/die_hard.ts:56: small=0
     5. pourBigToSmall() at specs/die_hard.ts:73: small=2, big=0
-    6. fillBig() at specs/die_hard.ts:51: small=2, big=5
+    6. fillBig() at specs/die_hard.ts:51: big=5
     7. pourBigToSmall() at specs/die_hard.ts:73: small=3, big=4
 ```
 
@@ -831,6 +831,14 @@ own is the fairness they assume. The block never runs.
   as are imports of your own modules, inheritance, other decorators, and a
   function that reaches names by `globals()`, `exec` or `setattr`.
 - A list, set or dict that two names share is refused, as everywhere.
+
+`--replay` runs the original program after each `FAIL assertion` or `FAIL
+runtime`, only when asked: it calls the trace's functions in order, shows
+the values each changes and the failing line, and ends with `reproduced`, only
+where the exception is the trace's and, of an assertion, on its line, or, with
+exit status 2, `not reproduced` and what differed. It replays a Python file read
+as code only: a specification or a `.ts` file is refused. It runs `python3` and
+the module's code at import.
 
 [docs/plain.md](plain.md) gives the whole contract.
 
@@ -1635,6 +1643,7 @@ These are:
 - `tanny check --inductive`
 - `tanny check --plain`
 - `tanny check --inferred`
+- `tanny check --replay`
 - `tanny check --timeout`
 - `tanny check --memory`
 - `tanny mutate`
