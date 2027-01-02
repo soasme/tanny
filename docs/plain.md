@@ -111,7 +111,7 @@ def take(who):
 ```
 
 ```sh
-tanny check --plain --inferred pool.py
+tanny check --inferred pool.py
 ```
 
 ```text
@@ -124,7 +124,7 @@ pool.py::pool infers
     guard line 8: return if who not in USERS or free == 0 or who in held
     update line 10: held.add(who)
     update line 11: free -= 1
-PASS pool.py::pool  7 states; take.who ∈ {'a', 'b', 'c'}
+PASS pool.py::pool (extracted)  7 states; take.who ∈ {'a', 'b', 'c'}
 ```
 
 ```ts file=pool.ts
@@ -171,11 +171,11 @@ def add(n: int):
 ```
 
 ```sh
-tanny check --plain add.py
+tanny check add.py
 ```
 
 ```text
-ERROR add.py::add  missing-domain: add.py:4: add.n has no domain: int has no values to call with. Hint it as n: Literal[1, 2], or begin add with `if n not in (1, 2): return`
+ERROR add.py::add (extracted)  missing-domain: add.py:4: add.n has no domain: int has no values to call with. Hint it as n: Literal[1, 2], or begin add with `if n not in (1, 2): return`
 ```
 
 ```ts file=add.ts
@@ -382,7 +382,7 @@ if TYPE_CHECKING:
 ```
 
 ```sh
-tanny check --plain pool.py
+tanny check pool.py
 ```
 
 ```text
