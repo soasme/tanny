@@ -266,6 +266,7 @@ pub(crate) fn verdict(doc: &Document, model: &Model, search: &Search) -> Verdict
         failing: None,
         calls: Vec::new(),
         variables: Vec::new(),
+        extracted: false,
     };
     let diagnostics: Vec<_> = model.diagnostics.iter().filter_map(|&i| doc.diagnostics.get(i)).collect();
     v.warnings = diagnostics.iter().filter(|d| d.severity == Severity::Warning).map(|d| d.code.clone()).collect();

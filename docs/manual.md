@@ -85,7 +85,7 @@ Python is read from source with Ruff's parser. TypeScript is read by Temporal Ty
 | --- | --- | --- |
 | `check`: verdicts, `--json`, `--quiet`, `--model`, `--workers`, `--simulate`, `--itf`, `--strict`, `--trace`, `--timeout`, `--memory` | yes | yes |
 | `check --inductive` | yes | no: `ERROR unsupported`, as a model of a document gives domains by parameter, not by type |
-| `check --plain` | yes | yes: [what it reads](plain.md#typescript) |
+| `check` of code without Temporal Typing | yes: each file is read as it is | yes, with `--plain`: [what it reads](plain.md#typescript) |
 | `check --root`, `root` of `[tool.tanny]` | yes | no: TypeScript's compiler finds imports |
 | `translate`, `translate --json` | yes | yes |
 | `mutate` of a file | yes | yes |
@@ -718,11 +718,14 @@ refinements or `Cover`s, which are of behaviors, and the `PASS` says so
 to compare. The contract of a function calls are taken by is checked whole
 first, as without `--inductive`.
 
-#### Plain code
+#### Checking your own code
 
-`tanny check --plain FILE` checks a Python module that imports nothing from
-Temporal Typing, `[experimental]`. It reads a `.ts` module the same way, as
-[TypeScript](plain.md#typescript) says, and refuses one that imports
+`tanny check FILE` reads each Python file as it is: one that imports
+`temporal_typing` is a specification, and any other a module of code,
+`[experimental]`, whose verdict lines say `(extracted)`. `--plain`, which chose
+this before, is accepted and changes nothing for Python. A `.ts` file is
+checked as a TypeScript specification, and with `--plain` read as code, as
+[TypeScript](plain.md#typescript) says, refusing one that imports
 `temporal-typing`; a directory gives its Python files only:
 
 ```python file=specs/take.py
@@ -738,11 +741,11 @@ def take():
 ```
 
 ```sh
-tanny check --plain specs/take.py
+tanny check specs/take.py
 ```
 
 ```text
-PASS specs/take.py::take  3 states
+PASS specs/take.py::take (extracted)  3 states
 ```
 
 ```ts file=specs/take.ts
@@ -1531,7 +1534,7 @@ Diagnostics are reported either as an `ERROR` verdict's `kind` or in a verdict's
 | `never-taken` | A `PASS` whose model has an action no reachable state enables; the detail names it. |
 | `never-run` | A `PASS` whose model has a line of an action's body that no reachable state runs; the detail and `checked.unreached` name it. |
 | `never-triggered` | A `PASS` whose model has a `leads_to(p, q)` whose `p` no reachable state satisfies; the detail names the property and its line. |
-| `not-checked` | With `check --plain`, a public function that was not called: it uses no state, and its hints give no values. |
+| `not-checked` | Of a file read as code, a public function that was not called: it uses no state, and its hints give no values. |
 | `unread-body` | An action calls a function of another module by its contract, trusted, as Tanny cannot translate its body; `checked.trusted` names it. |
 
 ## JSON Output

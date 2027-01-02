@@ -1,7 +1,8 @@
-# Plain code
+# Checking your own code
 
-How `tanny check --plain` reads a Python module that imports nothing from
-Temporal Typing. The command is experimental.
+How `tanny check` reads a Python module that imports nothing from Temporal
+Typing: no flag, no annotations. A file that imports it is read as written,
+and a directory holds both. The reading is experimental.
 
 ```python file=pool.py
 from typing import Literal
@@ -28,11 +29,11 @@ def give(who: Literal["a", "b", "c"]):
 ```
 
 ```sh
-tanny check --plain pool.py
+tanny check pool.py
 ```
 
 ```text
-PASS pool.py::pool  7 states; take.who ∈ {'a', 'b', 'c'}, give.who ∈ {'a', 'b', 'c'}
+PASS pool.py::pool (extracted)  7 states; take.who ∈ {'a', 'b', 'c'}, give.who ∈ {'a', 'b', 'c'}
 ```
 
 ```ts file=pool.ts
@@ -110,7 +111,7 @@ def take(who):
 ```
 
 ```sh
-tanny check --plain --inferred pool.py
+tanny check --inferred pool.py
 ```
 
 ```text
@@ -123,7 +124,7 @@ pool.py::pool infers
     guard line 8: return if who not in USERS or free == 0 or who in held
     update line 10: held.add(who)
     update line 11: free -= 1
-PASS pool.py::pool  7 states; take.who ∈ {'a', 'b', 'c'}
+PASS pool.py::pool (extracted)  7 states; take.who ∈ {'a', 'b', 'c'}
 ```
 
 ```ts file=pool.ts
@@ -170,11 +171,11 @@ def add(n: int):
 ```
 
 ```sh
-tanny check --plain add.py
+tanny check add.py
 ```
 
 ```text
-ERROR add.py::add  missing-domain: add.py:4: add.n has no domain: int has no values to call with. Hint it as n: Literal[1, 2], or begin add with `if n not in (1, 2): return`
+ERROR add.py::add (extracted)  missing-domain: add.py:4: add.n has no domain: int has no values to call with. Hint it as n: Literal[1, 2], or begin add with `if n not in (1, 2): return`
 ```
 
 ```ts file=add.ts
@@ -264,8 +265,14 @@ mixed types cannot be compared with a tuple: that is refused. A field named
 are falsy. Methods, decorators, extra bases, mutable defaults, private or
 non-ASCII field names, and field or index assignment are `ERROR unsupported`.
 
-`--plain` is asked for, not guessed: a module with no `Model(...)` is
-checked today as having nothing to check, and helper modules are many.
+Each file is read as it is: one that imports `temporal_typing` is a
+specification, checked as written, and any other is read as code. A `(extracted)`
+after the model in a verdict line says the file was read as code. A directory
+skips each file of code with nothing to check, and says how many; a file named
+on the command line is never skipped, as its `ERROR no-actions` says. Where
+both are in one file, it is a specification and its other code is not read
+yet: the annotations do not add invariants, domains or checked writes to
+the code ([#90](https://github.com/soasme/tanny/issues/90)).
 
 ## TypeScript
 
@@ -308,7 +315,7 @@ Set(xs)`, `new Map(m)` of those, or `structuredClone(xs)`, made at import. A
 name that nothing binds is `ERROR unknown-name`.
 
 TypeScript has no properties, `always` and the rest, yet, and a directory
-holds the Python files of `--plain` only: name each `.ts` file.
+holds Python files only: name each `.ts` file.
 
 A class is read as the same pool:
 
@@ -375,11 +382,11 @@ if TYPE_CHECKING:
 ```
 
 ```sh
-tanny check --plain pool.py
+tanny check pool.py
 ```
 
 ```text
-PASS pool.py::pool  7 states; take.who ∈ {'a', 'b', 'c'}, give.who ∈ {'a', 'b', 'c'}
+PASS pool.py::pool (extracted)  7 states; take.who ∈ {'a', 'b', 'c'}, give.who ∈ {'a', 'b', 'c'}
 ```
 
 `P` of `name = always(P)` is an expression over the module's state,
