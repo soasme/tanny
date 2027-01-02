@@ -300,6 +300,7 @@ impl Reader {
                     continue;
                 }
                 if let Stmt::ClassDef(c) = &self.files[f].body[s]
+                    && !self.plain
                     && self.declares(f, c)
                 {
                     let q = format!("{}.{}", self.files[f].module, c.name.id);
@@ -1998,7 +1999,8 @@ impl Reader {
                 "Requires" => requires.extend(self.predicate(file, call, &unit)),
                 "Ensures" => ensures.extend(self.predicate(file, call, &unit)),
                 "Where" => wheres.extend(self.predicate(file, call, &unit)),
-                other if CLAUSES.contains(&other) => {
+                // code's clauses are read, or refused, with its actions (docs/plain.md)
+                other if CLAUSES.contains(&other) && !self.plain => {
                     let why = match (contract, CLASS_CLAUSES.contains(&other)) {
                         (true, _) => format!("a function takes Requires and Ensures, not {other}"),
                         (false, true) => format!("{other} goes in the class's @spec, not on a function"),

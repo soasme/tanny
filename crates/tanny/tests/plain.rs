@@ -466,3 +466,35 @@ fn a_stub_gives_the_result_of_a_call_and_a_failing_value_is_found() {
     let (_, out) = tanny(&["check", "--plain", "--inferred", "tests/plain/library_stub.py"]);
     assert!(out.contains("  call random.randint gives one of {0, 1, 2}, from the stub at line 24, trusted not to raise\n"), "{out}");
 }
+
+#[test]
+fn a_redundant_invariant_and_the_write_sets_leave_the_reachable_states_as_they_were() {
+    let (code, plain) = tanny(&["check", "tests/plain/pool.py"]);
+    assert_eq!(code, 0, "{plain}");
+    let (code, annotated) = tanny(&["check", "tests/plain/annotated_pool.py"]);
+    assert_eq!(code, 0, "{annotated}");
+    assert!(plain.contains("7 states") && annotated.contains("7 states"), "{plain}{annotated}");
+}
+
+#[test]
+fn a_write_set_that_omits_a_variable_the_body_changes_fails_on_the_call_that_changes_it() {
+    let (code, out) = tanny(&["check", "tests/plain/modifies_omits_held.py"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("conformance take at tests/plain/modifies_omits_held.py:15: frame held"), "{out}");
+}
+
+#[test]
+fn requires_and_a_where_on_a_parameter_leave_out_the_calls_that_fail_them() {
+    for file in ["requires_limits_calls", "parameter_where"] {
+        let (code, out) = tanny(&["check", &format!("tests/plain/{file}.py")]);
+        assert_eq!(code, 0, "{out}");
+        assert!(out.contains("4 states"), "{out}");
+    }
+}
+
+#[test]
+fn a_file_that_declares_a_model_is_still_a_specification() {
+    let (code, out) = tanny(&["check", "tests/temporal-typing/examples/semaphore.py"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(!out.contains("(extracted)"), "{out}");
+}

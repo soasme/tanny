@@ -287,7 +287,7 @@ pub fn check_report(
         CheckReport { schema_version: SCHEMA_VERSION, verdicts: Vec::new(), diagnostics: Vec::new(), unread: Vec::new(), skipped: 0 };
     // each Python file is read as it says: as Temporal Typing, else as the code it is
     let listed = tanny_frontend::python_files(&python);
-    let (specs, code): (Vec<PathBuf>, Vec<PathBuf>) = listed.iter().cloned().partition(|f| tanny_frontend::imports_temporal_typing(f));
+    let (specs, code): (Vec<PathBuf>, Vec<PathBuf>) = listed.iter().cloned().partition(|f| tanny_frontend::is_specification(f));
     let explicit: Vec<&PathBuf> = python.iter().filter(|p| !p.is_dir()).collect();
     for (files, extracted) in [(specs, false), (code, true)] {
         if files.is_empty() {
