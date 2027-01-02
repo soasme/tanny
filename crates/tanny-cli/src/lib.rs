@@ -123,15 +123,20 @@ pub struct CheckArgs {
     /// semantics Manyan ships decides it: integers go on past 2**31 - 1, to 480 bits.
     #[arg(long)]
     pub strict: bool,
-    /// [experimental] Check Python or TypeScript without Temporal Typing:
-    /// module variables are the state, the functions that use them the actions.
-    #[arg(long, conflicts_with_all = ["trace", "inductive"])]
+    /// [experimental] Read a TypeScript module as code, with no Temporal Typing.
+    /// A Python file is read as it is, with this or without.
+    #[arg(long)]
     pub plain: bool,
-    /// [experimental] With --plain, show what was inferred before each verdict:
-    /// the state and its initial values, each action's domains, guards and
-    /// updates, with their lines.
-    #[arg(long, requires = "plain", conflicts_with = "json")]
+    /// [experimental] Of each file read as code, with no Temporal Typing, show
+    /// what was inferred before each verdict: the state and its initial
+    /// values, each action's domains, guards and updates, with their lines.
+    #[arg(long, conflicts_with = "json")]
     pub inferred: bool,
+    /// [experimental] Of each file read as code, run the original program after
+    /// each assertion or runtime FAIL: call the trace's functions in order,
+    /// show the values they change, and the failing line.
+    #[arg(long, conflicts_with = "json")]
+    pub replay: bool,
     /// [experimental] Stop each run of the checker after this many seconds,
     /// with ERROR timeout.
     #[arg(long, value_name = "SECONDS", value_parser = clap::value_parser!(u64).range(1..))]

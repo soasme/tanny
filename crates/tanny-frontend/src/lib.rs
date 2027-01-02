@@ -188,7 +188,48 @@ pub fn load(paths: &[PathBuf], roots: &[PathBuf]) -> Program {
     load_with(paths, roots, &[])
 }
 
-/// As `load`, with each file given read as plain code, without Temporal
+/// Each Python file under `paths`, a directory's in order.
+pub fn python_files(paths: &[PathBuf]) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for p in paths {
+        read::collect(p, &mut files);
+    }
+    files.sort();
+    files.dedup();
+    files
+}
+
+/// Whether a Python file imports `temporal_typing`: it is read as a
+/// specification, else as the code it is (docs/plain.md).
+pub fn imports_temporal_typing(path: &Path) -> bool {
+    let Ok(source) = std::fs::read_to_string(path) else { return false };
+    let parsed = ruff_python_parser::parse_unchecked_source(&source, ruff_python_ast::PySourceType::Python);
+    if !parsed.errors().is_empty() {
+        return source.contains("temporal_typing");
+    }
+    imports(&parsed.into_syntax().body)
+}
+
+/// Whether statements import `temporal_typing`, as a type checker reads them:
+/// under `if` and `try` too.
+fn imports(body: &[ruff_python_ast::Stmt]) -> bool {
+    use ruff_python_ast::Stmt;
+    let root = |m: &str| m.split('.').next() == Some("temporal_typing");
+    body.iter().any(|s| match s {
+        Stmt::Import(i) => i.names.iter().any(|a| root(&a.name.id)),
+        Stmt::ImportFrom(i) => i.level == 0 && i.module.as_ref().is_some_and(|m| root(&m.id)),
+        Stmt::If(i) => imports(&i.body) || i.elif_else_clauses.iter().any(|c| imports(&c.body)),
+        Stmt::Try(t) => {
+            imports(&t.body)
+                || t.handlers.iter().any(|h| imports(h.as_except_handler().map_or(&[][..], |h| &h.body)))
+                || imports(&t.orelse)
+                || imports(&t.finalbody)
+        }
+        _ => false,
+    })
+}
+
+/// As `load`, with each file given read as the code it is, without Temporal
 /// Typing (docs/plain.md).
 pub fn load_plain(paths: &[PathBuf], roots: &[PathBuf]) -> Program {
     let mut reader = read::Reader::new(roots, &[]);

@@ -6,9 +6,9 @@ the developer a sequence of calls that reproduces a failure. Temporal Typing
 is optional. Static analysis reads source without importing or running the
 target program and needs no JVM.
 
-## 1. Plain code, without Temporal Typing
+## 1. Checking code, without Temporal Typing
 
-Start with the experimental [Python plain mode](plain.md)
+Start with the experimental [checking of Python code](plain.md)
 ([#33](https://github.com/soasme/tanny/issues/33)). It already reads module
 state, a subset of classes and public actions. Extend it in this order.
 
@@ -56,7 +56,7 @@ which supplies queue and commit semantics. Compare one click that calls
 the committed counts must be 1 and 2 respectively in the model and in the
 supported React version. An unsupported version must be diagnosed.
 
-## 2. A small property API for plain code
+## 2. A small property API for code
 
 Keep the [plain property API](plain-properties.md)
 ([#40](https://github.com/soasme/tanny/issues/40)) available without
@@ -68,7 +68,8 @@ Temporal Typing:
 - fairness: `fair` and `strong_fair` (built)
 - state constraints, to bound the states explored
 
-When Temporal Typing annotations are present, use them to add invariants,
+When Temporal Typing annotations are present in a file of code
+([#90](https://github.com/soasme/tanny/issues/90)), use them to add invariants,
 restrict domains or check inferred writes and postconditions. Keep the
 method body as the transition unless the user explicitly trusts a contract.
 Test the same pool with and without a redundant invariant. Its reachable

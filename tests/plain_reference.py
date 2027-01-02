@@ -524,6 +524,12 @@ def _explore_patched(source: str, model_name: str, module: dict, library: dict) 
     return out
 
 
+def replay(exe: str, path: Path, model: str) -> str:
+    """What `tanny check --replay` says of ``model``: its last line."""
+    run = subprocess.run([exe, "check", "--replay", "-m", model, "--timeout", "15", str(path)], capture_output=True, text=True, timeout=60)
+    return run.stdout.splitlines()[-1] if run.stdout.strip() else run.stderr[-300:]
+
+
 def differs(exe: str, path: Path) -> tuple[str | None, str]:
     """What Tanny gets wrong of the module at ``path``, and its verdict."""
     try:
@@ -531,7 +537,7 @@ def differs(exe: str, path: Path) -> tuple[str | None, str]:
     except Exception as e:
         refs = {path.stem: ("ERROR", repr(e), 0)}
     endless = any(why == "endless" for _, why, _ in refs.values())
-    command = [exe, "check", "--plain", "--json", "--memory", "1G", "--timeout", "2" if endless else "15", str(path)]
+    command = [exe, "check", "--json", "--memory", "1G", "--timeout", "2" if endless else "15", str(path)]
     try:
         run = subprocess.run(command, capture_output=True, text=True, timeout=30)
     except subprocess.TimeoutExpired:
@@ -581,6 +587,10 @@ def differs(exe: str, path: Path) -> tuple[str | None, str]:
         # a behavior over time is a lasso, of no one length
         if ref == "FAIL" and kind != "property" and len(got["trace"]) != n + (kind in BROKEN):
             return f"{got['model']}: {python} steps, Tanny {len(got['trace'])}: {got['trace']}", tanny
+        # the trace ends in the call that fails, which CPython runs to the same failure:
+        # an assertion, or a runtime error of an action, not of a property
+        if ref == "FAIL" and (kind == "assertion" or got.get("failing")) and not (replayed := replay(exe, path, got["model"])).startswith("reproduced"):
+            return f"{got['model']}: {python}, Tanny's call {got.get('failing')} in {got['trace']}: {replayed}", tanny
         if got["model"] == path.stem or not summary or (verdict == "FAIL" and not summary.startswith("FAIL")):
             summary = tanny
     return None, summary

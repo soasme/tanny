@@ -1,7 +1,8 @@
-# Plain code
+# Checking your own code
 
-How `tanny check --plain` reads a Python module that imports nothing from
-Temporal Typing. The command is experimental.
+How `tanny check` reads a Python module that imports nothing from Temporal
+Typing: no flag, no annotations. A file that imports it is read as written,
+and a directory holds both. The reading is experimental.
 
 ```python file=pool.py
 from typing import Literal
@@ -28,11 +29,11 @@ def give(who: Literal["a", "b", "c"]):
 ```
 
 ```sh
-tanny check --plain pool.py
+tanny check pool.py
 ```
 
 ```text
-PASS pool.py::pool  7 states; take.who ∈ {'a', 'b', 'c'}, give.who ∈ {'a', 'b', 'c'}
+PASS pool.py::pool (extracted)  7 states; take.who ∈ {'a', 'b', 'c'}, give.who ∈ {'a', 'b', 'c'}
 ```
 
 ```ts file=pool.ts
@@ -110,7 +111,7 @@ def take(who):
 ```
 
 ```sh
-tanny check --plain --inferred pool.py
+tanny check --inferred pool.py
 ```
 
 ```text
@@ -123,7 +124,7 @@ pool.py::pool infers
     guard line 8: return if who not in USERS or free == 0 or who in held
     update line 10: held.add(who)
     update line 11: free -= 1
-PASS pool.py::pool  7 states; take.who ∈ {'a', 'b', 'c'}
+PASS pool.py::pool (extracted)  7 states; take.who ∈ {'a', 'b', 'c'}
 ```
 
 ```ts file=pool.ts
@@ -170,11 +171,11 @@ def add(n: int):
 ```
 
 ```sh
-tanny check --plain add.py
+tanny check add.py
 ```
 
 ```text
-ERROR add.py::add  missing-domain: add.py:4: add.n has no domain: int has no values to call with. Hint it as n: Literal[1, 2], or begin add with `if n not in (1, 2): return`
+ERROR add.py::add (extracted)  missing-domain: add.py:4: add.n has no domain: int has no values to call with. Hint it as n: Literal[1, 2], or begin add with `if n not in (1, 2): return`
 ```
 
 ```ts file=add.ts
@@ -264,8 +265,14 @@ mixed types cannot be compared with a tuple: that is refused. A field named
 are falsy. Methods, decorators, extra bases, mutable defaults, private or
 non-ASCII field names, and field or index assignment are `ERROR unsupported`.
 
-`--plain` is asked for, not guessed: a module with no `Model(...)` is
-checked today as having nothing to check, and helper modules are many.
+Each file is read as it is: one that imports `temporal_typing` is a
+specification, checked as written, and any other is read as code. A `(extracted)`
+after the model in a verdict line says the file was read as code. A directory
+skips each file of code with nothing to check, and says how many; a file named
+on the command line is never skipped, as its `ERROR no-actions` says. Where
+both are in one file, it is a specification and its other code is not read
+yet: the annotations do not add invariants, domains or checked writes to
+the code ([#90](https://github.com/soasme/tanny/issues/90)).
 
 ## TypeScript
 
@@ -308,7 +315,7 @@ Set(xs)`, `new Map(m)` of those, or `structuredClone(xs)`, made at import. A
 name that nothing binds is `ERROR unknown-name`.
 
 TypeScript has no properties, `always` and the rest, yet, and a directory
-holds the Python files of `--plain` only: name each `.ts` file.
+holds Python files only: name each `.ts` file.
 
 A class is read as the same pool:
 
@@ -510,11 +517,11 @@ if TYPE_CHECKING:
 ```
 
 ```sh
-tanny check --plain pool.py
+tanny check pool.py
 ```
 
 ```text
-PASS pool.py::pool  7 states; take.who ∈ {'a', 'b', 'c'}, give.who ∈ {'a', 'b', 'c'}
+PASS pool.py::pool (extracted)  7 states; take.who ∈ {'a', 'b', 'c'}, give.who ∈ {'a', 'b', 'c'}
 ```
 
 `P` of `name = always(P)` is an expression over the module's state,
@@ -556,6 +563,115 @@ A type checker does not find `tanny` yet. State and action constraints are
 [designed](plain-properties.md), not built. Properties are Python's: TypeScript
 has none yet.
 
+## Replay
+
+A `FAIL assertion` or `FAIL runtime` shows each call that leads to it, with
+its arguments and, after the first state, only the values it changes. The
+last step is the call that fails. It reaches no state, so it shows the kind
+and the line of the `assert`. Without the guard `who in held`, the same caller
+takes twice, and free and held slots no longer sum to the capacity:
+
+```python file=pool.py
+from typing import Literal
+
+free = 2
+held: set[str] = set()
+
+
+def take(who: Literal["a", "b", "c"]):
+    global free
+    if free == 0:
+        return
+    held.add(who)
+    free -= 1
+    assert free + len(held) == 2
+
+
+def give(who: Literal["a", "b", "c"]):
+    global free
+    if who not in held:
+        return
+    held.remove(who)
+    free += 1
+    assert free <= 2
+```
+
+```sh
+tanny check pool.py
+```
+
+```text
+FAIL pool.py::pool (extracted)  assertion take at pool.py:13: assert at line 13
+    1. init: free=2, held=frozenset()
+    2. take(who='a') at pool.py:7: free=1, held=frozenset({'a'})
+    3. take(who='a') at pool.py:7: assertion at pool.py:13
+```
+
+Tanny never runs the program to check it. `--replay` runs it, only when
+asked: it imports the module, calls the functions of the trace in order, and
+shows the values each call changes, as Python holds them, and the source line
+that fails.
+
+```sh
+tanny check --replay pool.py
+```
+
+```text
+FAIL pool.py::pool  assertion take at pool.py:13: assert at line 13
+    1. init: free=2, held=frozenset()
+    2. take(who='a') at pool.py:7: free=1, held=frozenset({'a'})
+    3. take(who='a') at pool.py:7: assertion at pool.py:13
+replay pool.py::pool
+  1. take(who='a'): free=1, held={'a'}
+  2. take(who='a'): AssertionError
+     pool.py:13: assert free + len(held) == 2
+reproduced: assertion at pool.py:13
+```
+
+A replay says `reproduced` only when the call fails with the exception the
+trace has (of an assertion, the one its line raises, `AssertionError` or the
+class of its `raise`; of a division by zero, `ZeroDivisionError`) and, of an assertion, on its line; else it says what
+differed, as `not reproduced: the trace has KeyError, the call raised
+ZeroDivisionError`, and the exit status is 2. A `FAIL` of a property is not replayed: no line of the
+program states it. `--replay` runs `python3`, and the module's own code at
+import: use it on code you trust. With the guard back, the same domains pass:
+
+```python file=pool.py
+from typing import Literal
+
+free = 2
+held: set[str] = set()
+
+
+def take(who: Literal["a", "b", "c"]):
+    global free
+    if free == 0 or who in held:
+        return
+    held.add(who)
+    free -= 1
+    assert free + len(held) == 2
+
+
+def give(who: Literal["a", "b", "c"]):
+    global free
+    if who not in held:
+        return
+    held.remove(who)
+    free += 1
+    assert free <= 2
+```
+
+```sh
+tanny check --replay pool.py
+```
+
+```text
+PASS pool.py::pool (extracted)  7 states; take.who ∈ {'a', 'b', 'c'}, give.who ∈ {'a', 'b', 'c'}
+```
+
+Only a Python file read as code is replayed: one that imports `temporal_typing`
+or a `.ts` file is refused, with exit status 2.
+
 ## How it is checked
 
 A second reader in `tanny-frontend` fills the same `Spec` and `Model` that
@@ -592,7 +708,8 @@ which keeps what two names share, and evaluates each property's predicate in
 each state and step. It reads none of the rules above. For each
 model in `tests/plain/` and for random ones, Tanny's verdict, state count
 and shortest trace length must be CPython's, or Tanny's must be an `ERROR`
-that refuses the code. `make oracle` runs it.
+that refuses the code. Of each `FAIL assertion` and `FAIL runtime`, the
+`--replay` must reproduce it. `make oracle` runs it.
 
 `tests/plain_reference.mjs` does the same of TypeScript with Node: it
 transpiles the module, runs it afresh for each sequence of calls, with every

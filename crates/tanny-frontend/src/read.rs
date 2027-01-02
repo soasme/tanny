@@ -3165,7 +3165,7 @@ fn fields_written(body: &[Stmt], state: &str) -> Vec<String> {
     v.out
 }
 
-fn collect(path: &Path, out: &mut Vec<PathBuf>) {
+pub(crate) fn collect(path: &Path, out: &mut Vec<PathBuf>) {
     if path.is_dir() {
         let Ok(entries) = std::fs::read_dir(path) else { return };
         let mut entries: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
