@@ -25,6 +25,13 @@ impl Reader {
         t.elts[1..].iter().filter_map(|c| self.lib_call(file, c).map(|(member, call)| (member, call, c.range()))).collect()
     }
 
+    /// Whether an annotation names temporal_typing and is not `Annotated[...]` at its top: what is read
+    /// there is not reached under `Optional`, `|` or a name.
+    pub(super) fn buried(&self, file: usize, e: &Expr) -> bool {
+        let direct = matches!(e, Expr::Subscript(s) if self.typing(file, &s.value).as_deref() == Some("Annotated"));
+        !direct && self.mentions_lib(file, e)
+    }
+
     /// What a class's method says of itself in Requires, Ensures or Modifies, which only a function is read for.
     pub(super) fn method_notes(&self, file: usize, c: &ast::StmtClassDef, refusals: &mut Vec<(TextRange, &'static str, String)>) {
         for m in c.body.iter().filter_map(|s| s.as_function_def_stmt()) {
@@ -49,6 +56,22 @@ impl Reader {
     ) -> Notes {
         let mut notes = Notes::default();
         let name = d.name.id.as_str();
+        // a clause under Optional, `|` or an alias is where no one reads it
+        for (e, what) in d
+            .returns
+            .as_deref()
+            .map(|r| (r, "return type"))
+            .into_iter()
+            .chain(d.parameters.iter_non_variadic_params().filter_map(|p| p.parameter.annotation.as_deref()).map(|a| (a, "parameter")))
+        {
+            if self.buried(file, e) {
+                refusals.push((
+                    e.range(),
+                    "unsupported",
+                    format!("{name}: write the {what} as Annotated[T, ...], with no Optional or | around it"),
+                ));
+            }
+        }
         let params: BTreeSet<&str> = d.parameters.iter_non_variadic_params().map(|p| p.name().as_str()).collect();
         for (member, call, at) in self.metadata(file, d) {
             match member.as_str() {

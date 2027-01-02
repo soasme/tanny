@@ -2372,6 +2372,17 @@ impl Reader {
                     _ => refusals.push((a.range, "unsupported", format!("{unread}: bind one name to a value written out"))),
                 },
                 Stmt::AnnAssign(a) => match (&*a.target, a.value.as_deref()) {
+                    (_, None) if self.mentions_lib(file, &a.annotation) => {
+                        refusals.push((
+                            a.range,
+                            "unsupported",
+                            "an annotation of temporal_typing's needs the value with it: write x: T = 0".into(),
+                        ));
+                    }
+                    (_, _) if self.buried(file, &a.annotation) => {
+                        let message = "write the annotation of temporal_typing's as Annotated[T, ...], with no Optional or | around it";
+                        refusals.push((a.range, "unsupported", message.into()));
+                    }
                     (_, None) => {}
                     (Expr::Name(n), Some(v)) if inert(v, &defined_records) => {
                         binds.push((n.id.to_string(), a.range));
