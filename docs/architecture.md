@@ -38,7 +38,7 @@ TypeScript source (.ts)
      manyan, tanny, as for Python
 ```
 
-Blood (experimental) takes the same road. `blood.rs` asks the Blood compiler for the signatures and types of a package and the IR it lowers each function to, and writes the same Temporal IR document, whose `language` is `blood`. Each function becomes a machine of the compiler's blocks, one `pc` and the locals of its instructions, with the calls inlined. [Checking Blood code](blood.md) says what it reads and refuses.
+Blood (experimental) takes the same road. The `blood` module asks the Blood compiler for the signatures and types of a package and the IR it lowers each function to, and writes the same Temporal IR document, whose `language` is `blood`. Each function becomes a machine of the compiler's blocks, one `pc` and the locals of its instructions, with the calls inlined. [Checking Blood code](blood.md) says what it reads and refuses.
 
 ```text
 Blood package
@@ -47,7 +47,7 @@ Blood package
  blood (compiler)  `blood map`, `blood show`, `blood build --emit ir`: signatures, types, the IR of each function
        │
        ▼
- blood.rs          Write a Temporal IR document: the state, the actions, a block machine for each body
+ blood (module)    Write a Temporal IR document: the state, the actions, a block machine for each body
        │
        ▼
  tanny-ir, manyan, tanny, as for TypeScript
