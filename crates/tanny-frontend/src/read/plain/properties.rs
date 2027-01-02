@@ -39,6 +39,8 @@ pub(super) struct Module<'a> {
     pub(super) records: &'a BTreeMap<String, bool>,
     /// Each action's parameters' values, in order.
     pub(super) calls: BTreeMap<&'a str, Vec<&'a [Value]>>,
+    /// The module imports `prime` from temporal_typing.
+    pub(super) imports_prime: bool,
 }
 
 /// What a block has imported, and the clauses it has stated.
@@ -164,8 +166,8 @@ impl Reader {
         block.clauses
     }
 
-    /// A clause of a block, with the names it calls made temporal_typing's.
-    fn clause(&mut self, file: usize, name: String, kind: ClauseKind, body: Expr, range: TextRange) -> Clause {
+    /// The names a predicate calls, made temporal_typing's.
+    pub(super) fn vocabulary(&mut self, file: usize) {
         let path = self.files[file].path.clone();
         for op in VOCABULARY {
             if self.program.lib(&path, &spelled(op)).is_none() {
@@ -177,6 +179,11 @@ impl Reader {
                 self.program.lib.push((path.clone(), spelled(op), member.into()));
             }
         }
+    }
+
+    /// A clause of a block, with the names it calls made temporal_typing's.
+    fn clause(&mut self, file: usize, name: String, kind: ClauseKind, body: Expr, range: TextRange) -> Clause {
+        self.vocabulary(file);
         let loc = self.loc(file, range.start());
         Clause { name, kind, pred: Lambda { params: vec!["self".into()], body: Ok(body), loc, description: None } }
     }
@@ -409,7 +416,7 @@ impl Transformer for ObjPropsRewrite<'_> {
 
 /// A predicate as a method's expression, when all it does is read, and what it
 /// is of: every state, or with `prime`, every step.
-fn predicate_of(e: &Expr, module: &Module, prime: bool) -> Result<(Expr, ClauseKind), String> {
+pub(super) fn predicate_of(e: &Expr, module: &Module, prime: bool) -> Result<(Expr, ClauseKind), String> {
     let mut uses = Uses::default();
     uses.visit_expr(e);
     if let Some((_, why)) = uses.hidden.first() {
@@ -436,7 +443,7 @@ fn predicate_of(e: &Expr, module: &Module, prime: bool) -> Result<(Expr, ClauseK
     let mut body = e.clone();
     let mut kind = ClauseKind::Invariant;
     if uses.named.contains("prime") {
-        if !prime || module.bound.contains("prime") || uses.inner.contains("prime") {
+        if !prime || (module.bound.contains("prime") && !module.imports_prime) || uses.inner.contains("prime") {
             return Err("prime is the one imported from tanny, and no other".into());
         }
         let primes = Primes { state: module.state, objects: module.objects, found: Cell::new(false) };

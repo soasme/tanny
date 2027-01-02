@@ -161,6 +161,32 @@ pub struct Step {
 }
 
 impl Verdict {
+    /// An ERROR of `model` in `file`, with nothing said yet.
+    pub(crate) fn new(file: String, model: String) -> Verdict {
+        Verdict {
+            file,
+            model,
+            verdict: "ERROR",
+            kind: None,
+            name: None,
+            detail: String::new(),
+            at: None,
+            warnings: Vec::new(),
+            trace: Vec::new(),
+            shown: Vec::new(),
+            temporal_trace: None,
+            steps: Vec::new(),
+            loop_to: None,
+            params: Vec::new(),
+            checked: None,
+            inferred: String::new(),
+            failing: None,
+            calls: Vec::new(),
+            variables: Vec::new(),
+            extracted: false,
+        }
+    }
+
     pub(crate) fn set_steps(&mut self, steps: Vec<Step>) {
         self.temporal_trace = (!steps.is_empty()).then_some(TRACE);
         self.steps = steps;
@@ -288,7 +314,7 @@ pub fn check_report(
         CheckReport { schema_version: SCHEMA_VERSION, verdicts: Vec::new(), diagnostics: Vec::new(), unread: Vec::new(), skipped: 0 };
     // each Python file is read as it says: as Temporal Typing, else as the code it is
     let listed = tanny_frontend::python_files(&python);
-    let (specs, code): (Vec<PathBuf>, Vec<PathBuf>) = listed.iter().cloned().partition(|f| tanny_frontend::imports_temporal_typing(f));
+    let (specs, code): (Vec<PathBuf>, Vec<PathBuf>) = listed.iter().cloned().partition(|f| tanny_frontend::is_specification(f));
     let explicit: Vec<&PathBuf> = python.iter().filter(|p| !p.is_dir()).collect();
     for (files, extracted) in [(specs, false), (code, true)] {
         if files.is_empty() {
@@ -452,28 +478,10 @@ pub(crate) fn relative(path: &Path) -> String {
 }
 
 pub(crate) fn verdict(program: &Program, model: &Model, search: &Search) -> Verdict {
-    let mut v = Verdict {
-        file: relative(&model.loc.path),
-        model: model.name.clone(),
-        verdict: "ERROR",
-        kind: None,
-        name: None,
-        detail: String::new(),
-        at: None,
-        warnings: Vec::new(),
-        trace: Vec::new(),
-        shown: Vec::new(),
-        temporal_trace: None,
-        steps: Vec::new(),
-        loop_to: None,
-        params: Vec::new(),
-        checked: None,
-        inferred: if search.inferred { crate::inferred::show(program, model) } else { String::new() },
-        failing: None,
-        calls: Vec::new(),
-        variables: Vec::new(),
-        extracted: false,
-    };
+    let mut v = Verdict::new(relative(&model.loc.path), model.name.clone());
+    if search.inferred {
+        v.inferred = crate::inferred::show(program, model);
+    }
     let diagnostics = program.diagnostics_of(model);
     v.warnings = diagnostics.iter().filter(|d| d.severity == Severity::Warning).map(|d| d.code.to_string()).collect();
     v.warnings.dedup();

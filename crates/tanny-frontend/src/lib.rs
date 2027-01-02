@@ -199,15 +199,54 @@ pub fn python_files(paths: &[PathBuf]) -> Vec<PathBuf> {
     files
 }
 
-/// Whether a Python file imports `temporal_typing`: it is read as a
-/// specification, else as the code it is (docs/plain.md).
-pub fn imports_temporal_typing(path: &Path) -> bool {
+/// Whether a Python file is a specification: it imports `temporal_typing`
+/// and declares a model, with `@spec` or `Model(...)`, or has no state of its
+/// own, as a library of contracts has. Any other file is read as the code it
+/// is, with the annotations of Temporal Typing it carries (docs/plain.md).
+pub fn is_specification(path: &Path) -> bool {
     let Ok(source) = std::fs::read_to_string(path) else { return false };
     let parsed = ruff_python_parser::parse_unchecked_source(&source, ruff_python_ast::PySourceType::Python);
     if !parsed.errors().is_empty() {
         return source.contains("temporal_typing");
     }
-    imports(&parsed.into_syntax().body)
+    let body = parsed.into_syntax().body;
+    imports(&body) && (body.iter().any(declares) || !body.iter().any(has_state))
+}
+
+/// Whether a statement is a class decorated with `spec`, or a call of `Model`.
+fn declares(s: &ruff_python_ast::Stmt) -> bool {
+    use ruff_python_ast::{Expr, Stmt};
+    let named = |e: &Expr, want: &str| match e {
+        Expr::Name(n) => n.id.as_str() == want,
+        Expr::Attribute(a) => a.attr.id.as_str() == want,
+        _ => false,
+    };
+    let called = |e: &Expr, want: &str| matches!(e, Expr::Call(c) if named(&c.func, want));
+    match s {
+        Stmt::ClassDef(c) => c.decorator_list.iter().any(|d| named(&d.expression, "spec") || called(&d.expression, "spec")),
+        Stmt::Assign(a) => called(&a.value, "Model"),
+        Stmt::Expr(e) => called(&e.value, "Model"),
+        _ => false,
+    }
+}
+
+/// Whether a statement binds a name to a value written out, as `free = 2` or
+/// `held: set[str] = set()`: what a module of code keeps its state in.
+fn has_state(s: &ruff_python_ast::Stmt) -> bool {
+    use ruff_python_ast::{Expr, Stmt};
+    let written = |e: &Expr| match e {
+        Expr::NumberLiteral(_) | Expr::StringLiteral(_) | Expr::BooleanLiteral(_) | Expr::NoneLiteral(_) => true,
+        Expr::List(_) | Expr::Tuple(_) | Expr::Set(_) | Expr::Dict(_) => true,
+        Expr::Call(c) => {
+            c.arguments.args.is_empty() && matches!(&*c.func, Expr::Name(n) if ["set", "list", "dict"].contains(&n.id.as_str()))
+        }
+        _ => false,
+    };
+    match s {
+        Stmt::Assign(a) => written(&a.value),
+        Stmt::AnnAssign(a) => a.value.as_deref().is_some_and(written),
+        _ => false,
+    }
 }
 
 /// Whether statements import `temporal_typing`, as a type checker reads them:

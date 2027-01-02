@@ -2,10 +2,13 @@
 
 ## Unreleased
 
+- `tanny check --plain` reads a TSX button and its `useState` setter, maps the click and its captured values to [React.tla](https://github.com/soasme/React.tla), and says the count one click commits in React 18.3.1 and 19.3.1 (`setCount(count + 1)` twice commits 1, two updaters commit 2); it refuses any other React version and any code it does not read, among them a name that hides the state or its setter, as a handler's parameter ([#82](https://github.com/soasme/tanny/issues/82)).
 - `tanny check` and `tanny translate` read a Blood package with Blood's compiler (experimental, and not part of a release until the maintainer says so): the state struct and the public functions that take it as `mut`, loops, branches, `match`, overflow traps and `assert`s, and two tasks that share a state of atomics, as [docs/blood.md](docs/blood.md) says. It refuses by name `fails`, effects, `fork`, `Mutex`, collections and strings.
 
 ## 0.17.0
 
+- `tanny check` reads the Temporal Typing annotations of a Python file of code: `Where` on a variable is an invariant and on a parameter a domain, `Requires` limits the calls, `Ensures` and `Where` on a result are checked of every call, and `Modifies` is a write set that a call must keep, with the body as the transition ([#90](https://github.com/soasme/tanny/issues/90)).
+- `tanny check` reads an annotation of a Python file of code as Python writes it: from `typing_extensions`, in quotes, postponed, on a line of its own before the value, on an attribute of a class; one it cannot read, as a clause in `Optional`, `Union` or `| None`, an alias, a local variable or a field of a dataclass, is `ERROR unsupported` naming its line, never skipped ([#90](https://github.com/soasme/tanny/issues/90)).
 - `tanny check --plain --replay` runs a TypeScript module with node and shows the same report as for Python: each call, the values it changes, and `reproduced` only where the same exception type is thrown on the same line ([#33](https://github.com/soasme/tanny/issues/33)).
 - `tanny check --replay` runs a failed property of a loop: the calls up to the loop, then the loop once, and says which state repeats ([#33](https://github.com/soasme/tanny/issues/33)).
 - `tanny check --plain` reads a call into a third-party function as any value of its result's type, when a stub or its declared types give the result and the call changes nothing, and refuses one whose effect is unknown, in Python and TypeScript ([#82](https://github.com/soasme/tanny/issues/82)).

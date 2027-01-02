@@ -12,6 +12,7 @@ says which checks reach a TypeScript file.
 | conformance | `make conformance` | the verdicts Temporal Typing's suite states, and Tanny's own regressions |
 | oracle | `make oracle` | Python itself: `tests/reference.py` runs each model's code in CPython |
 | plain | `make oracle`, and `make fuzz` (Python's) | `check` of code against CPython, which explores each module of `tests/plain` and random ones by itself; and, of TypeScript, against Node, which does the same, then runs random calls to check that each is a behavior of Tanny's model, and against CPython again, for the pool in both languages. On a difference, keep a shrunk module in `tests/plain` with its `Expected:` verdict; a wrong `PASS` is refused first, as AGENTS.md says |
+| react | `make oracle` | `check` of a TSX button against real React 18.3.1 and 19.3.1 in jsdom: `tests/react_reference.mjs` renders each component of `tests/react` and random ones, clicks, and the count shown must be the count Tanny says the click commits |
 | fuzz | `make fuzz RUNS=5000 SEED=n` | the oracle on random specifications, and mutants that must not crash |
 | guards | `make guards` | conformance, the oracle and its tests again, with each refusal switched off: each must be found |
 | TLA⁺ models | `make tla`, `make tla-oracle` | models of Tanny's logic, with bugs planted that each must catch |
@@ -44,6 +45,7 @@ check this path than the Python one:
 | conformance | no: `scripts/conformance.py` reads the `Expected:` of `.py` files |
 | oracle, fuzz, guards | no: each runs CPython |
 | plain | yes: `tests/plain_reference.mjs` runs Node, and `tests/plain_agree.py` compares it with CPython (`make oracle`) |
+| react | yes: it reads TSX only |
 | TLA⁺ models | no: `Ir.tla` has no model like `MCPy.tla` |
 | TLC | no: `make tlc-diff` reads only Python files |
 | benchmark | no |

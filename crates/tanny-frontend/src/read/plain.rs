@@ -13,6 +13,7 @@ use ruff_text_size::{Ranged, TextRange};
 use super::{MUTATORS, Reader, docstring_dropped, is_main, type_domain};
 use crate::ir::*;
 
+mod annotations;
 mod domain;
 mod library;
 mod properties;
@@ -2344,6 +2345,8 @@ impl Reader {
         // the names the module binds, each with its annotation and value
         let mut bound: Vec<(String, Option<&Expr>, &Expr, TextRange)> = Vec::new();
         let mut objects: Vec<(String, String, TextRange)> = Vec::new();
+        // a name annotated, as `x: T`, and bound by a later (or earlier) `x = v`
+        let mut annotated: Vec<(String, &Expr, TextRange)> = Vec::new();
         let all_enums: BTreeSet<String> =
             self.program.enums.iter().filter(|(p, _, _)| p == &self.files[file].path).map(|(_, cls, _)| cls.clone()).collect();
         let all_records: BTreeMap<String, bool> = self.record_immutability(file);
@@ -2371,6 +2374,10 @@ impl Reader {
                     _ => refusals.push((a.range, "unsupported", format!("{unread}: bind one name to a value written out"))),
                 },
                 Stmt::AnnAssign(a) => match (&*a.target, a.value.as_deref()) {
+                    (Expr::Name(n), None) => annotated.push((n.id.to_string(), &*a.annotation, a.range)),
+                    (_, None) if self.mentions_lib(file, &a.annotation) => {
+                        refusals.push((a.range, "unsupported", format!("{unread}: annotate a name, as x: T")))
+                    }
                     (_, None) => {}
                     (Expr::Name(n), Some(v)) if inert(v, &defined_records) => {
                         binds.push((n.id.to_string(), a.range));
@@ -2423,6 +2430,26 @@ impl Reader {
                 }
                 Stmt::Expr(e) if e.value.is_string_literal_expr() => {}
                 other => refusals.push((other.range(), "unsupported", unread.into())),
+            }
+        }
+        // `x: T` then `x = v` is `x: T = v`, as Python has it
+        annotated.extend(bound.iter().filter_map(|(n, a, _, range)| Some((n.clone(), (*a)?, *range))));
+        let mut seen = BTreeSet::new();
+        for (n, _, range) in &annotated {
+            if !seen.insert(n) {
+                refusals.push((*range, "unsupported", format!("{n} is annotated again: a module's names are annotated once")));
+            }
+        }
+        for b in bound.iter_mut().filter(|b| b.1.is_none()) {
+            b.1 = annotated.iter().find(|a| a.0 == b.0).map(|a| a.1);
+        }
+        for (n, a, range) in &annotated {
+            if !bound.iter().any(|b| &b.0 == n) && self.mentions_lib(file, a) {
+                refusals.push((
+                    *range,
+                    "unsupported",
+                    format!("{n} is annotated, yet bound to no value written out: its annotation is not read"),
+                ));
             }
         }
         let mut seen = BTreeSet::new();
@@ -2863,8 +2890,23 @@ impl Reader {
             enums: &all_enums,
             records: &all_records,
             calls,
+            imports_prime: matches!(self.sym(file, "prime"), crate::read::Sym::Lib(m) if m == "prime"),
         };
+        let notes: Vec<_> = defs
+            .iter()
+            .map(|d| (d.name.id.to_string(), self.notes(file, d, actions.contains(d.name.id.as_str()), &against, &mut refusals)))
+            .collect();
+        self.unread_annotations(file, &body, &mut file_refusals);
         spec.clauses = self.properties(file, &blocks, &against, &mut refusals);
+        for (name, notes) in notes {
+            let Some(a) = spec.actions.iter_mut().find(|a| a.name == name) else { continue };
+            a.requires = notes.requires;
+            a.ensures = notes.ensures;
+            if let Some(m) = notes.modifies {
+                a.frame = m.clone();
+                a.modifies = Some(m);
+            }
+        }
         self.library(file, &spec.clauses, &spec.actions, &mut domains, &mut refusals);
         let has_module = classes.is_empty()
             || !objects.is_empty()

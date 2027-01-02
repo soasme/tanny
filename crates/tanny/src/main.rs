@@ -14,6 +14,7 @@ mod mcp;
 mod mutate;
 mod mutate_ir;
 mod places;
+mod react;
 mod replay;
 mod skill;
 mod validate;

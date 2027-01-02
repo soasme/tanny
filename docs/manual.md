@@ -721,7 +721,8 @@ first, as without `--inductive`.
 #### Checking your own code
 
 `tanny check FILE` reads each Python file as it is: one that imports
-`temporal_typing` is a specification, and any other a module of code,
+`temporal_typing` and declares a model is a specification, and any other a
+module of code, with the [annotations](plain.md#annotations) it carries,
 `[experimental]`, whose verdict lines say `(extracted)`. `--plain`, which chose
 this before, is accepted and changes nothing for Python. A `.ts` file is
 checked as a TypeScript specification, and with `--plain` read as code, as

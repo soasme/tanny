@@ -122,7 +122,7 @@ PASS pool.py::pool (extracted)  7 states; take.who ∈ {'a', 'b', 'c'}, give.who
 
 Tanny reads the file without running it. Its values that can change are the state, its public functions the actions, and a reachable `assert` that fails is a `FAIL`, with the calls that lead to it. The word in each line, `(extracted)`, says the file was read as code: [Checking your own code](docs/plain.md) gives the whole contract. TypeScript does not support it yet: a `.ts` file is checked as a TypeScript specification.
 
-To say more than the code does, write a specification with [Temporal Typing](https://github.com/soasme/temporal-typing), optional: a file that imports it is read as written. Save the hour clock, a clock that shows only the hour, and check it:
+To say more than the code does, write a specification with [Temporal Typing](https://github.com/soasme/temporal-typing), optional: a file that declares a model with it is read as written, and its annotations in a file of code add invariants, domains and checked writes ([Annotations](docs/plain.md#annotations)). Save the hour clock, a clock that shows only the hour, and check it:
 
 ```python file=specs/hour_clock.py
 from dataclasses import dataclass

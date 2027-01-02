@@ -1,8 +1,9 @@
 # Checking your own code
 
-How `tanny check` reads a Python module that imports nothing from Temporal
-Typing: no flag, no annotations. A file that imports it is read as written,
-and a directory holds both. The reading is experimental.
+How `tanny check` reads a Python module of code: no flag, and no
+annotations needed. [Annotations](#annotations) of Temporal Typing in it add
+to what is checked. A file that declares a model with Temporal Typing is read
+as written, and a directory holds both. The reading is experimental.
 
 ```python file=pool.py
 from typing import Literal
@@ -265,14 +266,13 @@ mixed types cannot be compared with a tuple: that is refused. A field named
 are falsy. Methods, decorators, extra bases, mutable defaults, private or
 non-ASCII field names, and field or index assignment are `ERROR unsupported`.
 
-Each file is read as it is: one that imports `temporal_typing` is a
-specification, checked as written, and any other is read as code. A `(extracted)`
-after the model in a verdict line says the file was read as code. A directory
-skips each file of code with nothing to check, and says how many; a file named
-on the command line is never skipped, as its `ERROR no-actions` says. Where
-both are in one file, it is a specification and its other code is not read
-yet: the annotations do not add invariants, domains or checked writes to
-the code ([#90](https://github.com/soasme/tanny/issues/90)).
+Each file is read as it is: one that imports `temporal_typing` and declares
+a model, with `@spec` or `Model(...)`, or binds no state, as a library of
+contracts, is a specification, checked as written, and any other is read as code, with its [annotations](#annotations). A
+`(extracted)` after the model in a verdict line says the file was read as
+code. A directory skips each file of code with nothing to check, and says how
+many; a file named on the command line is never skipped, as its `ERROR
+no-actions` says.
 
 ## TypeScript
 
@@ -282,7 +282,9 @@ node and the TypeScript front-end that Temporal Typing ships (the command
 `TANNY_TYPESCRIPT` names, as for any TypeScript file, see the
 [manual](manual.md)), whose TypeScript compiler types the file; the front-end
 itself is not run. A file is a model named as the file, for its exported
-functions, and each exported class is a model named as the class.
+functions, and each exported class is a model named as the class. A `.tsx`
+file that imports from `"react"` is read as components:
+[Checking a React button](react.md).
 
 | | |
 |---|---|
@@ -480,6 +482,132 @@ tanny check --plain door.ts
 ```text
 ERROR door.ts::door  unsupported: door.ts:6: keys.has is not read, and nothing says what it returns or changes: declare it above its import, as declare module "keys" { export function f(x: number): boolean; }
 ```
+
+## Annotations
+
+A file that imports `temporal_typing`, declares no model and binds a module
+variable to a value is code with annotations. It is read as code, as above, and its annotations say more about
+it. The body of each function stays its transition: no annotation takes the
+place of the body, and none is trusted.
+
+| Annotation | What it adds |
+|---|---|
+| `free: Annotated[int, Where(p)] = 2` | An invariant: `p` holds of `free` in every state. It is checked, not assumed, so a redundant one leaves the reachable states as they were. |
+| `who: Annotated[T, Where(p)]` | A domain: the calls whose `who` fails `p` are not made. |
+| `-> Annotated[None, Requires(p)]` | A domain: the calls that fail `p` are not made. |
+| `-> Annotated[None, Ensures(p)]` | A postcondition: every call satisfies `p`, also a call that changes nothing. |
+| `-> Annotated[None, Modifies("free", "held")]` | A write set: a call that changes another variable is `FAIL conformance`. |
+| `-> Annotated[T, Where(p)]` | A postcondition on the result. |
+
+A predicate of `Requires` or `Ensures` is a lambda of some of the function's
+parameters, and of `result` in an `Ensures`. It reads the module's state as it
+was before the call, and `prime(x)` as it is after, as a property does.
+
+The pool with a redundant invariant and the write sets its functions have
+reaches the 7 states it reached without them:
+
+```python file=pool.py
+from typing import Annotated, Literal
+
+from temporal_typing import Modifies, Where
+
+free: Annotated[int, Where(lambda free: 0 <= free <= 2)] = 2
+held: set[str] = set()
+
+
+def take(who: Literal["a", "b", "c"]) -> Annotated[None, Modifies("free", "held")]:
+    global free
+    if free == 0 or who in held:
+        return
+    held.add(who)
+    free -= 1
+
+
+def give(who: Literal["a", "b", "c"]) -> Annotated[None, Modifies("free", "held")]:
+    global free
+    if who not in held:
+        return
+    held.remove(who)
+    free += 1
+    assert free <= 2
+```
+
+```sh
+tanny check pool.py
+```
+
+```text
+PASS pool.py::pool (extracted)  7 states; take.who ∈ {'a', 'b', 'c'}, give.who ∈ {'a', 'b', 'c'}
+```
+
+A write set that leaves out `held` fails at the first call that reserves:
+
+```python file=pool.py
+from typing import Annotated, Literal
+
+from temporal_typing import Modifies
+
+free = 2
+held: set[str] = set()
+
+
+def take(who: Literal["a", "b", "c"]) -> Annotated[None, Modifies("free")]:
+    global free
+    if free == 0 or who in held:
+        return
+    held.add(who)
+    free -= 1
+```
+
+```sh
+tanny check pool.py
+```
+
+```text
+FAIL pool.py::pool (extracted)  conformance take at pool.py:9: frame held
+    1. init: free=2, held=frozenset()
+```
+
+An annotation is read as Python writes it: `Annotated` from `typing` or
+`typing_extensions`, the whole annotation in quotes, with `from __future__ import
+annotations`, on a line of its own before the value (`free: Annotated[int,
+Where(p)]`, then `free = 2`), and on an attribute of a class, or one set in
+`__init__` as `self.n: Annotated[int, Where(p)] = 1`. A clause is read only
+from the whole annotation, `Annotated[T, ...]`, so `Where` on `Optional[T]` is
+written `Annotated[Optional[T], Where(p)]`. The same clause in `Optional`,
+`Union`, `| None`, a string inside another type or the elements of a list is
+refused, naming its line, as it would be read by nothing.
+
+```python file=nested.py
+from typing import Annotated, Optional
+
+from temporal_typing import Modifies
+
+free = 2
+
+
+def take() -> Optional[Annotated[None, Modifies()]]:
+    global free
+    if free > 0:
+        free -= 1
+```
+
+```sh
+tanny check nested.py
+```
+
+```text
+ERROR nested.py::nested (extracted)  unsupported: nested.py:8: Modifies is read as the whole return type of a module's function, `Annotated[T, Modifies(...)]`, not in another type
+```
+
+An annotation that this reading does not check is an error, never skipped:
+`Requires`, `Ensures` and `Modifies` on a helper, a method, a variable or a
+parameter, a `Where` on a local variable or on a field of a dataclass, a name
+annotated twice or annotated without a value, an alias
+`Count = Annotated[int, Where(p)]`, a name in `Modifies` that is not a variable
+the module changes, a parameter that binds nothing of the function, and
+`Action`, which would replace the body. TypeScript has no annotations of this
+kind yet.
 
 ## Properties
 
