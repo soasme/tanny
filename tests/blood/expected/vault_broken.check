@@ -1,0 +1,3 @@
+FAIL tests/blood/vault_broken/main.blood::vault_broken (extracted)  runtime take at tests/blood/vault_broken/main.blood:6: ensures violation
+    1. init: coins=2, audits=0
+    2. take() at tests/blood/vault_broken/main.blood:6: runtime

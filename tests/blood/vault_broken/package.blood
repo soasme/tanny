@@ -1,0 +1,5 @@
+Package {
+    name: "vault_broken"
+    version: "0.1.0"
+    entry: "vault_broken.main"
+}

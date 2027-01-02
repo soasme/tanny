@@ -572,6 +572,9 @@ impl Lowering<'_> {
                                 .and_then(|l| sites.iter().position(|s| s == site).map(|k| l[k]))
                                 .unwrap_or(decl_line);
                             stmts.push(json!({"k": "assert", "cond": lit(json!(false)), "at": [0, line, 0]}));
+                        } else if trap == "requires_violation" && self.stack.len() == 1 {
+                            // the precondition of an action is the caller's: a call that breaks it is not made
+                            stmts.push(json!({"k": "refuse", "at": [0, decl_line, 0]}));
                         } else {
                             stmts.push(json!({"k": "fail", "message": trap.replace('_', " "), "at": [0, decl_line, 0]}));
                         }

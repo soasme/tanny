@@ -98,6 +98,8 @@ trace, write a `test` that makes its calls, and run `blood test`.
 | `+`, `-`, `*`, `/`, `%`, comparisons, `&&`, `\|\|`, `!` | the compiler's own: an overflow, a subtraction below zero, a division by zero is a `FAIL runtime` |
 | `assert cond` | a `FAIL assertion` on its line, with the calls that lead to it |
 | a call to a function of the package | inlined |
+| `requires` of an action | its guard: a call that breaks it is not made. Of a function an action calls, a call that breaks it is a `FAIL` |
+| `ensures`, `defer` | as the compiler lowers them: an `ensures` that fails is a `FAIL runtime` |
 | `std.sync.Atomic<u64>` (or `u8`, `u16`, `u32`, `bool`) in the state, with `load`, `store`, `fetch_add`, `fetch_sub` and `swap` | tasks that share the state: [below](#atomics-and-tasks) |
 
 A runtime error of the compiler is on the line of the function, not of the

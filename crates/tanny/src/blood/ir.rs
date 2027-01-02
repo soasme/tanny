@@ -250,6 +250,10 @@ pub(super) fn parse_inst(line: &str, func: &str) -> Result<Option<Inst>> {
             let (callee, args) = rest.split_once('(').unwrap_or((rest, ""));
             let args = args.rsplit_once(')').map_or(args, |a| a.0);
             let callee = callee.to_string();
+            // which caller or callee a contract blames, for the message of the trap that follows
+            if callee == "__blood_blame" {
+                return Ok(None);
+            }
             if let Some(name) = callee.strip_prefix("__blood_trap_") {
                 let site = args
                     .split("_fn_")

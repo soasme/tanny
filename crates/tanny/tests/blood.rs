@@ -141,6 +141,13 @@ fn a_state_in_a_namespace_and_a_file_of_its_own_passes() {
 }
 
 #[test]
+fn a_requires_keeps_an_action_from_being_called_and_an_ensures_that_fails_is_a_failure() {
+    program("vault", 0, "PASS tests/blood/vault/main.blood::vault (extracted)  9 states\n", true);
+    let start = "FAIL tests/blood/vault_broken/main.blood::vault_broken (extracted)  runtime take at tests/blood/vault_broken/main.blood:6: ensures violation\n";
+    program("vault_broken", 1, start, true);
+}
+
+#[test]
 fn an_overflow_the_compiler_traps_is_a_failure_of_the_model() {
     if !compiler() {
         return;
@@ -273,4 +280,6 @@ test \"the trace\" {
 ",
     );
     assert!(over.contains("blood trap: integer_overflow in overflow:overflow.grow"), "{over}");
+    let post = replay("vault_broken", "\ntest \"the trace\" {\n    let v = Vault {}\n    let r = take(mut v)\n}\n");
+    assert!(post.contains("blood trap: ensures_violation in vault_broken:vault_broken.take"), "{post}");
 }
