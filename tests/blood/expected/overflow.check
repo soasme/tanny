@@ -1,0 +1,4 @@
+FAIL tests/blood/overflow/main.blood::overflow (extracted)  runtime grow at tests/blood/overflow/main.blood:7: integer overflow
+    1. init: level=0
+    2. grow(by=100) at tests/blood/overflow/main.blood:7: level=100
+    3. grow(by=156) at tests/blood/overflow/main.blood:7: runtime

@@ -1,0 +1,14 @@
+namespace refused_sync
+
+pub struct Hits { n: u64 = 0 }
+
+pub fn record(mut h: Hits) {
+    let m = std.sync.Mutex.new(h.n)
+    m.with { mut v => v = v + 1 }
+    h.n = std.sync.Mutex.into_inner(move m)
+}
+
+pub fn main() {
+    let h = Hits {}
+    record(mut h)
+}

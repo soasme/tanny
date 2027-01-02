@@ -1,0 +1,1 @@
+ERROR tests/blood/refused_atomic/main.blood::refused_atomic (extracted)  unsupported: tests/blood/refused_atomic/main.blood:3: field n of refused_atomic.Hits has type std.sync.Atomic<u64>: Blood's concurrency (tasks, `fork`, `scope`, channels, `Mutex`, `Atomic`, `Shared`) is not read yet: tanny runs each function to its end as one step, so it would miss a race inside one

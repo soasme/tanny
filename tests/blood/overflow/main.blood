@@ -1,0 +1,15 @@
+namespace overflow
+
+type Big = u8 where self >= 100 && self <= 200
+
+pub struct Meter { level: u8 = 0 }
+
+pub fn grow(mut m: Meter, by: Big) {
+    m.level = m.level + by
+}
+
+pub fn main() {
+    let m = Meter {}
+    let .Some(by) = Big.check(100) else { return }
+    grow(mut m, by)
+}

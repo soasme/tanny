@@ -1,0 +1,13 @@
+namespace refused_collection
+
+pub struct Log { n: u8 = 0 }
+
+pub fn note(mut l: Log) {
+    let v: Vec<u8> = Vec.new()
+    l.n = l.n + v.len().to_u8()
+}
+
+pub fn main() {
+    let l = Log {}
+    note(mut l)
+}

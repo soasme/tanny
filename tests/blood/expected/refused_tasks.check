@@ -1,0 +1,1 @@
+ERROR tests/blood/refused_tasks/main.blood::refused_tasks (extracted)  unsupported: tests/blood/refused_tasks/main.blood:5: refused_tasks.record has `needs`: Blood's concurrency (tasks, `fork`, `scope`, channels, `Mutex`, `Atomic`, `Shared`) is not read yet: tanny runs each function to its end as one step, so it would miss a race inside one

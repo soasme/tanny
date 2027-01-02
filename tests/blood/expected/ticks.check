@@ -1,0 +1,1 @@
+PASS tests/blood/ticks/main.blood::ticks (extracted)  16 states; advance.by ∈ 1..3, reset.hard ∈ {false, true}

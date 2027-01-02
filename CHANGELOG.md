@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `tanny check` and `tanny translate` read a Blood package with Blood's compiler (experimental, and not part of a release until the maintainer says so): the state struct and the public functions that take it as `mut`, loops, branches, `match`, overflow traps and `assert`s, as [docs/blood.md](docs/blood.md) says. It refuses by name `fails`, effects, concurrency, collections and strings.
+
 ## 0.17.0
 
 - `tanny check --plain --replay` runs a TypeScript module with node and shows the same report as for Python: each call, the values it changes, and `reproduced` only where the same exception type is thrown on the same line ([#33](https://github.com/soasme/tanny/issues/33)).

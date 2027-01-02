@@ -1,0 +1,1 @@
+ERROR tests/blood/refused_sync/main.blood::refused_sync (extracted)  unsupported: tests/blood/refused_sync/main.blood:6: refused_sync.record uses `Mutex`: Blood's concurrency (tasks, `fork`, `scope`, channels, `Mutex`, `Atomic`, `Shared`) is not read yet: tanny runs each function to its end as one step, so it would miss a race inside one

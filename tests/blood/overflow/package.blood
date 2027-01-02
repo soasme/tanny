@@ -1,0 +1,5 @@
+Package {
+    name: "overflow"
+    version: "0.1.0"
+    entry: "overflow.main"
+}

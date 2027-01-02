@@ -1,0 +1,5 @@
+Package {
+    name: "account_fixed"
+    version: "0.1.0"
+    entry: "account_fixed.main"
+}

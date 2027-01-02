@@ -1,0 +1,23 @@
+namespace pool
+
+// two slots, taken and given back
+pub struct Pool { free: u64 = 2, held: u64 = 0 }
+
+pub fn take(mut p: Pool) {
+    if p.free == 0 { return }
+    p.free = p.free - 1
+    p.held = p.held + 1
+}
+
+pub fn give(mut p: Pool) {
+    if p.held == 0 { return }
+    p.held = p.held - 1
+    p.free = p.free + 1
+    assert p.free <= 2
+}
+
+pub fn main() {
+    let p = Pool {}
+    take(mut p)
+    give(mut p)
+}

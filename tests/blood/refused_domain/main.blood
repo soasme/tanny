@@ -1,0 +1,12 @@
+namespace refused_domain
+
+pub struct Total { sum: u8 = 0 }
+
+pub fn add(mut t: Total, n: u8) {
+    if n < 2 { t.sum = t.sum + n }
+}
+
+pub fn main() {
+    let t = Total {}
+    add(mut t, 1)
+}

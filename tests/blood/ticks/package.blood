@@ -1,0 +1,5 @@
+Package {
+    name: "ticks"
+    version: "0.1.0"
+    entry: "ticks.main"
+}

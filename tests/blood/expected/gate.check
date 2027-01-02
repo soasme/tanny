@@ -1,0 +1,1 @@
+PASS tests/blood/gate/main.blood::gate (extracted)  9 states; reset.to ∈ {Idle, Busy, Done}

@@ -1,0 +1,1 @@
+PASS tests/blood/account_fixed/main.blood::account_fixed (extracted)  6 states; approve.amount ∈ {1, 2}

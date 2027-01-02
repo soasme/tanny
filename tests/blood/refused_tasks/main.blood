@@ -1,0 +1,14 @@
+namespace refused_tasks
+
+pub struct Hits { n: u64 = 0 }
+
+pub fn record(mut h: Hits) needs { std.tasks.Tasks } {
+    h.n = h.n + 1
+}
+
+pub fn main() {
+    let h = Hits {}
+    provide { std.tasks.PoolTasks } {
+        record(mut h)
+    }
+}

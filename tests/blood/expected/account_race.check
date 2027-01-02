@@ -1,0 +1,5 @@
+FAIL tests/blood/account_race/main.blood::account_race (extracted)  assertion pay at tests/blood/account_race/main.blood:15: assert at line 15
+    1. init: balance=2, approved=0
+    2. approve(amount=1) at tests/blood/account_race/main.blood:8: approved=1
+    3. approve(amount=2) at tests/blood/account_race/main.blood:8: approved=3
+    4. pay() at tests/blood/account_race/main.blood:14: assertion at tests/blood/account_race/main.blood:15

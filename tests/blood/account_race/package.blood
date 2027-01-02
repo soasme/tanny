@@ -1,0 +1,5 @@
+Package {
+    name: "account_race"
+    version: "0.1.0"
+    entry: "account_race.main"
+}

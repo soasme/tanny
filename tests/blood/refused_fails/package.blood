@@ -1,0 +1,5 @@
+Package {
+    name: "refused_fails"
+    version: "0.1.0"
+    entry: "refused_fails.main"
+}

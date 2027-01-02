@@ -282,6 +282,7 @@ pub fn check_report(
     // a directory's TypeScript specifications, after its Python ones
     for dir in python.iter().filter(|p| p.is_dir()) {
         crate::ir::typescript_files(dir, &mut documents);
+        crate::blood::packages(dir, &mut documents);
     }
     let mut report =
         CheckReport { schema_version: SCHEMA_VERSION, verdicts: Vec::new(), diagnostics: Vec::new(), unread: Vec::new(), skipped: 0 };

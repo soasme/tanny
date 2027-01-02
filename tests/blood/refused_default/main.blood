@@ -1,0 +1,12 @@
+namespace refused_default
+
+pub struct Gauge { level: u8 }
+
+pub fn fill(mut g: Gauge) {
+    g.level = 3
+}
+
+pub fn main() {
+    let g = Gauge { level: 0 }
+    fill(mut g)
+}

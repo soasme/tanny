@@ -1,0 +1,41 @@
+namespace ops
+
+type Digit = u8 where self <= 3
+type Divisor = u8 where self >= 1 && self <= 3
+
+// arithmetic, boolean operators, a while loop and a loop with state, and a helper
+pub struct Calc { acc: u8 = 0, flag: bool = false, rounds: u8 = 0 }
+
+fn clamp(x: u8) -> u8 {
+    if x > 9 { 9 } else { x }
+}
+
+pub fn mix(mut c: Calc, d: Digit, on: bool) -> u8 {
+    let q = c.acc / 2 + c.acc % 2
+    c.acc = clamp(q + d)
+    c.flag = (on && c.acc > 1) || !on && c.acc == 0
+    let i = 0u8
+    while i < d {
+        i = i + 1
+        c.rounds = clamp(c.rounds + 1)
+    }
+    let total: u8 = loop (k: u8 = 0, sum: u8 = 0) {
+        if k >= 3 { break sum }
+        continue(k + 1, sum + k)
+    }
+    assert total == 3
+    assert c.rounds <= 9
+    c.acc
+}
+
+pub fn split(mut c: Calc, by: Divisor) {
+    c.acc = c.acc / by
+}
+
+pub fn main() {
+    let c = Calc {}
+    let .Some(d) = Digit.check(1) else { return }
+    let r = mix(mut c, d, true)
+    let .Some(b) = Divisor.check(1) else { return }
+    split(mut c, b)
+}

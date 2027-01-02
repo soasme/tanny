@@ -1,0 +1,1 @@
+ERROR tests/blood/refused_domain/main.blood::refused_domain (extracted)  missing-domain: tests/blood/refused_domain/main.blood:5: add.n has no domain: u8 has no values to call with. Give it a refined type, as `type Small = u8 where self <= 2`
