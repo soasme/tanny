@@ -84,6 +84,8 @@ the ones before it (`a.balance >= a.approved + amount`), the same command prints
 The word `(extracted)` says, as for Python, that the package was read as code.
 `check --json`, `--quiet`, `--workers`, `--timeout` and the other flags of `check`
 work as they do for a document; a directory is checked package by package.
+`--inductive`, `--replay` and `tanny mutate` do not read Blood, and say so: to run a
+trace, write a `test` that makes its calls, and run `blood test`.
 
 ## What it reads
 
@@ -164,6 +166,11 @@ calls are the actions, and Tanny tries them in every order. A race inside a call
 is found only between atomic operations, as above.
 
 ## Trust
+
+Tanny does not run the program, but the compiler may: it evaluates `comptime` code and
+derives of the package and of its dependencies when it builds. Check a package in a
+checkout you would `blood build` in; Tanny builds it with `--offline`, so it fetches no
+dependency, and `TANNY_BLOOD` names the command it runs.
 
 A `PASS` trusts the Blood compiler, whose IR Tanny reads, on top of what
 [trust.md](trust.md) lists: the compiler's `nuw` and `nsw` (it proved that an

@@ -100,6 +100,10 @@ pub(crate) struct Found {
 }
 
 pub fn mutate(args: &MutateArgs) -> ExitCode {
+    if crate::blood::is_blood(&args.path) {
+        eprintln!("tanny mutate does not read Blood: a mutant would change the IR of the compiler, not the program");
+        return ExitCode::from(2);
+    }
     if let Some(one) = &args.one {
         return check_one(args, one);
     }

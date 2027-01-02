@@ -841,7 +841,7 @@ impl Reader {
         };
         std::fs::write(copy.join("package.blood"), manifest).ok();
         let out = dir.path().join("ir");
-        run(&copy, &["build", "--emit", "ir", "-o", &out.display().to_string()]).or_else(|e| refuse("compile-error", e))?;
+        run(&copy, &["build", "--emit", "ir", "--offline", "-o", &out.display().to_string()]).or_else(|e| refuse("compile-error", e))?;
         let mut shards: Vec<PathBuf> = std::fs::read_dir(&out)
             .into_iter()
             .flatten()

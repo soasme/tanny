@@ -178,6 +178,24 @@ fn what_tanny_does_not_read_is_refused_by_name() {
 }
 
 #[test]
+fn mutate_and_replay_say_they_do_not_read_blood() {
+    if !compiler() {
+        return;
+    }
+    let (code, _, err) = tanny(&["mutate", "tests/blood/pool"]);
+    assert_eq!(
+        (code, err.as_str()),
+        (2, "tanny mutate does not read Blood: a mutant would change the IR of the compiler, not the program\n")
+    );
+    let (code, out, _) = tanny(&["check", "--replay", "tests/blood/account_race"]);
+    assert_eq!(code, 2, "{out}");
+    assert!(out.ends_with("replay: Blood is not replayed: a `blood test` that makes the calls of the trace runs them\n"), "{out}");
+    let (code, out, _) = tanny(&["check", "--inductive", "tests/blood/pool"]);
+    assert_eq!(code, 2, "{out}");
+    assert!(out.contains("an inductive check ranges each variable over its type's domain"), "{out}");
+}
+
+#[test]
 fn a_directory_of_packages_is_checked_package_by_package() {
     if !compiler() {
         return;
